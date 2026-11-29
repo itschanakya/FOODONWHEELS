@@ -18,6 +18,7 @@ type ConsumptionPeriod = 'day' | 'week' | 'month' | 'year';
 export const DayEndReportScreen: React.FC<DayEndReportScreenProps> = () => {
   const {
     role,
+    bills,
     ingredients,
     batches,
     locations,
@@ -158,9 +159,22 @@ export const DayEndReportScreen: React.FC<DayEndReportScreenProps> = () => {
         const qty = getUsableStock(batches, ing.id, loc.id);
         return sum + qty * ing.costPerUnit;
       }, 0);
-      return { location: loc, value };
+      const todaySale = bills
+        .filter(
+          (b) =>
+            b.status === 'Paid' &&
+            b.createdAt.slice(0, 10) === reportDate &&
+            (b.counterId || 'counter-a') === loc.id
+        )
+        .reduce((s, b) => s + b.grandTotal, 0);
+      return { location: loc, value, todaySale };
     });
-  }, [visibleLocations, ingredients, batches]);
+  }, [visibleLocations, ingredients, batches, bills, reportDate]);
+
+  const totalTodaySale = stockValueByLocation.reduce(
+    (s, item) => s + item.todaySale,
+    0
+  );
 
   const totalVisibleStockValue = stockValueByLocation.reduce(
     (s, item) => s + item.value,
@@ -298,13 +312,24 @@ export const DayEndReportScreen: React.FC<DayEndReportScreenProps> = () => {
       {isManager && (
         <div className="card pad-md">
           <h3>Total Stock Balance by Location (Counter / Main Store / Warehouse)</h3>
-          <div className="mode-grid" style={{ marginTop: 10 }}>
-            {stockValueByLocation.map(({ location, value }) => (
+          <div
+            className="mode-grid"
+            style={{
+              marginTop: 10,
+              gridTemplateColumns: `repeat(${Math.max(1, stockValueByLocation.length)}, minmax(0, 1fr))`,
+            }}
+          >
+            {stockValueByLocation.map(({ location, value, todaySale }) => (
               <div key={location.id} className="mode-box">
                 <span className="muted">
                   {location.name} ({location.type})
                 </span>
                 <strong>{formatCurrency(value)}</strong>
+                {location.type === 'Counter' && (
+                  <span className="text-green" style={{ fontSize: 12, fontWeight: 600 }}>
+                    Today Sale: {formatCurrency(todaySale)}
+                  </span>
+                )}
               </div>
             ))}
           </div>
@@ -372,7 +397,11 @@ export const DayEndReportScreen: React.FC<DayEndReportScreenProps> = () => {
       <div className="card table-card">
         <div className="card-subhead">
           <h3>Daily Inventory Check &amp; Shrinkage</h3>
-          <span className="muted">Edit Physical Count to calculate shrinkage</span>
+          {isManager ? (
+            <span className="pill pill-slate">Read-Only (Counter Physical Count)</span>
+          ) : (
+            <span className="muted">Edit Physical Count to calculate shrinkage</span>
+          )}
         </div>
         <table className="data-table">
           <thead>
@@ -402,17 +431,21 @@ export const DayEndReportScreen: React.FC<DayEndReportScreenProps> = () => {
                   <strong>{r.expectedClosing}</strong>
                 </td>
                 <td align="right">
-                  <input
-                    type="number"
-                    className="input input-sm phys-input"
-                    value={r.physicalCount}
-                    onChange={(e) =>
-                      setPhysicalCount(
-                        r.ingredient.id,
-                        parseFloat(e.target.value) || 0
-                      )
-                    }
-                  />
+                  {isManager ? (
+                    <strong>{r.physicalCount}</strong>
+                  ) : (
+                    <input
+                      type="number"
+                      className="input input-sm phys-input"
+                      value={r.physicalCount}
+                      onChange={(e) =>
+                        setPhysicalCount(
+                          r.ingredient.id,
+                          parseFloat(e.target.value) || 0
+                        )
+                      }
+                    />
+                  )}
                 </td>
                 <td align="right">
                   <span
@@ -498,13 +531,16 @@ export const DayEndReportScreen: React.FC<DayEndReportScreenProps> = () => {
               </div>
               <div className="demand-ing-meta">
                 <span>Stock: {formatCurrency(totalVisibleStockValue)}</span>
+                <span className="text-green font-bold">
+                  Sale: {formatCurrency(totalTodaySale)}
+                </span>
               </div>
             </button>
 
             {locations.map((loc) => {
-              const locStockVal =
-                stockValueByLocation.find((s) => s.location.id === loc.id)
-                  ?.value ?? 0;
+              const locEntry = stockValueByLocation.find((s) => s.location.id === loc.id);
+              const locStockVal = locEntry?.value ?? 0;
+              const locTodaySale = locEntry?.todaySale ?? 0;
               return (
                 <button
                   key={loc.id}
@@ -517,6 +553,11 @@ export const DayEndReportScreen: React.FC<DayEndReportScreenProps> = () => {
                   </div>
                   <div className="demand-ing-meta">
                     <span>Stock: {formatCurrency(locStockVal)}</span>
+                    {loc.type === 'Counter' && (
+                      <span className="text-green font-bold">
+                        Sale: {formatCurrency(locTodaySale)}
+                      </span>
+                    )}
                   </div>
                 </button>
               );

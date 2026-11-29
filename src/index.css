@@ -4733,3 +4733,83 @@ kbd {
     position: static;
   }
 }
+
+/* =========================================================
+   Demand Console Left Category Rail & Pretty Table
+   ========================================================= */
+.demand-cat-layout {
+  display: grid;
+  grid-template-columns: 152px minmax(0, 1fr) 330px;
+  gap: 14px;
+  align-items: start;
+}
+
+.demand-cat-rail {
+  position: sticky;
+  top: 66px;
+}
+
+.demand-table-main {
+  min-width: 0;
+  width: 100%;
+  display: flex;
+  flex-direction: column;
+}
+
+.demand-status-sidebar {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  position: sticky;
+  top: 66px;
+}
+
+.demand-pretty-wrap {
+  border-radius: 14px;
+  overflow: hidden;
+  border: 1px solid #e2e8f0;
+  box-shadow: 0 4px 18px rgba(15, 23, 42, 0.05);
+}
+
+.demand-pretty-table thead th {
+  background: #f8fafc;
+  color: #475569;
+  font-size: 11px;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  padding: 10px 12px;
+  border-bottom: 1.5px solid #e2e8f0;
+  white-space: nowrap;
+}
+
+.demand-pretty-table tbody td {
+  padding: 8px 12px;
+  border-bottom: 1px solid #f1f5f9;
+  vertical-align: middle;
+}
+
+.demand-pretty-table tbody tr:hover {
+  background: #f8fafc;
+}
+
+.demand-pretty-table tbody tr.demand-row-active {
+  background: #ecfdf5;
+}
+
+.demand-pretty-table tbody tr.demand-row-low {
+  background: #fffbeb;
+}
+
+@media (max-width: 1080px) {
+  .demand-cat-layout {
+    grid-template-columns: 1fr;
+  }
+  .demand-cat-rail,
+  .demand-status-sidebar {
+    position: static;
+  }
+  .demand-cat-rail {
+    flex-direction: row;
+    overflow-x: auto;
+  }
+}

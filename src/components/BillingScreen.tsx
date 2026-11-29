@@ -3,18 +3,17 @@ import {
   AlertCircle,
   Check,
   Clock,
-  CreditCard,
   Info,
   Lock,
   Minus,
-  MoreHorizontal,
+  Monitor,
   Pause,
   Play,
   Plus,
+  QrCode,
   Search,
   ShoppingBag,
   SlidersHorizontal,
-  Smartphone,
   Trash2,
   User,
   Utensils,
@@ -53,6 +52,7 @@ export const BillingScreen: React.FC<BillingScreenProps> = ({ onShowToast }) => 
   const {
     role,
     activeCounterId,
+    appSettings,
     menuItems,
     modifiers,
     ingredients,
@@ -86,6 +86,7 @@ export const BillingScreen: React.FC<BillingScreenProps> = ({ onShowToast }) => 
   const [showCustomerBar, setShowCustomerBar] = useState(false);
   const [showDiscountBar, setShowDiscountBar] = useState(false);
   const [showPayModal, setShowPayModal] = useState(false);
+  const [payModalMode, setPayModalMode] = useState<'Cash' | 'UPI' | 'Card' | 'Split'>('Cash');
   const [showHoldDrawer, setShowHoldDrawer] = useState(false);
   const [customizingLineId, setCustomizingLineId] = useState<string | null>(null);
   const [customTab, setCustomTab] = useState<'customization' | 'details'>('customization');
@@ -142,7 +143,7 @@ export const BillingScreen: React.FC<BillingScreenProps> = ({ onShowToast }) => 
     const sgst = Number((totalGst / 2).toFixed(2));
     const beforePts = subtotal - discountAmount + cgst + sgst;
     const ptsApplied = Math.max(0, Math.min(redeemPoints, Math.floor(beforePts)));
-    const grandTotal = Number(Math.max(0, beforePts - ptsApplied).toFixed(2));
+    const grandTotal = Math.round(Math.max(0, beforePts - ptsApplied));
     const totalQty = cart.reduce((s, c) => s + c.qty, 0);
 
     return { enriched, subtotal, discountAmount, cgst, sgst, ptsApplied, grandTotal, totalQty };
@@ -181,10 +182,49 @@ export const BillingScreen: React.FC<BillingScreenProps> = ({ onShowToast }) => 
     return min === Infinity ? 0 : min;
   };
 
+  // Broadcast live cart to 2nd Customer Display screen
+  useEffect(() => {
+    if (showPayModal && payModalMode === 'UPI') return;
+    const msg = {
+      type: 'cart' as const,
+      storeName: appSettings.cartName,
+      upiId: appSettings.upiId,
+      payeeName: appSettings.payeeName,
+      grandTotal: totals.grandTotal,
+      items: totals.enriched.map((r) => ({
+        name: r.menu.name,
+        qty: r.cartItem.qty,
+        lineTotal: r.lineTotal,
+      })),
+    };
+    const ch = new BroadcastChannel('fow_customer_display');
+    ch.postMessage(msg);
+    localStorage.setItem('fow_customer_display_state', JSON.stringify(msg));
+    return () => ch.close();
+  }, [totals, showPayModal, payModalMode, appSettings.cartName, appSettings.upiId, appSettings.payeeName]);
+
+  const openCustomerDisplay = () => {
+    const url = `${window.location.origin}/?customer-display=1`;
+    window.open(url, 'fow_customer_display', 'popup,width=620,height=760');
+  };
+
   const handleConfirmPayment = (payments: PaymentSplit[]) => {
     const result = confirmBill(payments);
     setShowPayModal(false);
     setCustomizingLineId(null);
+    const paidMsg = {
+      type: 'paid' as const,
+      storeName: appSettings.cartName,
+      upiId: appSettings.upiId,
+      payeeName: appSettings.payeeName,
+      grandTotal: result.bill.grandTotal,
+      items: [],
+      billNo: result.bill.billNo,
+    };
+    const ch = new BroadcastChannel('fow_customer_display');
+    ch.postMessage(paidMsg);
+    localStorage.setItem('fow_customer_display_state', JSON.stringify(paidMsg));
+    ch.close();
     const mappedShortfalls = result.shortfalls.map((s) => {
       const ing = ingredients.find((i) => i.id === s.ingredientId);
       return {
@@ -199,21 +239,23 @@ export const BillingScreen: React.FC<BillingScreenProps> = ({ onShowToast }) => 
     );
   };
 
-  // Keyboard shortcuts: F4 Cash, F5 Card, F6 UPI, F8 Hold, F9 Recall, F10 Split/QR, Esc Close, Alt+1..9 Quick-add
+  // Keyboard shortcuts: Alt+C Cash, Alt+D Card, Alt+U UPI, F8 Hold, F9 Recall, F10 Split/QR, Esc Close, Alt+1..9 Quick-add
   useEffect(() => {
     const handler = (e: KeyboardEvent) => {
       const anyModalOpen =
         showPayModal || showHoldDrawer || pinModalOpen || Boolean(lastReceipt) || Boolean(customizingLineId);
 
-      if (e.key === 'F4' && !anyModalOpen && cart.length > 0) {
+      if (e.altKey && (e.key === 'c' || e.key === 'C') && !anyModalOpen && cart.length > 0) {
         e.preventDefault();
-        handleConfirmPayment([{ mode: 'Cash', amount: totals.grandTotal }]);
-      } else if (e.key === 'F5' && !anyModalOpen && cart.length > 0) {
+        setPayModalMode('Cash');
+        setShowPayModal(true);
+      } else if (e.altKey && (e.key === 'd' || e.key === 'D') && !anyModalOpen && cart.length > 0) {
         e.preventDefault();
         handleConfirmPayment([{ mode: 'Card', amount: totals.grandTotal, reference: 'Card' }]);
-      } else if (e.key === 'F6' && !anyModalOpen && cart.length > 0) {
+      } else if (e.altKey && (e.key === 'u' || e.key === 'U') && !anyModalOpen && cart.length > 0) {
         e.preventDefault();
-        handleConfirmPayment([{ mode: 'UPI', amount: totals.grandTotal, reference: 'UPI' }]);
+        setPayModalMode('UPI');
+        setShowPayModal(true);
       } else if (e.key === 'F8') {
         e.preventDefault();
         if (cart.length > 0) {
@@ -225,7 +267,10 @@ export const BillingScreen: React.FC<BillingScreenProps> = ({ onShowToast }) => 
         setShowHoldDrawer((v) => !v);
       } else if (e.key === 'F10') {
         e.preventDefault();
-        if (cart.length > 0) setShowPayModal(true);
+        if (cart.length > 0) {
+          setPayModalMode('Cash');
+          setShowPayModal(true);
+        }
       } else if (e.key === 'Escape') {
         if (customizingLineId) setCustomizingLineId(null);
         else if (showPayModal) setShowPayModal(false);
@@ -311,6 +356,14 @@ export const BillingScreen: React.FC<BillingScreenProps> = ({ onShowToast }) => 
           <span className="catalog-count-pill">
             {filteredItems.length} items
           </span>
+          <button
+            type="button"
+            className="btn btn-secondary btn-sm"
+            onClick={openCustomerDisplay}
+            title="Open Customer Display on 2nd Monitor"
+          >
+            <Monitor size={14} /> 2nd Screen
+          </button>
         </div>
 
         <div className="menu-tiles">
@@ -679,11 +732,19 @@ export const BillingScreen: React.FC<BillingScreenProps> = ({ onShowToast }) => 
             type="button"
             className="zoho-pay-primary"
             disabled={cart.length === 0}
-            onClick={() =>
-              handleConfirmPayment([{ mode: 'Cash', amount: totals.grandTotal }])
-            }
+            onClick={() => {
+              setPayModalMode('Cash');
+              setShowPayModal(true);
+            }}
+            title="Collect Cash Payment (Alt+C)"
           >
-            Cash <span className="zoho-kbd">[F4]</span>
+            <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" strokeWidth="2.1" strokeLinecap="round" strokeLinejoin="round">
+              <rect x="2" y="6" width="20" height="12" rx="2" />
+              <circle cx="12" cy="12" r="2.5" />
+              <path d="M6 12h.01M18 12h.01" />
+            </svg>
+            <span>Cash</span>
+            <span className="zoho-kbd">[Alt+C]</span>
           </button>
 
           <div className="zoho-pay-secondary-row">
@@ -696,30 +757,47 @@ export const BillingScreen: React.FC<BillingScreenProps> = ({ onShowToast }) => 
                   { mode: 'Card', amount: totals.grandTotal, reference: 'Card' },
                 ])
               }
+              title="Card (Alt+D)"
             >
-              <CreditCard size={14} />
-              <span>Card [F5]</span>
+              <svg viewBox="0 0 24 24" width="16" height="16" fill="none">
+                <rect x="2" y="5" width="20" height="14" rx="2.5" fill="#1e293b" />
+                <rect x="2" y="8.5" width="20" height="3" fill="#38bdf8" />
+                <rect x="5" y="13.5" width="4" height="2.5" rx="0.6" fill="#fbbf24" />
+              </svg>
+              <span>Card</span>
             </button>
             <button
               type="button"
               className="zoho-pay-secondary"
               disabled={cart.length === 0}
-              onClick={() =>
-                handleConfirmPayment([
-                  { mode: 'UPI', amount: totals.grandTotal, reference: 'UPI' },
-                ])
-              }
+              onClick={() => {
+                setPayModalMode('UPI');
+                setShowPayModal(true);
+              }}
+              title="Show UPI QR Code (Alt+U)"
             >
-              <Smartphone size={14} />
-              <span>UPI [F6]</span>
+              <svg viewBox="0 0 24 24" width="15" height="15">
+                <path fill="#4285F4" d="M22.56 12.25c0-.78-.07-1.53-.2-2.25H12v4.26h5.92c-.26 1.37-1.04 2.53-2.21 3.31v2.77h3.57c2.08-1.92 3.28-4.74 3.28-8.09z"/>
+                <path fill="#34A853" d="M12 23c2.97 0 5.46-.98 7.28-2.66l-3.57-2.77c-.98.66-2.23 1.06-3.71 1.06-2.86 0-5.29-1.93-6.16-4.53H2.18v2.84C3.99 20.53 7.7 23 12 23z"/>
+                <path fill="#FBBC05" d="M5.84 14.09c-.22-.66-.35-1.36-.35-2.09s.13-1.43.35-2.09V7.07H2.18C1.43 8.55 1 10.22 1 12s.43 3.45 1.18 4.93l2.85-2.22.81-.62z"/>
+                <path fill="#EA4335" d="M12 5.38c1.62 0 3.06.56 4.21 1.64l3.15-3.15C17.45 2.09 14.97 1 12 1 7.7 1 3.99 3.47 2.18 7.07l3.66 2.84c.87-2.6 3.3-4.53 6.16-4.53z"/>
+              </svg>
+              <svg viewBox="0 0 24 24" width="15" height="15">
+                <circle cx="12" cy="12" r="11" fill="#5f259f" />
+                <text x="12" y="16.5" textAnchor="middle" fontSize="13" fontWeight="800" fill="#fff" fontFamily="sans-serif">पे</text>
+              </svg>
+              <span>UPI</span>
             </button>
             <button
               type="button"
               className="zoho-pay-secondary"
               disabled={cart.length === 0}
-              onClick={() => setShowPayModal(true)}
+              onClick={() => {
+                setPayModalMode('Split');
+                setShowPayModal(true);
+              }}
             >
-              <MoreHorizontal size={14} />
+              <QrCode size={15} color="#059669" />
               <span>Split / QR [F10]</span>
             </button>
           </div>
@@ -955,6 +1033,7 @@ export const BillingScreen: React.FC<BillingScreenProps> = ({ onShowToast }) => 
       {showPayModal && (
         <PaymentModal
           grandTotal={totals.grandTotal}
+          initialMode={payModalMode}
           onConfirm={handleConfirmPayment}
           onClose={() => setShowPayModal(false)}
         />

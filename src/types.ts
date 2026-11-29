@@ -283,6 +283,28 @@ export interface AppSettings {
   autoReportEnabled?: boolean;
 }
 
+export interface InterTransferRequest {
+  id: string;
+  transferNo: string;
+  fromLocationId: string;
+  toLocationId: string;
+  createdAt: string;
+  requestedBy: Role;
+  status:
+    | 'Pending Counter'
+    | 'Counter Accepted'
+    | 'Manager Approved'
+    | 'Dispatched'
+    | 'Received'
+    | 'Rejected';
+  lines: { ingredientId: string; ingredientName: string; unit: Unit; qty: number }[];
+  acceptedAt?: string;
+  approvedAt?: string;
+  dispatchedAt?: string;
+  receivedAt?: string;
+  rejectReason?: string;
+}
+
 export interface CashDeposit {
   id: string;
   timestamp: string;
@@ -291,6 +313,9 @@ export interface CashDeposit {
   note?: string;
   counterId?: string;
   actorRole: Role;
+  status?: 'Pending' | 'Approved';
+  approvedAt?: string;
+  approvedBy?: Role;
 }
 
 export interface ShiftState {

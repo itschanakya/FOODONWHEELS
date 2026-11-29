@@ -10,6 +10,7 @@ import type {
   ExpenseEntry,
   HeldBill,
   Ingredient,
+  InterTransferRequest,
   LedgerEntry,
   MenuItem,
   ModifierOption,
@@ -86,6 +87,7 @@ interface PersistedState {
   vendors: Vendor[];
   expenses: ExpenseEntry[];
   staffUsers: StaffUser[];
+  interTransfers?: InterTransferRequest[];
   activeCounterId: string;
   isOffline: boolean;
 }
@@ -188,6 +190,7 @@ function loadInitialState(): PersistedState {
     vendors: SEED_VENDORS,
     expenses: SEED_EXPENSES,
     staffUsers: DEFAULT_STAFF_USERS,
+    interTransfers: [],
     activeCounterId: 'counter-a',
     isOffline: false,
   };
@@ -287,6 +290,16 @@ interface PosContextValue extends PersistedState {
     ingredientId: string,
     qty: number
   ) => void;
+  requestInterTransfer: (
+    fromLocationId: string,
+    toLocationId: string,
+    lines: { ingredientId: string; ingredientName: string; unit: Ingredient['unit']; qty: number }[]
+  ) => void;
+  acceptInterTransfer: (transferId: string) => void;
+  approveInterTransfer: (transferId: string) => void;
+  dispatchInterTransfer: (transferId: string) => void;
+  receiveInterTransfer: (transferId: string, receivedQtys?: Record<string, number>) => void;
+  rejectInterTransfer: (transferId: string, reason?: string) => void;
   receiveStockBatch: (
     ingredientId: string,
     batchNo: string,
@@ -306,6 +319,7 @@ interface PosContextValue extends PersistedState {
   closeShift: (countedCash: number) => void;
   reopenShift: (openingCash: number) => void;
   addCashDeposit: (deposit: { to: 'Manager' | 'Bank'; amount: number; note?: string }) => void;
+  approveCashDeposit: (depositId: string) => void;
   updateAppSettings: (settings: AppSettings) => void;
   updateStaffUsers: (users: StaffUser[]) => void;
   resetDemoData: () => void;
@@ -408,6 +422,7 @@ export const PosProvider: React.FC<{ children: React.ReactNode }> = ({ children 
             locations: data.locations ?? prev.locations,
             vendors: data.vendors ?? prev.vendors,
             expenses: mergedExpenses,
+            interTransfers: data.interTransfers ?? prev.interTransfers ?? [],
             staffUsers:
               Array.isArray(data.staffUsers) && data.staffUsers.length > 0
                 ? data.staffUsers
@@ -488,12 +503,20 @@ export const PosProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     if (!account || account.password !== password) {
       return { ok: false, error: 'Invalid User ID or Password.' };
     }
+    const resolvedCounterId =
+      account.counterId ??
+      STAFF_CREDENTIALS[key]?.counterId ??
+      (account.role === 'Counter'
+        ? key === 'counterb'
+          ? 'counter-b'
+          : 'counter-a'
+        : undefined);
     setState((prev) => ({
       ...prev,
       isAuthenticated: true,
       loggedInUser: key,
       role: account.role,
-      activeCounterId: account.counterId ?? prev.activeCounterId,
+      activeCounterId: resolvedCounterId ?? prev.activeCounterId,
       auditLogs: appendAudit(
         prev,
         'Staff Login',
@@ -723,8 +746,8 @@ export const PosProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     const cgstAmount = Number((totalGst / 2).toFixed(2));
     const sgstAmount = Number((totalGst / 2).toFixed(2));
     const pointsApplied = Math.max(0, Math.min(redeemPoints, Math.floor(subtotal - discountAmount + cgstAmount + sgstAmount)));
-    const grandTotal = Number(
-      Math.max(0, subtotal - discountAmount + cgstAmount + sgstAmount - pointsApplied).toFixed(2)
+    const grandTotal = Math.round(
+      Math.max(0, subtotal - discountAmount + cgstAmount + sgstAmount - pointsApplied)
     );
     const cleanPhone = customerPhone.replace(/\D/g, '');
     const hasCustomerDetails =
@@ -1480,6 +1503,207 @@ export const PosProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     }));
   };
 
+  const requestInterTransfer = (
+    fromLocationId: string,
+    toLocationId: string,
+    lines: { ingredientId: string; ingredientName: string; unit: Ingredient['unit']; qty: number }[]
+  ) => {
+    const clean = lines.filter((l) => l.qty > 0);
+    if (clean.length === 0 || fromLocationId === toLocationId) return;
+    setState((prev) => {
+      const list = prev.interTransfers || [];
+      const transferNo = `TRF-${101 + list.length}`;
+      const isMgr = prev.role === 'Manager' || prev.role === 'Admin';
+      const entry: InterTransferRequest = {
+        id: `trf-${Date.now()}`,
+        transferNo,
+        fromLocationId,
+        toLocationId,
+        createdAt: new Date().toISOString(),
+        requestedBy: prev.role,
+        status: isMgr ? 'Counter Accepted' : 'Pending Counter',
+        lines: clean,
+      };
+      return {
+        ...prev,
+        interTransfers: [entry, ...list],
+        auditLogs: appendAudit(
+          prev,
+          'Inter-Transfer Requested',
+          `${transferNo}: ${fromLocationId} → ${toLocationId} (${clean.length} items)`
+        ),
+      };
+    });
+  };
+
+  const acceptInterTransfer = (transferId: string) => {
+    setState((prev) => {
+      const list = prev.interTransfers || [];
+      const target = list.find((t) => t.id === transferId);
+      if (!target || target.status !== 'Pending Counter') return prev;
+      return {
+        ...prev,
+        interTransfers: list.map((t) =>
+          t.id === transferId
+            ? { ...t, status: 'Counter Accepted', acceptedAt: new Date().toISOString() }
+            : t
+        ),
+        auditLogs: appendAudit(
+          prev,
+          'Inter-Transfer Accepted by Counter',
+          `${target.transferNo} accepted by ${target.fromLocationId} (awaiting Manager approval)`
+        ),
+      };
+    });
+  };
+
+  const approveInterTransfer = (transferId: string) => {
+    if (state.role !== 'Manager' && state.role !== 'Admin') return;
+    setState((prev) => {
+      const list = prev.interTransfers || [];
+      const target = list.find((t) => t.id === transferId);
+      if (!target || target.status !== 'Counter Accepted') return prev;
+      return {
+        ...prev,
+        interTransfers: list.map((t) =>
+          t.id === transferId
+            ? { ...t, status: 'Manager Approved', approvedAt: new Date().toISOString() }
+            : t
+        ),
+        auditLogs: appendAudit(
+          prev,
+          'Inter-Transfer Approved',
+          `${target.transferNo} approved by ${prev.role} — ready for ${target.fromLocationId} dispatch`
+        ),
+      };
+    });
+  };
+
+  const dispatchInterTransfer = (transferId: string) => {
+    setState((prev) => {
+      const list = prev.interTransfers || [];
+      const target = list.find((t) => t.id === transferId);
+      if (!target || target.status !== 'Manager Approved') return prev;
+      const now = new Date().toISOString();
+      const req = new Map<string, number>();
+      for (const l of target.lines) {
+        if (l.qty > 0) req.set(l.ingredientId, (req.get(l.ingredientId) ?? 0) + l.qty);
+      }
+      const ded = deductIngredientsFEFO(
+        prev.batches,
+        req,
+        target.transferNo,
+        prev.role,
+        target.fromLocationId
+      );
+      const outLedger = ded.newLedgerEntries.map((l) => ({
+        ...l,
+        type: 'transfer_out' as const,
+        locationId: target.fromLocationId,
+        note: `Dispatched inter-transfer to ${target.toLocationId}`,
+      }));
+      return {
+        ...prev,
+        batches: ded.updatedBatches,
+        ledger: [...outLedger, ...prev.ledger],
+        interTransfers: list.map((t) =>
+          t.id === transferId
+            ? { ...t, status: 'Dispatched', dispatchedAt: now }
+            : t
+        ),
+        auditLogs: appendAudit(
+          prev,
+          'Inter-Transfer Dispatched',
+          `${target.transferNo} dispatched from ${target.fromLocationId} → ${target.toLocationId}`
+        ),
+      };
+    });
+  };
+
+  const receiveInterTransfer = (
+    transferId: string,
+    receivedQtys?: Record<string, number>
+  ) => {
+    setState((prev) => {
+      const list = prev.interTransfers || [];
+      const target = list.find((t) => t.id === transferId);
+      if (!target || target.status !== 'Dispatched') return prev;
+      const now = new Date().toISOString();
+      const newBatches: StockBatch[] = [];
+      const inLedger: LedgerEntry[] = [];
+      for (const l of target.lines) {
+        const recQty =
+          receivedQtys && receivedQtys[l.ingredientId] !== undefined
+            ? Math.max(0, receivedQtys[l.ingredientId])
+            : l.qty;
+        if (recQty <= 0) continue;
+        const bId = `b-trf-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
+        newBatches.push({
+          id: bId,
+          ingredientId: l.ingredientId,
+          locationId: target.toLocationId,
+          batchNo: target.transferNo,
+          expiryDate: new Date(Date.now() + 14 * 86400000).toISOString().slice(0, 10),
+          qtyInitial: recQty,
+          qtyRemaining: recQty,
+          receivedAt: now,
+        });
+        inLedger.push({
+          id: `led-trfin-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+          timestamp: now,
+          type: 'transfer_in',
+          ingredientId: l.ingredientId,
+          locationId: target.toLocationId,
+          batchId: bId,
+          batchNo: target.transferNo,
+          qtyDelta: recQty,
+          reference: target.transferNo,
+          note:
+            recQty !== l.qty
+              ? `Received ${recQty} (dispatched ${l.qty}) from ${target.fromLocationId}`
+              : `Received inter-transfer from ${target.fromLocationId}`,
+          actorRole: prev.role,
+        });
+      }
+      return {
+        ...prev,
+        batches: [...newBatches, ...prev.batches],
+        ledger: [...inLedger, ...prev.ledger],
+        interTransfers: list.map((t) =>
+          t.id === transferId
+            ? { ...t, status: 'Received', receivedAt: now }
+            : t
+        ),
+        auditLogs: appendAudit(
+          prev,
+          'Inter-Transfer Received',
+          `${target.transferNo} received at ${target.toLocationId} (+stock added)`
+        ),
+      };
+    });
+  };
+
+  const rejectInterTransfer = (transferId: string, reason?: string) => {
+    setState((prev) => {
+      const list = prev.interTransfers || [];
+      const target = list.find((t) => t.id === transferId);
+      if (!target) return prev;
+      return {
+        ...prev,
+        interTransfers: list.map((t) =>
+          t.id === transferId
+            ? { ...t, status: 'Rejected', rejectReason: reason || 'Rejected' }
+            : t
+        ),
+        auditLogs: appendAudit(
+          prev,
+          'Inter-Transfer Rejected',
+          `${target.transferNo} rejected by ${prev.role}${reason ? `: ${reason}` : ''}`
+        ),
+      };
+    });
+  };
+
   const closeShift = (countedCash: number) => {
     setState((prev) => ({
       ...prev,
@@ -1525,6 +1749,7 @@ export const PosProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         note: deposit.note?.trim() || undefined,
         counterId: prev.activeCounterId,
         actorRole: prev.role,
+        status: (deposit.to === 'Manager' ? 'Pending' : 'Approved') as 'Pending' | 'Approved',
       };
       const prevDeposits = prev.shift.deposits || [];
       return {
@@ -1537,6 +1762,30 @@ export const PosProvider: React.FC<{ children: React.ReactNode }> = ({ children 
           prev,
           `Cash Deposit to ${deposit.to}`,
           `₹${deposit.amount} deposited to ${deposit.to}${entry.note ? ` (${entry.note})` : ''}`
+        ),
+      };
+    });
+  };
+
+  const approveCashDeposit = (depositId: string) => {
+    setState((prev) => {
+      const target = (prev.shift.deposits || []).find((d) => d.id === depositId);
+      if (!target || target.status === 'Approved') return prev;
+      const now = new Date().toISOString();
+      return {
+        ...prev,
+        shift: {
+          ...prev.shift,
+          deposits: (prev.shift.deposits || []).map((d) =>
+            d.id === depositId
+              ? { ...d, status: 'Approved' as const, approvedAt: now, approvedBy: prev.role }
+              : d
+          ),
+        },
+        auditLogs: appendAudit(
+          prev,
+          'Cash Deposit Approved',
+          `Approved ₹${target.amount} deposit to ${target.to}${target.note ? ` (${target.note})` : ''}`
         ),
       };
     });
@@ -1717,7 +1966,7 @@ export const PosProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
     const cgstAmount = Number((totalGst / 2).toFixed(2));
     const sgstAmount = Number((totalGst / 2).toFixed(2));
-    const grandTotal = Number((subtotal + cgstAmount + sgstAmount).toFixed(2));
+    const grandTotal = Math.round(subtotal + cgstAmount + sgstAmount);
 
     const cleanOrderPhone = (order.customerPhone || '').replace(/\D/g, '');
     const isGuestOrder =
@@ -1936,6 +2185,12 @@ export const PosProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         addVendor,
         addExpense,
         approveCounterTransfer,
+        requestInterTransfer,
+        acceptInterTransfer,
+        approveInterTransfer,
+        dispatchInterTransfer,
+        receiveInterTransfer,
+        rejectInterTransfer,
         receiveStockBatch,
         logWastage,
         moveExpiredBatchToWastage,
@@ -1943,6 +2198,7 @@ export const PosProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         closeShift,
         reopenShift,
         addCashDeposit,
+        approveCashDeposit,
         updateAppSettings,
         updateStaffUsers,
         resetDemoData,

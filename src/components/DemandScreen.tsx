@@ -1,22 +1,16 @@
 import React, { useMemo, useState } from 'react';
 import {
-  AlertTriangle,
   Check,
-  ChevronDown,
-  ChevronRight,
-  Edit3,
-  Minus,
   PackageCheck,
   Plus,
   Search,
   Send,
-  Trash2,
   Truck,
   X,
 } from 'lucide-react';
 import { usePos } from '../store/PosContext';
-import type { DemandLine, DemandOrder, Ingredient, Unit } from '../types';
-import { getUsableStock } from '../utils/inventory';
+import type { DemandOrder, Ingredient, Unit } from '../types';
+import { formatCurrency, formatDateTime, getUsableStock } from '../utils/inventory';
 
 interface DemandScreenProps {
   onShowToast: (msg: string) => void;
@@ -30,1212 +24,2199 @@ export const DemandScreen: React.FC<DemandScreenProps> = ({ onShowToast }) => {
     vendors,
     ingredients,
     batches,
-    ledger,
     demands,
     addIngredient,
     createDemand,
-    submitDemand,
-    updateDraftDemand,
-    deleteDemand,
     approveDemand,
     rejectDemand,
     dispatchDemand,
     receiveDemand,
-    closeDemand,
-    approveCounterTransfer,
+    interTransfers = [],
+    requestInterTransfer,
+    acceptInterTransfer,
+    approveInterTransfer,
+    dispatchInterTransfer,
+    receiveInterTransfer,
+    rejectInterTransfer,
   } = usePos();
 
+  const isCounter = role === 'Counter';
+  const isManager = role === 'Manager' || role === 'Admin';
+
+  // Counter tabs: 'new' | 'history' | 'transfer'
+  const [counterTab, setCounterTab] = useState<'new' | 'history' | 'transfer'>('new');
   const [ingSearch, setIngSearch] = useState('');
-  const [managerView, setManagerView] = useState<
-    'by_counter' | 'past' | 'current_stock' | 'consumption' | 'low_stock'
-  >('by_counter');
+  const [catFilter, setCatFilter] = useState<'All' | Ingredient['category']>('All');
+
+  // Row-level demand quantities keyed by ingredientId
+  const [rowDemands, setRowDemands] = useState<Record<string, number>>({});
+
+  // Manager / Warehouse tabs & filters
+  const [managerTab, setManagerTab] = useState<'review' | 'all' | 'transfer'>('review');
+  const [selectedManagerDemandId, setSelectedManagerDemandId] = useState<string | null>(null);
   const [counterFilter, setCounterFilter] = useState<string>('All');
   const [statusFilter, setStatusFilter] = useState<'All' | DemandOrder['status']>('All');
-  const [expandedDemandId, setExpandedDemandId] = useState<string | null>(null);
-  const [targetSendCounterId, setTargetSendCounterId] = useState<string>('counter-a');
 
-  // Active Demand Builder (queued from clicking ingredients on left sidebar)
-  const [editingDraftId, setEditingDraftId] = useState<string | null>(null);
-  const [draftLines, setDraftLines] = useState<
-    { ingredientId: string; qty: number }[]
-  >([]);
+  // Inline Counter-to-Counter Inter-Transfer state (NO modal!)
+  const [trfFrom, setTrfFrom] = useState<string>(
+    activeCounterId === 'counter-a' ? 'counter-b' : 'counter-a'
+  );
+  const [trfTo, setTrfTo] = useState<string>(activeCounterId || 'counter-a');
+  const [rowTransfers, setRowTransfers] = useState<Record<string, number>>({});
+  const [selectedTransferId, setSelectedTransferId] = useState<string | null>(null);
+  const [trfReceiveQtyMap, setTrfReceiveQtyMap] = useState<
+    Record<string, Record<string, number>>
+  >({});
 
-  // Inline "Counter adds new item to demand" creator
+  const selectedTransfer = useMemo(
+    () =>
+      selectedTransferId
+        ? interTransfers.find((t) => t.id === selectedTransferId) ?? null
+        : null,
+    [selectedTransferId, interTransfers]
+  );
+
+  // Add New Item modal (Counter)
   const [showNewIngModal, setShowNewIngModal] = useState(false);
   const [newIngName, setNewIngName] = useState('');
   const [newIngUnit, setNewIngUnit] = useState<Unit>('pcs');
   const [newIngCat, setNewIngCat] = useState<Ingredient['category']>('Frozen');
-  const [newIngQty, setNewIngQty] = useState('20');
+  const [newIngQty, setNewIngQty] = useState('10');
 
-  // Action Modals: Approve / Dispatch / Receive / Reject
-  const [approveTarget, setApproveTarget] = useState<DemandOrder | null>(null);
-  const [approveQtys, setApproveQtys] = useState<Record<string, number>>({});
-  const [approveSourceId, setApproveSourceId] = useState<string>('warehouse');
-  const [approveNote, setApproveNote] = useState('');
-
-  // Counter-to-Counter Transfer Modal
-  const [showTransfer, setShowTransfer] = useState(false);
-  const [trfFrom, setTrfFrom] = useState('counter-b');
-  const [trfTo, setTrfTo] = useState('counter-a');
-  const [trfIngId, setTrfIngId] = useState(ingredients[0]?.id || '');
-  const [trfQty, setTrfQty] = useState('10');
-
-  const [dispatchTarget, setDispatchTarget] = useState<DemandOrder | null>(null);
-  const [dispatchData, setDispatchData] = useState<
-    Record<string, { qty: number; batchNo: string; expiryDate: string }>
+  // Manager Review / Edit / Approve / Dispatch modal
+  const [reviewTarget, setReviewTarget] = useState<DemandOrder | null>(null);
+  const [reviewSourceId, setReviewSourceId] = useState<string>('main-store');
+  const [reviewQtys, setReviewQtys] = useState<Record<string, number>>({});
+  const [reviewBatches, setReviewBatches] = useState<
+    Record<string, { batchNo: string; expiryDate: string }>
   >({});
+  const [reviewNote, setReviewNote] = useState('');
 
+  // Counter Receive modal
   const [receiveTarget, setReceiveTarget] = useState<DemandOrder | null>(null);
   const [receiveQtys, setReceiveQtys] = useState<Record<string, number>>({});
 
+  // Reject modal
   const [rejectTarget, setRejectTarget] = useState<DemandOrder | null>(null);
   const [rejectReason, setRejectReason] = useState('');
 
-  // Map each ingredient -> last demanded qty & demandNo
-  const lastDemandByIngredient = useMemo(() => {
-    const map = new Map<string, { qty: number; demandNo: string }>();
-    // demands are ordered newest-first
-    for (const d of demands) {
-      if (d.status === 'Rejected') continue;
-      for (const l of d.lines) {
-        if (!map.has(l.ingredientId)) {
-          map.set(l.ingredientId, { qty: l.demandedQty, demandNo: d.demandNo });
-        }
+  const setTransferQty = (ingredientId: string, nextQty: number) => {
+    const clean = Math.max(0, Number(nextQty) || 0);
+    setRowTransfers((prev) => {
+      if (clean === 0) {
+        const copy = { ...prev };
+        delete copy[ingredientId];
+        return copy;
       }
+      return { ...prev, [ingredientId]: clean };
+    });
+  };
+
+  const selectedTransferCount = useMemo(
+    () => Object.values(rowTransfers).filter((q) => q > 0).length,
+    [rowTransfers]
+  );
+
+  const selectedTransferAmount = useMemo(
+    () =>
+      Object.entries(rowTransfers).reduce((sum, [id, qty]) => {
+        if (!(qty > 0)) return sum;
+        const ing = ingredients.find((i) => i.id === id);
+        return sum + qty * (ing?.costPerUnit ?? 0);
+      }, 0),
+    [rowTransfers, ingredients]
+  );
+
+  const effectiveTrfTo = isCounter ? activeCounterId : trfTo;
+  const effectiveTrfFrom =
+    isCounter && trfFrom === effectiveTrfTo
+      ? locations.find((l) => l.type === 'Counter' && l.id !== effectiveTrfTo)?.id || trfFrom
+      : trfFrom;
+
+  const handleRequestInterTransfer = () => {
+    if (effectiveTrfFrom === effectiveTrfTo) {
+      onShowToast('From and To locations must be different.');
+      return;
     }
-    return map;
-  }, [demands]);
+    const lines = Object.entries(rowTransfers)
+      .filter(([, q]) => q > 0)
+      .map(([ingredientId, qty]) => {
+        const ing = ingredients.find((i) => i.id === ingredientId);
+        return {
+          ingredientId,
+          ingredientName: ing?.name || ingredientId,
+          unit: ing?.unit || ('pcs' as Unit),
+          qty,
+        };
+      });
+    if (lines.length === 0) {
+      onShowToast('Enter Transfer Qty in at least one row first.');
+      return;
+    }
+    requestInterTransfer(effectiveTrfFrom, effectiveTrfTo, lines);
+    setRowTransfers({});
+    onShowToast(
+      isManager
+        ? `Inter-transfer created (${lines.length} items) — ready for Manager approval.`
+        : `Inter-transfer requested (${lines.length} items) — awaiting ${getLocationName(effectiveTrfFrom)} acceptance.`
+    );
+  };
+
+  const categories = useMemo(
+    () =>
+      ['All', ...Array.from(new Set(ingredients.map((i) => i.category)))] as (
+        | 'All'
+        | Ingredient['category']
+      )[],
+    [ingredients]
+  );
 
   const filteredIngredients = useMemo(
     () =>
-      ingredients.filter((i) =>
-        i.name.toLowerCase().includes(ingSearch.toLowerCase())
-      ),
-    [ingredients, ingSearch]
+      ingredients.filter((i) => {
+        const catOk = catFilter === 'All' || i.category === catFilter;
+        const searchOk = i.name.toLowerCase().includes(ingSearch.toLowerCase());
+        return catOk && searchOk;
+      }),
+    [ingredients, catFilter, ingSearch]
   );
 
-  const filteredDemands = demands.filter((d) => {
-    if (role === 'Counter' && d.fromLocationId !== activeCounterId) {
-      return false;
-    }
-    if (
-      role !== 'Counter' &&
-      managerView === 'by_counter' &&
-      counterFilter !== 'All' &&
-      d.fromLocationId !== counterFilter
-    ) {
-      return false;
-    }
-    if (
-      managerView === 'past' &&
-      d.status !== 'Closed' &&
-      d.status !== 'Rejected' &&
-      d.status !== 'Received'
-    ) {
-      return false;
-    }
-    return statusFilter === 'All' || d.status === statusFilter;
-  });
+  const selectedDemandCount = useMemo(
+    () => Object.values(rowDemands).filter((q) => q > 0).length,
+    [rowDemands]
+  );
 
-  // Total Consumption per ingredient from Ledger (sold + wastage)
-  const consumptionRows = useMemo(() => {
-    return ingredients.map((ing) => {
-      const sold = ledger
-        .filter(
-          (l) =>
-            l.ingredientId === ing.id &&
-            (l.type === 'sold' || l.type === 'void_reversal')
-        )
-        .reduce((s, l) => s + -l.qtyDelta, 0);
-      const wastage = ledger
-        .filter((l) => l.ingredientId === ing.id && l.type === 'wastage')
-        .reduce((s, l) => s + -l.qtyDelta, 0);
-      return {
-        ing,
-        sold,
-        wastage,
-        totalConsumed: sold + wastage,
-      };
-    });
-  }, [ingredients, ledger]);
+  const selectedDemandAmount = useMemo(
+    () =>
+      Object.entries(rowDemands).reduce((sum, [id, qty]) => {
+        if (!(qty > 0)) return sum;
+        const ing = ingredients.find((i) => i.id === id);
+        return sum + qty * (ing?.costPerUnit ?? 0);
+      }, 0),
+    [rowDemands, ingredients]
+  );
 
-  const lowStockRows = useMemo(() => {
-    const counters = locations.filter((l) => l.type === 'Counter');
-    const rows: { ing: Ingredient; locId: string; locName: string; stock: number }[] = [];
-    for (const c of counters) {
-      for (const ing of ingredients) {
-        const st = getUsableStock(batches, ing.id, c.id);
-        if (st <= ing.reorderLevel) {
-          rows.push({ ing, locId: c.id, locName: c.name, stock: st });
-        }
+  const setRowQty = (ingredientId: string, nextQty: number) => {
+    const clean = Math.max(0, Number(nextQty) || 0);
+    setRowDemands((prev) => {
+      if (clean === 0) {
+        const copy = { ...prev };
+        delete copy[ingredientId];
+        return copy;
       }
-    }
-    return rows;
-  }, [locations, ingredients, batches]);
-
-  const handleClickIngredient = (ing: Ingredient) => {
-    const step = ing.unit === 'pcs' ? 5 : 250;
-    setDraftLines((prev) => {
-      const existing = prev.find((p) => p.ingredientId === ing.id);
-      if (existing) {
-        return prev.map((p) =>
-          p.ingredientId === ing.id ? { ...p, qty: p.qty + step } : p
-        );
-      }
-      const last = lastDemandByIngredient.get(ing.id);
-      return [
-        ...prev,
-        { ingredientId: ing.id, qty: last ? last.qty : ing.reorderLevel || step },
-      ];
+      return { ...prev, [ingredientId]: clean };
     });
   };
 
-  const handleCreateNewItemAndDemand = () => {
-    if (!newIngName.trim()) return;
-    const created = addIngredient({
-      name: newIngName.trim(),
-      unit: newIngUnit,
-      costPerUnit: 0,
-      reorderLevel: 10,
-      category: newIngCat,
-    });
-    const qty = parseFloat(newIngQty) || 10;
-    setDraftLines((prev) => [...prev, { ingredientId: created.id, qty }]);
-    onShowToast(`Added "${created.name}" to Demand`);
-    setNewIngName('');
-    setShowNewIngModal(false);
-  };
-
-  const handleSubmitDraft = (asDraft: boolean) => {
-    const lines: DemandLine[] = draftLines
-      .filter((dl) => dl.qty > 0)
-      .map((dl) => {
-        const ing = ingredients.find((i) => i.id === dl.ingredientId)!;
+  const handleSendDemand = () => {
+    const lines = Object.entries(rowDemands)
+      .filter(([, qty]) => qty > 0)
+      .map(([ingredientId, qty]) => {
+        const ing = ingredients.find((i) => i.id === ingredientId);
         return {
-          ingredientId: ing.id,
-          ingredientName: ing.name,
-          unit: ing.unit,
-          demandedQty: dl.qty,
+          ingredientId,
+          ingredientName: ing?.name || ingredientId,
+          unit: ing?.unit || 'pcs',
+          demandedQty: qty,
         };
       });
-    if (lines.length === 0) return;
-    if (editingDraftId) {
-      updateDraftDemand(editingDraftId, lines, !asDraft);
-      onShowToast(
-        asDraft ? 'Draft demand updated' : 'Draft updated & submitted to Manager'
-      );
-      setEditingDraftId(null);
-    } else {
-      createDemand(lines, asDraft, activeCounterId, 'warehouse');
-      onShowToast(asDraft ? 'Demand saved as Draft' : 'Demand requested to Manager');
+    if (lines.length === 0) {
+      onShowToast('Enter Demand Qty in at least one row first.');
+      return;
     }
-    setDraftLines([]);
+    createDemand(lines, false, activeCounterId, 'main-store');
+    setRowDemands({});
+    setCounterTab('history');
+    onShowToast(`Demand sent to Manager (${lines.length} items).`);
   };
 
-  const handleLoadDraftForEdit = (d: DemandOrder) => {
-    setEditingDraftId(d.id);
-    setDraftLines(
-      d.lines.map((l) => ({ ingredientId: l.ingredientId, qty: l.demandedQty }))
-    );
-    onShowToast(`Editing ${d.demandNo} — click ingredients on left to add/edit`);
-  };
+  const filteredDemands = useMemo(
+    () =>
+      demands.filter((d) => {
+        if (isCounter && d.fromLocationId !== activeCounterId) return false;
+        if (!isCounter && counterFilter !== 'All' && d.fromLocationId !== counterFilter) {
+          return false;
+        }
+        if (statusFilter !== 'All' && d.status !== statusFilter) return false;
+        return true;
+      }),
+    [demands, isCounter, activeCounterId, counterFilter, statusFilter]
+  );
 
-  const handleDirectSendDraft = () => {
-    if (draftLines.length === 0) return;
-    let sentCount = 0;
-    for (const dl of draftLines) {
-      if (dl.qty > 0) {
-        approveCounterTransfer('warehouse', targetSendCounterId, dl.ingredientId, dl.qty);
-        sentCount++;
-      }
+  const managerActionableDemands = useMemo(
+    () =>
+      demands.filter(
+        (d) =>
+          (counterFilter === 'All' || d.fromLocationId === counterFilter) &&
+          (d.status === 'Requested' || d.status === 'Approved')
+      ),
+    [demands, counterFilter]
+  );
+
+  const activeManagerDemand = useMemo(() => {
+    if (selectedManagerDemandId) {
+      const found = demands.find((d) => d.id === selectedManagerDemandId);
+      if (found) return found;
     }
-    const targetName =
-      locations.find((l) => l.id === targetSendCounterId)?.name || targetSendCounterId;
-    onShowToast(`Direct sent ${sentCount} item(s) from Warehouse → ${targetName}`);
-    setDraftLines([]);
-    setEditingDraftId(null);
+    return managerActionableDemands[0] || filteredDemands[0] || null;
+  }, [selectedManagerDemandId, demands, managerActionableDemands, filteredDemands]);
+
+  // Inline Manager review edits keyed by demandId
+  const [inlineSourceMap, setInlineSourceMap] = useState<Record<string, string>>({});
+  const [inlineNoteMap, setInlineNoteMap] = useState<Record<string, string>>({});
+  const [inlineQtyMap, setInlineQtyMap] = useState<Record<string, Record<string, number>>>({});
+  const [inlineBatchMap, setInlineBatchMap] = useState<
+    Record<string, Record<string, { batchNo: string; expiryDate: string }>>
+  >({});
+
+  const getInlineSource = (d: DemandOrder) =>
+    inlineSourceMap[d.id] || d.supplySourceId || 'main-store';
+
+  const getInlineQty = (d: DemandOrder, ingredientId: string, fallback: number) =>
+    inlineQtyMap[d.id]?.[ingredientId] ?? fallback;
+
+  const setInlineQty = (demandId: string, ingredientId: string, val: number) => {
+    setInlineQtyMap((prev) => ({
+      ...prev,
+      [demandId]: {
+        ...(prev[demandId] || {}),
+        [ingredientId]: Math.max(0, val),
+      },
+    }));
   };
 
-  const openApprove = (d: DemandOrder) => {
-    const map: Record<string, number> = {};
-    d.lines.forEach((l) => {
-      map[l.ingredientId] = l.demandedQty;
-    });
-    setApproveQtys(map);
-    setApproveSourceId(d.supplySourceId || 'warehouse');
-    setApproveNote('');
-    setApproveTarget(d);
+  const getInlineBatch = (d: DemandOrder, ingredientId: string, defNo: string, defExp: string) =>
+    inlineBatchMap[d.id]?.[ingredientId] || { batchNo: defNo, expiryDate: defExp };
+
+  const setInlineBatch = (
+    demandId: string,
+    ingredientId: string,
+    next: { batchNo: string; expiryDate: string }
+  ) => {
+    setInlineBatchMap((prev) => ({
+      ...prev,
+      [demandId]: {
+        ...(prev[demandId] || {}),
+        [ingredientId]: next,
+      },
+    }));
   };
 
-  const locName = (id: string) =>
+  const [selectedHistoryDemandId, setSelectedHistoryDemandId] = useState<string | null>(null);
+  const [inlineReceiveMap, setInlineReceiveMap] = useState<Record<string, Record<string, number>>>({});
+
+  const activeHistoryDemand = useMemo(() => {
+    if (selectedHistoryDemandId) {
+      const found = filteredDemands.find((d) => d.id === selectedHistoryDemandId);
+      if (found) return found;
+    }
+    return filteredDemands[0] || null;
+  }, [selectedHistoryDemandId, filteredDemands]);
+
+  const getInlineReceiveQty = (d: DemandOrder, ingredientId: string, fallback: number) =>
+    inlineReceiveMap[d.id]?.[ingredientId] ?? fallback;
+
+  const setInlineReceiveQty = (demandId: string, ingredientId: string, val: number) => {
+    setInlineReceiveMap((prev) => ({
+      ...prev,
+      [demandId]: {
+        ...(prev[demandId] || {}),
+        [ingredientId]: Math.max(0, val),
+      },
+    }));
+  };
+
+  const getLocationName = (id?: string) =>
     locations.find((l) => l.id === id)?.name ||
     vendors.find((v) => v.id === id)?.name ||
-    id;
+    id ||
+    'Main Store';
 
-  const openDispatch = (d: DemandOrder) => {
-    const defaultExp = new Date(Date.now() + 21 * 86400000)
-      .toISOString()
-      .slice(0, 10);
-    const map: Record<
-      string,
-      { qty: number; batchNo: string; expiryDate: string }
-    > = {};
-    d.lines.forEach((l, idx) => {
-      map[l.ingredientId] = {
-        qty: l.approvedQty ?? l.demandedQty,
-        batchNo: `${d.demandNo}-${idx + 1}`,
-        expiryDate: defaultExp,
-      };
-    });
-    setDispatchData(map);
-    setDispatchTarget(d);
-  };
-
-  const openReceive = (d: DemandOrder) => {
-    const map: Record<string, number> = {};
-    d.lines.forEach((l) => {
-      map[l.ingredientId] = l.dispatchedQty ?? l.approvedQty ?? l.demandedQty;
-    });
-    setReceiveQtys(map);
-    setReceiveTarget(d);
-  };
-
-  const statusPillClass = (s: DemandOrder['status']) => {
-    switch (s) {
-      case 'Draft':
-        return 'pill-slate';
+  const statusBadgeClass = (status: DemandOrder['status']) => {
+    switch (status) {
       case 'Requested':
         return 'pill-amber';
       case 'Approved':
         return 'pill-blue';
       case 'Dispatched':
-        return 'pill-purple';
+        return 'pill-blue';
       case 'Received':
-        return 'pill-amber';
       case 'Closed':
         return 'pill-green';
       case 'Rejected':
         return 'pill-red';
+      default:
+        return 'pill-slate';
     }
   };
 
+  const counterTransferActionCount = useMemo(() => {
+    if (!isCounter) {
+      return interTransfers.filter((t) => t.status === 'Counter Accepted').length;
+    }
+    return interTransfers.filter(
+      (t) =>
+        (t.fromLocationId === activeCounterId &&
+          (t.status === 'Pending Counter' || t.status === 'Manager Approved')) ||
+        (t.toLocationId === activeCounterId && t.status === 'Dispatched')
+    ).length;
+  }, [interTransfers, isCounter, activeCounterId]);
+
+  const activeCounterName =
+    locations.find((l) => l.id === activeCounterId)?.name || activeCounterId;
+
+  const counterDispatchedCount = useMemo(
+    () =>
+      demands.filter(
+        (d) => d.fromLocationId === activeCounterId && d.status === 'Dispatched'
+      ).length,
+    [demands, activeCounterId]
+  );
+
   return (
-    <div className="demand-layout">
-      {/* Left Sidebar: All Ingredients (Click to Add to Demand) */}
-      <aside className="demand-sidebar card">
-        <div className="demand-sidebar-head">
-          <div>
-            <h3>All Ingredients</h3>
-            <span className="muted">Click any item to add to demand</span>
-          </div>
-          <button
-            className="btn btn-primary btn-sm"
-            onClick={() => setShowNewIngModal(true)}
-            title="Counter can add a new item to demand"
-          >
-            <Plus size={14} /> New Item
-          </button>
+    <div className="page-container full-width">
+      {/* Header */}
+      <div className="page-header">
+        <div>
+          <h2>
+            {isCounter ? `Demand Console — ${activeCounterName}` : 'Demand Management'}
+          </h2>
+          <p className="muted">
+            {isCounter
+              ? 'Enter Demand Qty in any row below and click Send Demand to request stock from Manager.'
+              : 'Review incoming counter demands, edit quantities, approve & dispatch (auto-updates Manager & Counter inventory).'}
+          </p>
         </div>
 
-        <div className="demand-sidebar-search">
-          <Search size={14} />
-          <input
-            type="text"
-            placeholder="Search ingredients..."
-            value={ingSearch}
-            onChange={(e) => setIngSearch(e.target.value)}
-          />
-        </div>
-
-        <div className="demand-ing-list">
-          {filteredIngredients.map((ing) => {
-            const presentStock = getUsableStock(
-              batches,
-              ing.id,
-              role === 'Counter' ? activeCounterId : undefined
-            );
-            const isLow = presentStock <= ing.reorderLevel;
-            const last = lastDemandByIngredient.get(ing.id);
-            const inDraft = draftLines.find((d) => d.ingredientId === ing.id);
-
-            return (
-              <button
-                key={ing.id}
-                className={`demand-ing-item ${inDraft ? 'selected' : ''}`}
-                onClick={() => handleClickIngredient(ing)}
-              >
-                <div className="demand-ing-top">
-                  <strong>{ing.name}</strong>
-                  {inDraft ? (
-                    <span className="pill pill-blue">
-                      +{inDraft.qty} {ing.unit}
-                    </span>
-                  ) : (
-                    isLow && <span className="pill pill-red">Low</span>
-                  )}
-                </div>
-                <div className="demand-ing-meta">
-                  <span className={isLow ? 'text-red font-bold' : ''}>
-                    Present: {presentStock} {ing.unit}
-                  </span>
-                  <span className="muted">
-                    {last
-                      ? `Last: ${last.qty} ${ing.unit} (${last.demandNo})`
-                      : 'Last: —'}
-                  </span>
-                </div>
-              </button>
-            );
-          })}
-        </div>
-      </aside>
-
-      {/* Right Main Area: Demand Views, Current Stock, Consumption, Low Stock & Direct Send */}
-      <section className="demand-main">
-        {/* 6-View Manager / Counter Navigation Strip */}
-        <div className="card pad-md stack-sm">
-          <div className="row-actions" style={{ justifyContent: 'space-between', flexWrap: 'wrap' }}>
-            <div className="category-pills">
-              <button
-                className={`cat-pill ${managerView === 'by_counter' ? 'active' : ''}`}
-                onClick={() => setManagerView('by_counter')}
-              >
-                {role === 'Counter' ? '1. My Demands' : '1. Demand by Counter'}
-              </button>
-              <button
-                className={`cat-pill ${managerView === 'past' ? 'active' : ''}`}
-                onClick={() => setManagerView('past')}
-              >
-                2. All Past Demand
-              </button>
-              {role !== 'Counter' && (
+        <div className="row-actions" style={{ flexWrap: 'wrap' }}>
+          {isCounter ? (
+            <>
+              <div className="period-tabs">
+                <button
+                  type="button"
+                  className={`period-tab ${counterTab === 'new' ? 'active' : ''}`}
+                  onClick={() => setCounterTab('new')}
+                >
+                  New Demand
+                </button>
+                <button
+                  type="button"
+                  className={`period-tab ${counterTab === 'history' ? 'active' : ''}`}
+                  onClick={() => setCounterTab('history')}
+                >
+                  My Demands ({filteredDemands.length})
+                  {counterDispatchedCount > 0 ? ` • ${counterDispatchedCount} Ready` : ''}
+                </button>
+                <button
+                  type="button"
+                  className={`period-tab ${counterTab === 'transfer' ? 'active' : ''}`}
+                  onClick={() => setCounterTab('transfer')}
+                >
+                  Counter Transfer
+                  {counterTransferActionCount > 0 ? ` (${counterTransferActionCount})` : ''}
+                </button>
+              </div>
+              {counterTab === 'new' && (
                 <>
                   <button
-                    className={`cat-pill ${managerView === 'current_stock' ? 'active' : ''}`}
-                    onClick={() => setManagerView('current_stock')}
+                    type="button"
+                    className="btn btn-secondary btn-sm"
+                    onClick={() => setShowNewIngModal(true)}
                   >
-                    3. Current Stock
+                    <Plus size={14} /> New Item
                   </button>
                   <button
-                    className={`cat-pill ${managerView === 'consumption' ? 'active' : ''}`}
-                    onClick={() => setManagerView('consumption')}
+                    type="button"
+                    className="btn btn-primary btn-sm"
+                    disabled={selectedDemandCount === 0}
+                    onClick={handleSendDemand}
                   >
-                    4. Total Consumption
+                    <Send size={14} /> Send Demand ({selectedDemandCount})
                   </button>
                 </>
               )}
-              <button
-                className={`cat-pill ${managerView === 'low_stock' ? 'active' : ''}`}
-                onClick={() => setManagerView('low_stock')}
-              >
-                {role === 'Counter' ? '3. Low Stock' : `5. Low Stock (${lowStockRows.length})`}
-              </button>
-            </div>
-            {(role === 'Manager' || role === 'Admin') && (
-              <button
-                className="btn btn-primary btn-sm"
-                onClick={() => {
-                  setTrfFrom('warehouse');
-                  setTrfTo('counter-a');
-                  setShowTransfer(true);
-                }}
-              >
-                <Truck size={14} /> 6. Direct Send Stock
-              </button>
-            )}
-          </div>
-
-          {role !== 'Counter' && managerView === 'by_counter' && (
-            <div className="category-pills">
-              <button
-                className={`cat-pill ${counterFilter === 'All' ? 'active' : ''}`}
-                onClick={() => setCounterFilter('All')}
-              >
-                All Counters
-              </button>
-              {locations
-                .filter((l) => l.type === 'Counter')
-                .map((c) => (
-                  <button
-                    key={c.id}
-                    className={`cat-pill ${counterFilter === c.id ? 'active' : ''}`}
-                    onClick={() => setCounterFilter(c.id)}
-                  >
-                    {c.name} ({demands.filter((d) => d.fromLocationId === c.id).length})
-                  </button>
-                ))}
-            </div>
-          )}
-        </div>
-
-        {/* View 3: Current Stock Across All Locations */}
-        {managerView === 'current_stock' && (
-          <div className="card table-card">
-            <div className="card-subhead">
-              <h3>Current Stock by Location</h3>
-            </div>
-            <table className="data-table compact">
-              <thead>
-                <tr>
-                  <th>Ingredient</th>
-                  {locations.map((l) => (
-                    <th key={l.id} align="right">
-                      {l.name}
-                    </th>
-                  ))}
-                </tr>
-              </thead>
-              <tbody>
-                {ingredients.map((ing) => (
-                  <tr key={ing.id}>
-                    <td>
-                      <strong>{ing.name}</strong>{' '}
-                      <span className="muted">({ing.unit})</span>
-                    </td>
-                    {locations.map((l) => {
-                      const qty = getUsableStock(batches, ing.id, l.id);
-                      const isLow = l.type === 'Counter' && qty <= ing.reorderLevel;
-                      return (
-                        <td key={l.id} align="right">
-                          <span className={isLow ? 'text-red font-bold' : ''}>
-                            {qty}
-                          </span>
-                        </td>
-                      );
-                    })}
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-        )}
-
-        {/* View 4: Total Consumption */}
-        {managerView === 'consumption' && (
-          <div className="card table-card">
-            <div className="card-subhead">
-              <h3>Total Consumption (Recipe Sales + Wastage)</h3>
-            </div>
-            <table className="data-table compact">
-              <thead>
-                <tr>
-                  <th>Ingredient</th>
-                  <th align="right">Sold (Recipe)</th>
-                  <th align="right">Wastage</th>
-                  <th align="right">Total Consumed</th>
-                </tr>
-              </thead>
-              <tbody>
-                {consumptionRows.map((r) => (
-                  <tr key={r.ing.id}>
-                    <td>
-                      <strong>{r.ing.name}</strong>{' '}
-                      <span className="muted">({r.ing.unit})</span>
-                    </td>
-                    <td align="right">{r.sold}</td>
-                    <td align="right" className="text-red">
-                      {r.wastage}
-                    </td>
-                    <td align="right">
-                      <strong>
-                        {r.totalConsumed} {r.ing.unit}
-                      </strong>
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-        )}
-
-        {/* View 5: Low Stock with 1-Click Direct Send */}
-        {managerView === 'low_stock' && (
-          <div className="card table-card">
-            <div className="card-subhead">
-              <h3>Low Stock Alerts Across Counters ({lowStockRows.length})</h3>
-            </div>
-            <table className="data-table compact">
-              <thead>
-                <tr>
-                  <th>Counter</th>
-                  <th>Ingredient</th>
-                  <th align="right">Current Stock</th>
-                  <th align="right">Reorder Level</th>
-                  {(role === 'Manager' || role === 'Admin') && (
-                    <th align="right">Direct Send</th>
-                  )}
-                </tr>
-              </thead>
-              <tbody>
-                {lowStockRows.length === 0 ? (
-                  <tr>
-                    <td colSpan={5} className="muted">
-                      All counters are above reorder level.
-                    </td>
-                  </tr>
-                ) : (
-                  lowStockRows.map((row) => (
-                    <tr key={`${row.locId}-${row.ing.id}`}>
-                      <td>
-                        <span className="pill pill-slate">{row.locName}</span>
-                      </td>
-                      <td>
-                        <strong>{row.ing.name}</strong>
-                      </td>
-                      <td align="right" className="text-red font-bold">
-                        {row.stock} {row.ing.unit}
-                      </td>
-                      <td align="right">
-                        {row.ing.reorderLevel} {row.ing.unit}
-                      </td>
-                      {(role === 'Manager' || role === 'Admin') && (
-                        <td align="right">
-                          <button
-                            className="btn btn-primary btn-sm"
-                            onClick={() => {
-                              setTrfFrom('warehouse');
-                              setTrfTo(row.locId);
-                              setTrfIngId(row.ing.id);
-                              setTrfQty(String(row.ing.reorderLevel));
-                              setShowTransfer(true);
-                            }}
-                          >
-                            <Truck size={13} /> Send Stock
-                          </button>
-                        </td>
-                      )}
-                    </tr>
-                  ))
-                )}
-              </tbody>
-            </table>
-          </div>
-        )}
-
-        {(managerView === 'by_counter' || managerView === 'past') && (
-          <>
-        {/* Active Demand / Direct Send Builder (for Manager, only shown when items are queued from left sidebar) */}
-        {(role !== 'Manager' || draftLines.length > 0) && (
-        <div className="card demand-builder">
-          <div className="demand-head">
-            <div>
-              <h3>
-                {editingDraftId
-                  ? `Editing Draft (${draftLines.length} items)`
-                  : role === 'Manager'
-                  ? `Quick Stock Send / Demand (${draftLines.length} items)`
-                  : `New Demand Draft (${draftLines.length} items)`}
-              </h3>
-              <span className="muted">
-                Click ingredients on the left to add; adjust quantities below.
-              </span>
-            </div>
-            {draftLines.length > 0 && (
-              <div className="row-actions" style={{ flexWrap: 'wrap' }}>
-                {(role === 'Manager' || role === 'Admin') && !editingDraftId && (
-                  <>
-                    <select
-                      className="input input-sm"
-                      style={{ width: 'auto' }}
-                      value={targetSendCounterId}
-                      onChange={(e) => setTargetSendCounterId(e.target.value)}
-                      title="Target Counter for Direct Send"
-                    >
-                      {locations
-                        .filter((l) => l.type === 'Counter')
-                        .map((c) => (
-                          <option key={c.id} value={c.id}>
-                            To: {c.name}
-                          </option>
-                        ))}
-                    </select>
-                    <button
-                      className="btn btn-success btn-sm"
-                      onClick={handleDirectSendDraft}
-                    >
-                      <Truck size={13} /> Direct Send Now
-                    </button>
-                  </>
-                )}
+            </>
+          ) : (
+            <>
+              <div className="period-tabs">
                 <button
-                  className="btn btn-secondary btn-sm"
-                  onClick={() => handleSubmitDraft(true)}
+                  type="button"
+                  className={`period-tab ${managerTab === 'review' ? 'active' : ''}`}
+                  onClick={() => setManagerTab('review')}
                 >
-                  {editingDraftId ? 'Update Draft' : 'Save Draft'}
+                  Review &amp; Dispatch ({managerActionableDemands.length})
                 </button>
                 <button
-                  className="btn btn-primary btn-sm"
-                  onClick={() => handleSubmitDraft(false)}
+                  type="button"
+                  className={`period-tab ${managerTab === 'all' ? 'active' : ''}`}
+                  onClick={() => setManagerTab('all')}
                 >
-                  <Send size={13} /> Submit Demand
+                  All Demands ({filteredDemands.length})
                 </button>
                 <button
-                  className="icon-btn danger"
-                  onClick={() => {
-                    setDraftLines([]);
-                    setEditingDraftId(null);
-                  }}
-                  title="Clear draft"
+                  type="button"
+                  className={`period-tab ${managerTab === 'transfer' ? 'active' : ''}`}
+                  onClick={() => setManagerTab('transfer')}
                 >
-                  <Trash2 size={14} />
+                  Counter Transfer ({interTransfers.filter((t) => t.status === 'Counter Accepted').length})
                 </button>
               </div>
-            )}
+            </>
+          )}
+        </div>
+      </div>
+
+      {/* COUNTER VIEW: TAB 1 — LEFT CATEGORY SIDEBAR + BEAUTIFUL DEMAND TABLE */}
+      {isCounter && counterTab === 'new' && (
+        <div className="demand-cat-layout">
+          <aside className="pos-cat-rail demand-cat-rail" aria-label="Ingredient categories">
+            {categories.map((c) => {
+              const count =
+                c === 'All'
+                  ? ingredients.length
+                  : ingredients.filter((i) => i.category === c).length;
+              const tints: Record<string, string> = {
+                All: '#e0f2fe',
+                Frozen: '#e0e7ff',
+                Sauces: '#ffe4e6',
+                Groceries: '#fef3c7',
+                Veggies: '#dcfce7',
+                Bakery: '#ffedd5',
+                Dairy: '#f3e8ff',
+                Beverages: '#cffafe',
+                Packaging: '#f1f5f9',
+              };
+              return (
+                <button
+                  key={c}
+                  type="button"
+                  className={`cat-rail-card ${catFilter === c ? 'active' : ''}`}
+                  style={{ '--cat-tint': tints[c] || '#f8fafc' } as React.CSSProperties}
+                  onClick={() => setCatFilter(c)}
+                >
+                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', width: '100%', gap: 6 }}>
+                    <span className="cat-rail-label">{c}</span>
+                    <span className="muted" style={{ fontSize: 11 }}>{count}</span>
+                  </div>
+                </button>
+              );
+            })}
+          </aside>
+
+          <div className="demand-table-main">
+            <div className="stock-toolbar" style={{ marginBottom: 10 }}>
+              <div className="search-box" style={{ maxWidth: 360, flex: 1 }}>
+                <Search size={15} />
+                <input
+                  type="text"
+                  placeholder="Search ingredients..."
+                  value={ingSearch}
+                  onChange={(e) => setIngSearch(e.target.value)}
+                />
+              </div>
+              <span className="muted" style={{ fontSize: 12.5 }}>
+                Showing <strong>{filteredIngredients.length}</strong> items •{' '}
+                <strong className="text-green">{selectedDemandCount}</strong> selected for demand
+              </span>
+            </div>
+
+            <div className="card table-card demand-pretty-wrap">
+              <table className="data-table demand-pretty-table">
+                <thead>
+                  <tr>
+                    <th style={{ width: 38 }}>#</th>
+                    <th>Ingredient</th>
+                    <th>Category</th>
+                    <th>Unit</th>
+                    <th style={{ textAlign: 'right' }}>Rate</th>
+                    <th style={{ textAlign: 'center' }}>Stock</th>
+                    <th style={{ textAlign: 'center' }}>Reorder</th>
+                    <th style={{ width: 110, textAlign: 'center' }}>
+                      Demand Qty
+                    </th>
+                    <th style={{ width: 100, textAlign: 'right' }}>
+                      Amount
+                    </th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {filteredIngredients.map((ing, idx) => {
+                    const stock = getUsableStock(batches, ing.id, activeCounterId);
+                    const isLow = stock <= ing.reorderLevel;
+                    const demandQty = rowDemands[ing.id] || 0;
+                    const lineAmt = demandQty * ing.costPerUnit;
+
+                    return (
+                      <tr
+                        key={ing.id}
+                        className={
+                          demandQty > 0
+                            ? 'demand-row-active'
+                            : isLow
+                            ? 'demand-row-low'
+                            : ''
+                        }
+                      >
+                        <td className="muted">{idx + 1}</td>
+                        <td>
+                          <strong>{ing.name}</strong>
+                        </td>
+                        <td>
+                          <span className="pill pill-slate">{ing.category}</span>
+                        </td>
+                        <td className="muted">{ing.unit}</td>
+                        <td style={{ textAlign: 'right' }} className="muted">
+                          {formatCurrency(ing.costPerUnit)}
+                        </td>
+                        <td style={{ textAlign: 'center' }}>
+                          <span className={`pill ${isLow ? 'pill-red' : 'pill-green'}`}>
+                            {stock} {ing.unit}
+                          </span>
+                        </td>
+                        <td style={{ textAlign: 'center' }} className="muted">
+                          {ing.reorderLevel} {ing.unit}
+                        </td>
+                        <td style={{ textAlign: 'center' }}>
+                          <input
+                            type="text"
+                            inputMode="decimal"
+                            className="input input-sm"
+                            style={{
+                              width: 80,
+                              textAlign: 'center',
+                              fontWeight: 700,
+                            }}
+                            value={demandQty || ''}
+                            placeholder="0"
+                            onChange={(e) => {
+                              const raw = e.target.value.replace(/[^0-9.]/g, '');
+                              setRowQty(ing.id, parseFloat(raw) || 0);
+                            }}
+                          />
+                        </td>
+                        <td style={{ textAlign: 'right' }}>
+                          <strong className={lineAmt > 0 ? 'text-green' : 'muted'}>
+                            {lineAmt > 0 ? formatCurrency(lineAmt) : '—'}
+                          </strong>
+                        </td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
           </div>
 
-          {draftLines.length === 0 ? (
-            <div className="pad-md muted">
-              No items selected yet. Click any ingredient in the left sidebar to start a demand.
+          {/* Right Sidebar: Demand Amount Summary & Live Status */}
+          <aside className="demand-status-sidebar">
+            <div className="card kpi-card" style={{ borderColor: '#bbf7d0', background: '#f0fdf4' }}>
+              <div className="muted">Demand Placed Amount ({selectedDemandCount} items)</div>
+              <div className="kpi-value text-green">
+                {formatCurrency(selectedDemandAmount)}
+              </div>
             </div>
-          ) : (
+
+            <div className="card pad-md stack-md">
+              <div className="row-actions" style={{ justifyContent: 'space-between' }}>
+                <h3>Demand Cart ({selectedDemandCount})</h3>
+                {selectedDemandCount > 0 && (
+                  <button
+                    type="button"
+                    className="btn btn-ghost btn-sm"
+                    onClick={() => setRowDemands({})}
+                  >
+                    Clear
+                  </button>
+                )}
+              </div>
+
+              {selectedDemandCount === 0 ? (
+                <p className="muted" style={{ margin: 0 }}>
+                  Enter Demand Qty in any row to build your request.
+                </p>
+              ) : (
+                <div className="stack-sm" style={{ maxHeight: 220, overflowY: 'auto' }}>
+                  {Object.entries(rowDemands)
+                    .filter(([, q]) => q > 0)
+                    .map(([id, qty]) => {
+                      const ing = ingredients.find((i) => i.id === id);
+                      const amt = qty * (ing?.costPerUnit ?? 0);
+                      return (
+                        <div key={id} className="split-stat" style={{ fontSize: 12.5 }}>
+                          <span>
+                            {ing?.name || id}{' '}
+                            <span className="muted">
+                              ({qty} {ing?.unit})
+                            </span>
+                          </span>
+                          <strong>{formatCurrency(amt)}</strong>
+                        </div>
+                      );
+                    })}
+                </div>
+              )}
+
+              <button
+                type="button"
+                className="btn btn-primary"
+                style={{ width: '100%', justifyContent: 'center' }}
+                disabled={selectedDemandCount === 0}
+                onClick={handleSendDemand}
+              >
+                <Send size={14} /> Send Demand ({selectedDemandCount})
+              </button>
+            </div>
+          </aside>
+        </div>
+      )}
+
+      {/* MANAGER / WAREHOUSE VIEW: 3-COLUMN REVIEW & DISPATCH (MATCHING COUNTER UI) */}
+      {!isCounter && managerTab === 'review' && (
+        <div className="demand-cat-layout">
+          {/* Left Sidebar: Demands List */}
+          <aside className="pos-cat-rail demand-cat-rail" aria-label="Incoming demands">
+            {(filteredDemands.length === 0 ? [] : filteredDemands).map((d) => {
+              const isSelected = activeManagerDemand?.id === d.id;
+              const tint =
+                d.status === 'Requested'
+                  ? '#fef3c7'
+                  : d.status === 'Approved'
+                  ? '#e0f2fe'
+                  : d.status === 'Dispatched'
+                  ? '#ede9fe'
+                  : d.status === 'Received' || d.status === 'Closed'
+                  ? '#dcfce7'
+                  : '#ffe4e6';
+              return (
+                <button
+                  key={d.id}
+                  type="button"
+                  className={`cat-rail-card ${isSelected ? 'active' : ''}`}
+                  style={{ '--cat-tint': tint } as React.CSSProperties}
+                  onClick={() => setSelectedManagerDemandId(d.id)}
+                >
+                  <div style={{ width: '100%' }}>
+                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 4 }}>
+                      <span className="cat-rail-label">{d.demandNo}</span>
+                      <span className="muted" style={{ fontSize: 10.5 }}>{d.lines.length}</span>
+                    </div>
+                    <div className="muted" style={{ fontSize: 10.5, marginTop: 2 }}>
+                      {getLocationName(d.fromLocationId).split(' (')[0]} • {d.status}
+                    </div>
+                  </div>
+                </button>
+              );
+            })}
+            {filteredDemands.length === 0 && (
+              <div className="muted" style={{ fontSize: 12, padding: 8 }}>
+                No demands yet.
+              </div>
+            )}
+          </aside>
+
+          {/* Center: Beautiful Pretty Table for Selected Demand */}
+          <div className="demand-table-main">
+            {!activeManagerDemand ? (
+              <div className="card pad-lg muted" style={{ textAlign: 'center' }}>
+                No demands available to review.
+              </div>
+            ) : (() => {
+              const d = activeManagerDemand;
+              const srcId = getInlineSource(d);
+              const canEdit = d.status === 'Requested' || d.status === 'Approved';
+              const defExp = new Date(Date.now() + 14 * 86400000).toISOString().slice(0, 10);
+              const defBatch = `DSP-${d.demandNo.slice(-3)}`;
+
+              return (
+                <>
+                  <div className="stock-toolbar" style={{ marginBottom: 10 }}>
+                    <div className="row-actions" style={{ gap: 8 }}>
+                      <strong>{d.demandNo}</strong>
+                      <span className="pill pill-slate">{getLocationName(d.fromLocationId)}</span>
+                      <span className={`pill ${statusBadgeClass(d.status)}`}>{d.status}</span>
+                    </div>
+                    <span className="muted" style={{ fontSize: 12 }}>
+                      {formatDateTime(d.createdAt)}
+                    </span>
+                  </div>
+
+                  <div className="card table-card demand-pretty-wrap">
+                    <table className="data-table demand-pretty-table">
+                      <thead>
+                        <tr>
+                          <th style={{ width: 34 }}>#</th>
+                          <th>Ingredient</th>
+                          <th>Category</th>
+                          <th>Unit</th>
+                          <th style={{ textAlign: 'right' }}>Rate</th>
+                          <th style={{ textAlign: 'center' }}>Source Stock</th>
+                          <th style={{ textAlign: 'center' }}>Demanded</th>
+                          <th style={{ width: 105, textAlign: 'center' }}>Approve Qty</th>
+                          <th style={{ width: 95, textAlign: 'center' }}>Recd Qty</th>
+                          <th style={{ textAlign: 'right' }}>Amount</th>
+                          <th>Batch</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {d.lines.map((l, idx) => {
+                          const ing = ingredients.find((i) => i.id === l.ingredientId);
+                          const srcStock = getUsableStock(batches, l.ingredientId, srcId);
+                          const qty = getInlineQty(
+                            d,
+                            l.ingredientId,
+                            l.dispatchedQty ?? l.approvedQty ?? l.demandedQty
+                          );
+                          const lineAmt = qty * (ing?.costPerUnit ?? 0);
+                          const bInfo = getInlineBatch(
+                            d,
+                            l.ingredientId,
+                            l.batchNo || defBatch,
+                            l.expiryDate || defExp
+                          );
+
+                          return (
+                            <tr key={l.ingredientId}>
+                              <td className="muted">{idx + 1}</td>
+                              <td>
+                                <strong>{ing?.name ?? l.ingredientId}</strong>
+                              </td>
+                              <td>
+                                <span className="pill pill-slate">{ing?.category ?? '—'}</span>
+                              </td>
+                              <td className="muted">{ing?.unit ?? l.unit}</td>
+                              <td style={{ textAlign: 'right' }} className="muted">
+                                {formatCurrency(ing?.costPerUnit ?? 0)}
+                              </td>
+                              <td style={{ textAlign: 'center' }}>
+                                {locations.some((loc) => loc.id === srcId)
+                                  ? `${srcStock} ${ing?.unit ?? ''}`
+                                  : 'Vendor'}
+                              </td>
+                              <td style={{ textAlign: 'center' }}>{l.demandedQty}</td>
+                              <td style={{ textAlign: 'center' }}>
+                                {canEdit ? (
+                                  <input
+                                    type="text"
+                                    inputMode="decimal"
+                                    className="input input-sm"
+                                    style={{
+                                      width: 78,
+                                      textAlign: 'center',
+                                      fontWeight: 700,
+                                    }}
+                                    value={qty || ''}
+                                    placeholder="0"
+                                    onChange={(e) => {
+                                      const raw = e.target.value.replace(/[^0-9.]/g, '');
+                                      setInlineQty(d.id, l.ingredientId, parseFloat(raw) || 0);
+                                    }}
+                                  />
+                                ) : (
+                                  <strong>{qty}</strong>
+                                )}
+                              </td>
+                              <td style={{ textAlign: 'center' }}>
+                                {l.receivedQty === undefined ? (
+                                  <span className="muted">—</span>
+                                ) : (() => {
+                                  const expectedQty = l.dispatchedQty ?? l.approvedQty ?? l.demandedQty;
+                                  const diff = Number((l.receivedQty - expectedQty).toFixed(2));
+                                  const isMatch = diff === 0;
+                                  return (
+                                    <span className={`pill ${isMatch ? 'pill-green' : 'pill-red'}`}>
+                                      {l.receivedQty}
+                                      {!isMatch ? ` (${diff > 0 ? `+${diff}` : diff})` : ''}
+                                    </span>
+                                  );
+                                })()}
+                              </td>
+                              <td style={{ textAlign: 'right' }}>
+                                <strong className={lineAmt > 0 ? 'text-green' : 'muted'}>
+                                  {lineAmt > 0 ? formatCurrency(lineAmt) : '—'}
+                                </strong>
+                              </td>
+                              <td>
+                                {canEdit ? (
+                                  <input
+                                    className="input input-sm"
+                                    style={{ width: 84 }}
+                                    value={bInfo.batchNo}
+                                    onChange={(e) =>
+                                      setInlineBatch(d.id, l.ingredientId, {
+                                        ...bInfo,
+                                        batchNo: e.target.value,
+                                      })
+                                    }
+                                  />
+                                ) : (
+                                  <span className="muted">{l.batchNo || '—'}</span>
+                                )}
+                              </td>
+                            </tr>
+                          );
+                        })}
+                      </tbody>
+                    </table>
+                  </div>
+                </>
+              );
+            })()}
+          </div>
+
+          {/* Right Sidebar: Total Amount & Approve / Dispatch Controls */}
+          <aside className="demand-status-sidebar">
+            {activeManagerDemand && (() => {
+              const d = activeManagerDemand;
+              const srcId = getInlineSource(d);
+              const noteVal = inlineNoteMap[d.id] ?? (d.managerNote || '');
+              const canEdit = d.status === 'Requested' || d.status === 'Approved';
+              const defExp = new Date(Date.now() + 14 * 86400000).toISOString().slice(0, 10);
+              const defBatch = `DSP-${d.demandNo.slice(-3)}`;
+
+              const totalAmt = d.lines.reduce((sum, l) => {
+                const ing = ingredients.find((i) => i.id === l.ingredientId);
+                const q = getInlineQty(
+                  d,
+                  l.ingredientId,
+                  l.dispatchedQty ?? l.approvedQty ?? l.demandedQty
+                );
+                return sum + q * (ing?.costPerUnit ?? 0);
+              }, 0);
+
+              const buildQtyMap = () => {
+                const map: Record<string, number> = {};
+                for (const l of d.lines) {
+                  map[l.ingredientId] = getInlineQty(
+                    d,
+                    l.ingredientId,
+                    l.approvedQty ?? l.demandedQty
+                  );
+                }
+                return map;
+              };
+
+              return (
+                <>
+                  <div className="card kpi-card" style={{ borderColor: '#bbf7d0', background: '#f0fdf4' }}>
+                    <div className="muted">
+                      Demand Amount ({d.lines.length} items)
+                    </div>
+                    <div className="kpi-value text-green">
+                      {formatCurrency(totalAmt)}
+                    </div>
+                  </div>
+
+                  <div className="card pad-md stack-md">
+                    <h3>Dispatch Controls</h3>
+                    <label className="field">
+                      <span>Supply Source (Deduct Stock)</span>
+                      <select
+                        className="input input-sm"
+                        disabled={!canEdit}
+                        value={srcId}
+                        onChange={(e) =>
+                          setInlineSourceMap((p) => ({ ...p, [d.id]: e.target.value }))
+                        }
+                      >
+                        {locations
+                          .filter((l) => l.type !== 'Counter')
+                          .map((l) => (
+                            <option key={l.id} value={l.id}>
+                              {l.name} ({l.type})
+                            </option>
+                          ))}
+                        {vendors.map((v) => (
+                          <option key={v.id} value={v.id}>
+                            Vendor: {v.name}
+                          </option>
+                        ))}
+                      </select>
+                    </label>
+
+                    <label className="field">
+                      <span>Manager Note</span>
+                      <input
+                        className="input input-sm"
+                        disabled={!canEdit}
+                        placeholder="Optional note..."
+                        value={noteVal}
+                        onChange={(e) =>
+                          setInlineNoteMap((p) => ({ ...p, [d.id]: e.target.value }))
+                        }
+                      />
+                    </label>
+
+                    {canEdit ? (
+                      <div className="stack-sm">
+                        <button
+                          type="button"
+                          className="btn btn-primary"
+                          style={{ width: '100%', justifyContent: 'center' }}
+                          onClick={() => {
+                            const qtys = buildQtyMap();
+                            if (isManager) {
+                              approveDemand(d.id, qtys, noteVal.trim() || undefined, srcId);
+                            }
+                            const dispatchLines = d.lines.map((l) => {
+                              const bInfo = getInlineBatch(
+                                d,
+                                l.ingredientId,
+                                l.batchNo || defBatch,
+                                l.expiryDate || defExp
+                              );
+                              return {
+                                ingredientId: l.ingredientId,
+                                dispatchedQty: qtys[l.ingredientId] ?? 0,
+                                batchNo: bInfo.batchNo,
+                                expiryDate: bInfo.expiryDate,
+                              };
+                            });
+                            dispatchDemand(d.id, dispatchLines);
+                            onShowToast(
+                              `${d.demandNo} approved & dispatched (source inventory deducted).`
+                            );
+                          }}
+                        >
+                          <Truck size={14} /> Approve &amp; Dispatch
+                        </button>
+
+                        {isManager && d.status === 'Requested' && (
+                          <div className="grid-2">
+                            <button
+                              type="button"
+                              className="btn btn-secondary btn-sm"
+                              onClick={() => {
+                                approveDemand(
+                                  d.id,
+                                  buildQtyMap(),
+                                  noteVal.trim() || undefined,
+                                  srcId
+                                );
+                                onShowToast(`${d.demandNo} approved.`);
+                              }}
+                            >
+                              <Check size={14} /> Approve
+                            </button>
+                            <button
+                              type="button"
+                              className="btn btn-danger btn-sm"
+                              onClick={() => {
+                                setRejectTarget(d);
+                                setRejectReason('');
+                              }}
+                            >
+                              <X size={14} /> Reject
+                            </button>
+                          </div>
+                        )}
+                      </div>
+                    ) : (
+                      <div className="muted" style={{ fontSize: 12.5 }}>
+                        Status: <strong>{d.status}</strong>
+                      </div>
+                    )}
+                  </div>
+                </>
+              );
+            })()}
+          </aside>
+        </div>
+      )}
+
+      {/* ALL DEMANDS / MY DEMANDS 3-COLUMN VIEW (MATCHING NEW DEMAND & MANAGER UI) */}
+      {((!isCounter && managerTab === 'all') || (isCounter && counterTab === 'history')) && (
+        <>
+          <div className="stock-toolbar" style={{ marginBottom: 12 }}>
+            {!isCounter && (
+              <div className="category-pills">
+                <button
+                  type="button"
+                  className={`cat-pill ${counterFilter === 'All' ? 'active' : ''}`}
+                  onClick={() => setCounterFilter('All')}
+                >
+                  All Counters
+                </button>
+                {locations
+                  .filter((l) => l.type === 'Counter')
+                  .map((c) => (
+                    <button
+                      key={c.id}
+                      type="button"
+                      className={`cat-pill ${counterFilter === c.id ? 'active' : ''}`}
+                      onClick={() => setCounterFilter(c.id)}
+                    >
+                      {c.name}
+                    </button>
+                  ))}
+              </div>
+            )}
+
+            <div className="category-pills">
+              {(
+                ['All', 'Requested', 'Approved', 'Dispatched', 'Received', 'Rejected'] as const
+              ).map((st) => (
+                <button
+                  key={st}
+                  type="button"
+                  className={`cat-pill ${statusFilter === st ? 'active' : ''}`}
+                  onClick={() => setStatusFilter(st)}
+                >
+                  {st}
+                </button>
+              ))}
+            </div>
+          </div>
+
+          <div className="demand-cat-layout">
+            {/* Left Sidebar: Demands List */}
+            <aside className="pos-cat-rail demand-cat-rail" aria-label="Demands list">
+              {filteredDemands.map((d) => {
+                const isSelected = activeHistoryDemand?.id === d.id;
+                const tint =
+                  d.status === 'Requested'
+                    ? '#fef3c7'
+                    : d.status === 'Approved'
+                    ? '#e0f2fe'
+                    : d.status === 'Dispatched'
+                    ? '#ede9fe'
+                    : d.status === 'Received' || d.status === 'Closed'
+                    ? '#dcfce7'
+                    : '#ffe4e6';
+                return (
+                  <button
+                    key={d.id}
+                    type="button"
+                    className={`cat-rail-card ${isSelected ? 'active' : ''}`}
+                    style={{ '--cat-tint': tint } as React.CSSProperties}
+                    onClick={() => setSelectedHistoryDemandId(d.id)}
+                  >
+                    <div style={{ width: '100%' }}>
+                      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 4 }}>
+                        <span className="cat-rail-label">{d.demandNo}</span>
+                        <span className="muted" style={{ fontSize: 10.5 }}>{d.lines.length}</span>
+                      </div>
+                      <div className="muted" style={{ fontSize: 10.5, marginTop: 2 }}>
+                        {!isCounter ? `${getLocationName(d.fromLocationId).split(' (')[0]} • ` : ''}
+                        {d.status}
+                      </div>
+                    </div>
+                  </button>
+                );
+              })}
+              {filteredDemands.length === 0 && (
+                <div className="muted" style={{ fontSize: 12, padding: 8 }}>
+                  No demands found.
+                </div>
+              )}
+            </aside>
+
+            {/* Center: Beautiful Pretty Table for Selected Demand */}
+            <div className="demand-table-main">
+              {!activeHistoryDemand ? (
+                <div className="card pad-lg muted" style={{ textAlign: 'center' }}>
+                  No demands match the selected filter.
+                </div>
+              ) : (() => {
+                const d = activeHistoryDemand;
+                const canReceive = isCounter && d.status === 'Dispatched';
+
+                return (
+                  <>
+                    <div className="stock-toolbar" style={{ marginBottom: 10 }}>
+                      <div className="row-actions" style={{ gap: 8 }}>
+                        <strong>{d.demandNo}</strong>
+                        <span className="pill pill-slate">{getLocationName(d.supplySourceId)}</span>
+                        <span className={`pill ${statusBadgeClass(d.status)}`}>{d.status}</span>
+                      </div>
+                      <span className="muted" style={{ fontSize: 12 }}>
+                        {formatDateTime(d.createdAt)}
+                      </span>
+                    </div>
+
+                    <div className="card table-card demand-pretty-wrap">
+                      <table className="data-table demand-pretty-table">
+                        <thead>
+                          <tr>
+                            <th style={{ width: 34 }}>#</th>
+                            <th>Ingredient</th>
+                            <th>Category</th>
+                            <th>Unit</th>
+                            <th style={{ textAlign: 'right' }}>Rate</th>
+                            <th style={{ textAlign: 'center' }}>Demanded</th>
+                            <th style={{ textAlign: 'center' }}>Dispatched</th>
+                            <th style={{ width: 110, textAlign: 'center' }}>Received Qty</th>
+                            <th style={{ textAlign: 'right' }}>Amount</th>
+                          </tr>
+                        </thead>
+                        <tbody>
+                          {d.lines.map((l, idx) => {
+                            const ing = ingredients.find((i) => i.id === l.ingredientId);
+                            const dispQty = l.dispatchedQty ?? l.approvedQty ?? 0;
+                            const recQty = canReceive
+                              ? getInlineReceiveQty(d, l.ingredientId, dispQty)
+                              : l.receivedQty ?? dispQty;
+                            const lineAmt =
+                              (canReceive ? recQty : l.receivedQty ?? l.dispatchedQty ?? l.approvedQty ?? l.demandedQty) *
+                              (ing?.costPerUnit ?? 0);
+
+                            return (
+                              <tr key={l.ingredientId}>
+                                <td className="muted">{idx + 1}</td>
+                                <td>
+                                  <strong>{ing?.name ?? l.ingredientId}</strong>
+                                </td>
+                                <td>
+                                  <span className="pill pill-slate">{ing?.category ?? '—'}</span>
+                                </td>
+                                <td className="muted">{ing?.unit ?? l.unit}</td>
+                                <td style={{ textAlign: 'right' }} className="muted">
+                                  {formatCurrency(ing?.costPerUnit ?? 0)}
+                                </td>
+                                <td style={{ textAlign: 'center' }}>{l.demandedQty}</td>
+                                <td style={{ textAlign: 'center' }}>{l.dispatchedQty ?? '—'}</td>
+                                <td style={{ textAlign: 'center' }}>
+                                  {canReceive ? (
+                                    <input
+                                      type="text"
+                                      inputMode="decimal"
+                                      className="input input-sm"
+                                      style={{
+                                        width: 80,
+                                        textAlign: 'center',
+                                        fontWeight: 700,
+                                      }}
+                                      value={recQty || ''}
+                                      placeholder="0"
+                                      onChange={(e) => {
+                                        const raw = e.target.value.replace(/[^0-9.]/g, '');
+                                        setInlineReceiveQty(
+                                          d.id,
+                                          l.ingredientId,
+                                          parseFloat(raw) || 0
+                                        );
+                                      }}
+                                    />
+                                  ) : (
+                                    <strong>{l.receivedQty ?? '—'}</strong>
+                                  )}
+                                </td>
+                                <td style={{ textAlign: 'right' }}>
+                                  <strong className={lineAmt > 0 ? 'text-green' : 'muted'}>
+                                    {lineAmt > 0 ? formatCurrency(lineAmt) : '—'}
+                                  </strong>
+                                </td>
+                              </tr>
+                            );
+                          })}
+                        </tbody>
+                      </table>
+                    </div>
+                  </>
+                );
+              })()}
+            </div>
+
+            {/* Right Sidebar: Demand Amount Summary & Receive Controls */}
+            <aside className="demand-status-sidebar">
+              {activeHistoryDemand && (() => {
+                const d = activeHistoryDemand;
+                const canReceive = isCounter && d.status === 'Dispatched';
+                const totalAmt = d.lines.reduce((sum, l) => {
+                  const ing = ingredients.find((i) => i.id === l.ingredientId);
+                  const dispQty = l.dispatchedQty ?? l.approvedQty ?? 0;
+                  const q = canReceive
+                    ? getInlineReceiveQty(d, l.ingredientId, dispQty)
+                    : l.receivedQty ?? l.dispatchedQty ?? l.approvedQty ?? l.demandedQty;
+                  return sum + q * (ing?.costPerUnit ?? 0);
+                }, 0);
+
+                return (
+                  <>
+                    <div className="card kpi-card" style={{ borderColor: '#bbf7d0', background: '#f0fdf4' }}>
+                      <div className="muted">
+                        Demand Amount ({d.lines.length} items)
+                      </div>
+                      <div className="kpi-value text-green">
+                        {formatCurrency(totalAmt)}
+                      </div>
+                    </div>
+
+                    <div className="card pad-md stack-md">
+                      <h3>Demand Details</h3>
+                      <div className="stack-sm">
+                        <div className="split-stat">
+                          <span>Demand No</span>
+                          <strong>{d.demandNo}</strong>
+                        </div>
+                        <div className="split-stat">
+                          <span>Status</span>
+                          <span className={`pill ${statusBadgeClass(d.status)}`}>{d.status}</span>
+                        </div>
+                        <div className="split-stat">
+                          <span>Supply Source</span>
+                          <strong>{getLocationName(d.supplySourceId)}</strong>
+                        </div>
+                        <div className="split-stat">
+                          <span>Created</span>
+                          <span className="muted">{formatDateTime(d.createdAt)}</span>
+                        </div>
+                      </div>
+
+                      {d.managerNote && (
+                        <div className="muted" style={{ fontSize: 12 }}>
+                          Manager Note: <strong>{d.managerNote}</strong>
+                        </div>
+                      )}
+                      {d.rejectReason && (
+                        <div className="text-red" style={{ fontSize: 12 }}>
+                          Rejected: <strong>{d.rejectReason}</strong>
+                        </div>
+                      )}
+
+                      {canReceive && (
+                        <button
+                          type="button"
+                          className="btn btn-success"
+                          style={{ width: '100%', justifyContent: 'center' }}
+                          onClick={() => {
+                            const recMap: Record<string, number> = {};
+                            for (const l of d.lines) {
+                              const dispQty = l.dispatchedQty ?? l.approvedQty ?? 0;
+                              recMap[l.ingredientId] = getInlineReceiveQty(
+                                d,
+                                l.ingredientId,
+                                dispQty
+                              );
+                            }
+                            receiveDemand(d.id, recMap);
+                            onShowToast(
+                              `${d.demandNo} received — Counter inventory updated!`
+                            );
+                          }}
+                        >
+                          <PackageCheck size={15} /> Confirm Receive &amp; Update Stock
+                        </button>
+                      )}
+                    </div>
+                  </>
+                );
+              })()}
+            </aside>
+          </div>
+        </>
+      )}
+
+      {/* Manager Review / Edit / Approve & Dispatch Modal */}
+      {reviewTarget && (() => {
+        const totalApproveAmt = reviewTarget.lines.reduce((sum, l) => {
+          const ing = ingredients.find((i) => i.id === l.ingredientId);
+          const q = reviewQtys[l.ingredientId] ?? l.demandedQty;
+          return sum + q * (ing?.costPerUnit ?? 0);
+        }, 0);
+
+        return (
+        <div
+          className="modal-backdrop"
+          onClick={() => setReviewTarget(null)}
+        >
+          <div
+            className="modal-card"
+            style={{ width: 'min(1060px, 96vw)' }}
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="modal-header">
+              <div>
+                <h3>
+                  Review &amp; Dispatch — {reviewTarget.demandNo} (
+                  {getLocationName(reviewTarget.fromLocationId)})
+                </h3>
+                <span className="muted">
+                  Enter Approve / Dispatch Qty in each row, then Approve &amp; Dispatch to deduct source stock.
+                </span>
+              </div>
+              <div className="row-actions" style={{ gap: 10 }}>
+                <span className="pill pill-green" style={{ fontSize: 13, padding: '5px 12px' }}>
+                  Total: <strong>{formatCurrency(totalApproveAmt)}</strong>
+                </span>
+                <button
+                  type="button"
+                  className="icon-btn"
+                  onClick={() => setReviewTarget(null)}
+                >
+                  <X size={16} />
+                </button>
+              </div>
+            </div>
+
+            <div className="grid-2" style={{ marginBottom: 12 }}>
+              <label className="field">
+                <span>Supply Source (Deduct Stock From)</span>
+                <select
+                  className="input"
+                  value={reviewSourceId}
+                  onChange={(e) => setReviewSourceId(e.target.value)}
+                >
+                  {locations
+                    .filter((l) => l.type !== 'Counter')
+                    .map((l) => (
+                      <option key={l.id} value={l.id}>
+                        {l.name} ({l.type})
+                      </option>
+                    ))}
+                  {vendors.map((v) => (
+                    <option key={v.id} value={v.id}>
+                      Vendor: {v.name}
+                    </option>
+                  ))}
+                </select>
+              </label>
+
+              <label className="field">
+                <span>Manager Note (optional)</span>
+                <input
+                  className="input"
+                  placeholder="e.g. Adjusted as per store stock"
+                  value={reviewNote}
+                  onChange={(e) => setReviewNote(e.target.value)}
+                />
+              </label>
+            </div>
+
+            <div className="demand-pretty-wrap" style={{ maxHeight: '50vh', overflow: 'auto' }}>
+              <table className="data-table compact demand-pretty-table">
+                <thead>
+                  <tr>
+                    <th style={{ width: 34 }}>#</th>
+                    <th>Ingredient</th>
+                    <th>Category</th>
+                    <th>Unit</th>
+                    <th align="right">Rate</th>
+                    <th align="right">Source Stock</th>
+                    <th align="right">Demanded</th>
+                    <th align="center" style={{ width: 110 }}>Approve Qty</th>
+                    <th align="right">Amount</th>
+                    <th>Batch No</th>
+                    <th>Expiry</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {reviewTarget.lines.map((l, idx) => {
+                    const ing = ingredients.find((i) => i.id === l.ingredientId);
+                    const sourceStock = getUsableStock(
+                      batches,
+                      l.ingredientId,
+                      reviewSourceId
+                    );
+                    const qty = reviewQtys[l.ingredientId] ?? l.demandedQty;
+                    const lineAmt = qty * (ing?.costPerUnit ?? 0);
+                    const batchInfo = reviewBatches[l.ingredientId] || {
+                      batchNo: '',
+                      expiryDate: '',
+                    };
+
+                    return (
+                      <tr key={l.ingredientId} className={qty > 0 ? 'demand-row-active' : ''}>
+                        <td className="muted">{idx + 1}</td>
+                        <td>
+                          <strong>{ing?.name ?? l.ingredientId}</strong>
+                        </td>
+                        <td>
+                          <span className="pill pill-slate">{ing?.category ?? '—'}</span>
+                        </td>
+                        <td className="muted">{ing?.unit ?? '—'}</td>
+                        <td align="right" className="muted">
+                          {formatCurrency(ing?.costPerUnit ?? 0)}
+                        </td>
+                        <td align="right">
+                          {locations.some((loc) => loc.id === reviewSourceId)
+                            ? `${sourceStock} ${ing?.unit ?? ''}`
+                            : 'Vendor'}
+                        </td>
+                        <td align="right">{l.demandedQty}</td>
+                        <td align="center">
+                          <input
+                            type="text"
+                            inputMode="decimal"
+                            className="input input-sm"
+                            style={{
+                              width: 78,
+                              textAlign: 'center',
+                              fontWeight: 700,
+                            }}
+                            value={qty || ''}
+                            placeholder="0"
+                            onChange={(e) => {
+                              const raw = e.target.value.replace(/[^0-9.]/g, '');
+                              setReviewQtys((p) => ({
+                                ...p,
+                                [l.ingredientId]: Math.max(0, parseFloat(raw) || 0),
+                              }));
+                            }}
+                          />
+                        </td>
+                        <td style={{ textAlign: 'right' }}>
+                          <strong className={lineAmt > 0 ? 'text-green' : 'muted'}>
+                            {lineAmt > 0 ? formatCurrency(lineAmt) : '—'}
+                          </strong>
+                        </td>
+                        <td>
+                          <input
+                            className="input input-sm"
+                            style={{ width: 90 }}
+                            value={batchInfo.batchNo}
+                            onChange={(e) =>
+                              setReviewBatches((p) => ({
+                                ...p,
+                                [l.ingredientId]: {
+                                  ...batchInfo,
+                                  batchNo: e.target.value,
+                                },
+                              }))
+                            }
+                          />
+                        </td>
+                        <td>
+                          <input
+                            type="date"
+                            className="input input-sm"
+                            value={batchInfo.expiryDate}
+                            onChange={(e) =>
+                              setReviewBatches((p) => ({
+                                ...p,
+                                [l.ingredientId]: {
+                                  ...batchInfo,
+                                  expiryDate: e.target.value,
+                                },
+                              }))
+                            }
+                          />
+                        </td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
+
+            <div className="modal-actions">
+              <button
+                type="button"
+                className="btn btn-ghost"
+                onClick={() => setReviewTarget(null)}
+              >
+                Cancel
+              </button>
+              {isManager && reviewTarget.status === 'Requested' && (
+                <button
+                  type="button"
+                  className="btn btn-secondary"
+                  onClick={() => {
+                    approveDemand(
+                      reviewTarget.id,
+                      reviewQtys,
+                      reviewNote.trim() || undefined,
+                      reviewSourceId
+                    );
+                    onShowToast(`${reviewTarget.demandNo} approved.`);
+                    setReviewTarget(null);
+                  }}
+                >
+                  <Check size={14} /> Approve Only
+                </button>
+              )}
+              <button
+                type="button"
+                className="btn btn-primary"
+                onClick={() => {
+                  if (isManager) {
+                    approveDemand(
+                      reviewTarget.id,
+                      reviewQtys,
+                      reviewNote.trim() || undefined,
+                      reviewSourceId
+                    );
+                  }
+                  const dispatchLines = reviewTarget.lines.map((l) => ({
+                    ingredientId: l.ingredientId,
+                    dispatchedQty: reviewQtys[l.ingredientId] ?? 0,
+                    batchNo:
+                      reviewBatches[l.ingredientId]?.batchNo ||
+                      `DSP-${reviewTarget.demandNo.slice(-3)}`,
+                    expiryDate:
+                      reviewBatches[l.ingredientId]?.expiryDate ||
+                      new Date(Date.now() + 14 * 86400000)
+                        .toISOString()
+                        .slice(0, 10),
+                  }));
+                  dispatchDemand(reviewTarget.id, dispatchLines);
+                  onShowToast(
+                    `${reviewTarget.demandNo} approved & dispatched (source inventory deducted).`
+                  );
+                  setReviewTarget(null);
+                }}
+              >
+                <Truck size={14} /> Approve &amp; Dispatch
+              </button>
+            </div>
+          </div>
+        </div>
+        );
+      })()}
+
+      {/* Counter Receive Modal */}
+      {receiveTarget && (
+        <div
+          className="modal-backdrop"
+          onClick={() => setReceiveTarget(null)}
+        >
+          <div
+            className="modal-card"
+            style={{ width: 'min(600px, 96vw)' }}
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="modal-header">
+              <h3>Receive Demand — {receiveTarget.demandNo}</h3>
+              <button
+                type="button"
+                className="icon-btn"
+                onClick={() => setReceiveTarget(null)}
+              >
+                <X size={16} />
+              </button>
+            </div>
+            <p className="muted">
+              Confirm received quantities to automatically add stock to{' '}
+              <strong>{getLocationName(receiveTarget.fromLocationId)}</strong>.
+            </p>
             <table className="data-table compact">
               <thead>
                 <tr>
                   <th>Ingredient</th>
-                  <th align="right">Present Stock</th>
-                  <th align="right">Last Demand</th>
-                  <th align="center">Demand Qty</th>
-                  <th align="right">Remove</th>
+                  <th align="right">Dispatched</th>
+                  <th align="right">Received Qty</th>
                 </tr>
               </thead>
               <tbody>
-                {draftLines.map((dl) => {
-                  const ing = ingredients.find((i) => i.id === dl.ingredientId);
-                  if (!ing) return null;
-                  const present = getUsableStock(batches, ing.id);
-                  const last = lastDemandByIngredient.get(ing.id);
-                  const step = ing.unit === 'pcs' ? 1 : 50;
-
+                {receiveTarget.lines.map((l) => {
+                  const ing = ingredients.find((i) => i.id === l.ingredientId);
+                  const val =
+                    receiveQtys[l.ingredientId] ?? l.dispatchedQty ?? 0;
                   return (
-                    <tr key={dl.ingredientId}>
+                    <tr key={l.ingredientId}>
                       <td>
-                        <strong>{ing.name}</strong>{' '}
-                        <span className="muted">({ing.unit})</span>
+                        <strong>{ing?.name ?? l.ingredientId}</strong>{' '}
+                        <span className="muted">({ing?.unit})</span>
                       </td>
+                      <td align="right">{l.dispatchedQty ?? 0}</td>
                       <td align="right">
-                        {present} {ing.unit}
-                      </td>
-                      <td align="right" className="muted">
-                        {last ? `${last.qty} ${ing.unit}` : '—'}
-                      </td>
-                      <td align="center">
-                        <div className="row-actions" style={{ justifyContent: 'center' }}>
-                          <button
-                            className="icon-btn"
-                            onClick={() =>
-                              setDraftLines((prev) =>
-                                prev
-                                  .map((x) =>
-                                    x.ingredientId === dl.ingredientId
-                                      ? { ...x, qty: Math.max(0, x.qty - step) }
-                                      : x
-                                  )
-                                  .filter((x) => x.qty > 0)
-                              )
-                            }
-                          >
-                            <Minus size={12} />
-                          </button>
-                          <input
-                            type="number"
-                            className="input input-sm phys-input"
-                            value={dl.qty}
-                            onChange={(e) =>
-                              setDraftLines((prev) =>
-                                prev.map((x) =>
-                                  x.ingredientId === dl.ingredientId
-                                    ? { ...x, qty: parseFloat(e.target.value) || 0 }
-                                    : x
-                                )
-                              )
-                            }
-                          />
-                          <button
-                            className="icon-btn"
-                            onClick={() =>
-                              setDraftLines((prev) =>
-                                prev.map((x) =>
-                                  x.ingredientId === dl.ingredientId
-                                    ? { ...x, qty: x.qty + step }
-                                    : x
-                                )
-                              )
-                            }
-                          >
-                            <Plus size={12} />
-                          </button>
-                        </div>
-                      </td>
-                      <td align="right">
-                        <button
-                          className="icon-btn danger"
-                          onClick={() =>
-                            setDraftLines((prev) =>
-                              prev.filter((x) => x.ingredientId !== dl.ingredientId)
-                            )
+                        <input
+                          type="number"
+                          min={0}
+                          className="input input-sm phys-input"
+                          value={val}
+                          onChange={(e) =>
+                            setReceiveQtys((p) => ({
+                              ...p,
+                              [l.ingredientId]: Math.max(
+                                0,
+                                parseFloat(e.target.value) || 0
+                              ),
+                            }))
                           }
-                        >
-                          <Trash2 size={13} />
-                        </button>
+                        />
                       </td>
                     </tr>
                   );
                 })}
               </tbody>
             </table>
-          )}
-        </div>
-        )}
-
-        {/* Status Filter Pills */}
-        <div className="stock-toolbar">
-          <div className="category-pills">
-            {(
-              [
-                'All',
-                'Draft',
-                'Requested',
-                'Approved',
-                'Dispatched',
-                'Received',
-                'Closed',
-                'Rejected',
-              ] as const
-            ).map((st) => (
+            <div className="modal-actions">
               <button
-                key={st}
-                className={`cat-pill ${statusFilter === st ? 'active' : ''}`}
-                onClick={() => setStatusFilter(st)}
+                type="button"
+                className="btn btn-ghost"
+                onClick={() => setReceiveTarget(null)}
               >
-                {st}
-                {st !== 'All' && (
-                  <span className="ml-xs">
-                    ({demands.filter((d) => d.status === st).length})
-                  </span>
-                )}
+                Cancel
               </button>
-            ))}
-          </div>
-          {(role === 'Manager' || role === 'Admin') && (
-            <button
-              className="btn btn-secondary btn-sm"
-              onClick={() => setShowTransfer(true)}
-            >
-              <Truck size={14} /> Counter-to-Counter Transfer
-            </button>
-          )}
-        </div>
-
-        {/* Demand Orders List: Compact Expandable Table for Manager, Cards for Counter/Warehouse */}
-        {role === 'Manager' || role === 'Admin' ? (
-          <div className="card table-card">
-            <div className="card-subhead">
-              <h3>
-                {managerView === 'past' ? 'All Past Demand Orders' : 'Counter Demand Orders'} ({filteredDemands.length})
-              </h3>
-              <span className="muted">Click any row to expand ingredient breakdown</span>
+              <button
+                type="button"
+                className="btn btn-success"
+                onClick={() => {
+                  receiveDemand(receiveTarget.id, receiveQtys);
+                  onShowToast(
+                    `${receiveTarget.demandNo} received — Counter inventory updated!`
+                  );
+                  setReceiveTarget(null);
+                }}
+              >
+                <PackageCheck size={14} /> Confirm Receive &amp; Update Stock
+              </button>
             </div>
-            <table className="data-table compact">
-              <thead>
-                <tr>
-                  <th style={{ width: 28 }}></th>
-                  <th>Demand #</th>
-                  <th>Counter &larr; Source</th>
-                  <th>Items</th>
-                  <th>Status</th>
-                  <th>Created</th>
-                  <th align="right">Actions</th>
-                </tr>
-              </thead>
-              <tbody>
-                {filteredDemands.length === 0 ? (
-                  <tr>
-                    <td colSpan={7} className="muted">
-                      No demands in this stage.
-                    </td>
-                  </tr>
-                ) : (
-                  filteredDemands.map((d) => {
-                    const isExpanded = expandedDemandId === d.id;
-                    const hasVariance = d.lines.some(
-                      (l) =>
-                        l.receivedQty !== undefined &&
-                        l.dispatchedQty !== undefined &&
-                        l.receivedQty !== l.dispatchedQty
-                    );
-                    const itemsSummary = d.lines
-                      .slice(0, 2)
-                      .map((l) => `${l.ingredientName} (${l.demandedQty}${l.unit})`)
-                      .join(', ') + (d.lines.length > 2 ? ` +${d.lines.length - 2} more` : '');
-
-                    return (
-                      <React.Fragment key={d.id}>
-                        <tr
-                          style={{ cursor: 'pointer' }}
-                          onClick={() =>
-                            setExpandedDemandId(isExpanded ? null : d.id)
-                          }
-                        >
-                          <td>
-                            {isExpanded ? (
-                              <ChevronDown size={14} />
-                            ) : (
-                              <ChevronRight size={14} />
-                            )}
-                          </td>
-                          <td>
-                            <strong>{d.demandNo}</strong>
-                            {hasVariance && (
-                              <span
-                                className="pill pill-red ml-xs"
-                                title="Transit Variance"
-                              >
-                                <AlertTriangle size={10} />
-                              </span>
-                            )}
-                          </td>
-                          <td>
-                            <span className="pill pill-slate">
-                              {locName(d.fromLocationId)} &larr; {locName(d.supplySourceId)}
-                            </span>
-                          </td>
-                          <td style={{ maxWidth: 260 }}>{itemsSummary}</td>
-                          <td>
-                            <span className={`pill ${statusPillClass(d.status)}`}>
-                              {d.status}
-                            </span>
-                          </td>
-                          <td className="muted" style={{ fontSize: 12 }}>
-                            {d.createdBy} •{' '}
-                            {new Date(d.createdAt).toLocaleTimeString('en-IN')}
-                          </td>
-                          <td
-                            align="right"
-                            onClick={(e) => e.stopPropagation()}
-                          >
-                            <div
-                              className="row-actions"
-                              style={{ justifyContent: 'flex-end' }}
-                            >
-                              {d.status === 'Draft' && (
-                                <>
-                                  <button
-                                    className="btn btn-secondary btn-sm"
-                                    onClick={() => handleLoadDraftForEdit(d)}
-                                  >
-                                    <Edit3 size={12} /> Edit
-                                  </button>
-                                  <button
-                                    className="btn btn-primary btn-sm"
-                                    onClick={() => {
-                                      submitDemand(d.id);
-                                      onShowToast(`${d.demandNo} submitted`);
-                                    }}
-                                  >
-                                    <Send size={12} /> Submit
-                                  </button>
-                                  <button
-                                    className="icon-btn danger"
-                                    onClick={() => {
-                                      deleteDemand(d.id);
-                                      onShowToast(`${d.demandNo} deleted`);
-                                    }}
-                                    title="Delete Draft"
-                                  >
-                                    <Trash2 size={12} />
-                                  </button>
-                                </>
-                              )}
-                              {d.status === 'Requested' && (
-                                <>
-                                  <button
-                                    className="btn btn-success btn-sm"
-                                    onClick={() => openApprove(d)}
-                                  >
-                                    <Check size={12} /> Approve
-                                  </button>
-                                  <button
-                                    className="btn btn-danger-outline btn-sm"
-                                    onClick={() => {
-                                      setRejectTarget(d);
-                                      setRejectReason('');
-                                    }}
-                                  >
-                                    <X size={12} /> Reject
-                                  </button>
-                                </>
-                              )}
-                              {d.status === 'Approved' && (
-                                <button
-                                  className="btn btn-primary btn-sm"
-                                  onClick={() => openDispatch(d)}
-                                >
-                                  <Truck size={12} /> Dispatch
-                                </button>
-                              )}
-                              {d.status === 'Dispatched' && (
-                                <button
-                                  className="btn btn-success btn-sm"
-                                  onClick={() => openReceive(d)}
-                                >
-                                  <PackageCheck size={12} /> Receive
-                                </button>
-                              )}
-                              {d.status === 'Received' && (
-                                <button
-                                  className="btn btn-secondary btn-sm"
-                                  onClick={() => {
-                                    closeDemand(d.id);
-                                    onShowToast(`${d.demandNo} Closed`);
-                                  }}
-                                >
-                                  Close
-                                </button>
-                              )}
-                            </div>
-                          </td>
-                        </tr>
-                        {isExpanded && (
-                          <tr>
-                            <td colSpan={7} style={{ background: '#f8fafc', padding: 12 }}>
-                              {d.managerNote && (
-                                <div className="muted" style={{ marginBottom: 6 }}>
-                                  Manager note: {d.managerNote}
-                                </div>
-                              )}
-                              {d.rejectReason && (
-                                <div
-                                  className="text-red"
-                                  style={{ fontSize: 12, marginBottom: 6 }}
-                                >
-                                  Rejected: {d.rejectReason}
-                                </div>
-                              )}
-                              <table className="data-table compact">
-                                <thead>
-                                  <tr>
-                                    <th>Ingredient</th>
-                                    <th align="right">Demanded</th>
-                                    <th align="right">Approved</th>
-                                    <th align="right">Dispatched</th>
-                                    <th align="right">Received</th>
-                                    <th align="right">Variance</th>
-                                  </tr>
-                                </thead>
-                                <tbody>
-                                  {d.lines.map((l) => {
-                                    const variance =
-                                      l.receivedQty !== undefined &&
-                                      l.dispatchedQty !== undefined
-                                        ? l.receivedQty - l.dispatchedQty
-                                        : null;
-                                    return (
-                                      <tr key={l.ingredientId}>
-                                        <td>
-                                          <strong>{l.ingredientName}</strong>{' '}
-                                          <span className="muted">({l.unit})</span>
-                                        </td>
-                                        <td align="right">{l.demandedQty}</td>
-                                        <td align="right">{l.approvedQty ?? '—'}</td>
-                                        <td align="right">{l.dispatchedQty ?? '—'}</td>
-                                        <td align="right">{l.receivedQty ?? '—'}</td>
-                                        <td align="right">
-                                          {variance === null ? (
-                                            <span className="muted">—</span>
-                                          ) : variance === 0 ? (
-                                            <span className="text-green">0</span>
-                                          ) : (
-                                            <span className="text-red font-bold">
-                                              {variance} {l.unit}
-                                            </span>
-                                          )}
-                                        </td>
-                                      </tr>
-                                    );
-                                  })}
-                                </tbody>
-                              </table>
-                            </td>
-                          </tr>
-                        )}
-                      </React.Fragment>
-                    );
-                  })
-                )}
-              </tbody>
-            </table>
           </div>
-        ) : (
-        <div className="stack-md">
-          {filteredDemands.length === 0 ? (
-            <div className="card pad-md muted">No demands in this stage.</div>
-          ) : (
-            filteredDemands.map((d) => {
-              const hasVariance = d.lines.some(
-                (l) =>
-                  l.receivedQty !== undefined &&
-                  l.dispatchedQty !== undefined &&
-                  l.receivedQty !== l.dispatchedQty
-              );
+        </div>
+      )}
 
+      {/* Reject Modal */}
+      {rejectTarget && (
+        <div
+          className="modal-backdrop"
+          onClick={() => setRejectTarget(null)}
+        >
+          <div className="modal-card" onClick={(e) => e.stopPropagation()}>
+            <div className="modal-header">
+              <h3>Reject {rejectTarget.demandNo}</h3>
+            </div>
+            <label className="field">
+              <span>Reason for Rejection</span>
+              <input
+                className="input"
+                placeholder="e.g. Stock not available"
+                value={rejectReason}
+                onChange={(e) => setRejectReason(e.target.value)}
+                autoFocus
+              />
+            </label>
+            <div className="modal-actions">
+              <button
+                type="button"
+                className="btn btn-ghost"
+                onClick={() => setRejectTarget(null)}
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                className="btn btn-danger"
+                onClick={() => {
+                  rejectDemand(
+                    rejectTarget.id,
+                    rejectReason.trim() || 'Rejected by Manager'
+                  );
+                  onShowToast(`${rejectTarget.demandNo} rejected.`);
+                  setRejectTarget(null);
+                }}
+              >
+                Confirm Reject
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* INLINE COUNTER-TO-COUNTER INTER-TRANSFER VIEW (NO MODAL!) */}
+      {((isCounter && counterTab === 'transfer') || (!isCounter && managerTab === 'transfer')) && (
+        <div className="demand-cat-layout">
+          <aside className="pos-cat-rail demand-cat-rail" aria-label="Ingredient categories">
+            {categories.map((c) => {
+              const count =
+                c === 'All'
+                  ? ingredients.length
+                  : ingredients.filter((i) => i.category === c).length;
+              const tints: Record<string, string> = {
+                All: '#e0f2fe',
+                Frozen: '#e0e7ff',
+                Sauces: '#ffe4e6',
+                Groceries: '#fef3c7',
+                Veggies: '#dcfce7',
+                Bakery: '#ffedd5',
+                Dairy: '#f3e8ff',
+                Beverages: '#cffafe',
+                Packaging: '#f1f5f9',
+              };
               return (
-                <div key={d.id} className="card demand-card">
-                  <div className="demand-head">
-                    <div className="row-actions">
-                      <strong>{d.demandNo}</strong>
-                      <span className="pill pill-slate">
-                        {locName(d.fromLocationId)} &larr; {locName(d.supplySourceId)}
-                      </span>
-                      <span className={`pill ${statusPillClass(d.status)}`}>
-                        {d.status}
-                      </span>
-                      {hasVariance && (
-                        <span className="pill pill-red">
-                          <AlertTriangle size={11} className="inline-icon" />{' '}
-                          Transit Variance
-                        </span>
-                      )}
-                      <span className="muted">
-                        by {d.createdBy} •{' '}
-                        {new Date(d.createdAt).toLocaleTimeString('en-IN')}
-                      </span>
-                    </div>
+                <button
+                  key={c}
+                  type="button"
+                  className={`cat-rail-card ${catFilter === c ? 'active' : ''}`}
+                  style={{ '--cat-tint': tints[c] || '#f8fafc' } as React.CSSProperties}
+                  onClick={() => setCatFilter(c)}
+                >
+                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', width: '100%', gap: 6 }}>
+                    <span className="cat-rail-label">{c}</span>
+                    <span className="muted" style={{ fontSize: 11 }}>{count}</span>
+                  </div>
+                </button>
+              );
+            })}
+          </aside>
 
-                    <div className="row-actions">
-                      {d.status === 'Draft' && (
-                        <>
-                          <button
-                            className="btn btn-secondary btn-sm"
-                            onClick={() => handleLoadDraftForEdit(d)}
-                          >
-                            <Edit3 size={13} /> Edit Draft
-                          </button>
-                          <button
-                            className="btn btn-primary btn-sm"
-                            onClick={() => {
-                              submitDemand(d.id);
-                              onShowToast(`${d.demandNo} submitted to Manager`);
-                            }}
-                          >
-                            <Send size={13} /> Submit Request
-                          </button>
-                          <button
-                            className="icon-btn danger"
-                            onClick={() => {
-                              deleteDemand(d.id);
-                              onShowToast(`${d.demandNo} deleted`);
-                            }}
-                            title="Delete Draft"
-                          >
-                            <Trash2 size={13} />
-                          </button>
-                        </>
-                      )}
+          <div className="demand-table-main">
+            <div className="stock-toolbar" style={{ marginBottom: 10, gap: 10, flexWrap: 'wrap' }}>
+              {selectedTransfer ? (
+                <div className="row-actions" style={{ gap: 8, width: '100%', justifyContent: 'space-between' }}>
+                  <div className="row-actions" style={{ gap: 8 }}>
+                    <strong>{selectedTransfer.transferNo}</strong>
+                    <span className="pill pill-slate">
+                      {getLocationName(selectedTransfer.fromLocationId).split(' (')[0]} →{' '}
+                      {getLocationName(selectedTransfer.toLocationId).split(' (')[0]}
+                    </span>
+                    <span className="muted" style={{ fontSize: 12 }}>
+                      ({selectedTransfer.lines.length} demanded items)
+                    </span>
+                  </div>
+                  <button
+                    type="button"
+                    className="btn btn-secondary btn-sm"
+                    onClick={() => setSelectedTransferId(null)}
+                  >
+                    + New Transfer
+                  </button>
+                </div>
+              ) : (
+                <>
+                  <div className="row-actions" style={{ gap: 8 }}>
+                    <span className="muted" style={{ fontSize: 12, fontWeight: 700 }}>From:</span>
+                    <select
+                      className="input input-sm"
+                      value={effectiveTrfFrom}
+                      onChange={(e) => setTrfFrom(e.target.value)}
+                    >
+                      {locations
+                        .filter((l) => l.type === 'Counter' && (!isCounter || l.id !== activeCounterId))
+                        .map((l) => (
+                          <option key={l.id} value={l.id}>
+                            {l.name}
+                          </option>
+                        ))}
+                    </select>
 
-                      {d.status === 'Requested' && role === 'Counter' && (
-                        <span className="muted">Awaiting Manager approval</span>
-                      )}
-
-                      {d.status === 'Approved' && role !== 'Counter' && (
-                        <button
-                          className="btn btn-primary btn-sm"
-                          onClick={() => openDispatch(d)}
+                    {!isCounter && (
+                      <>
+                        <span className="muted" style={{ fontSize: 12, fontWeight: 700 }}>To:</span>
+                        <select
+                          className="input input-sm"
+                          value={trfTo}
+                          onChange={(e) => setTrfTo(e.target.value)}
                         >
-                          <Truck size={13} /> Dispatch from {locName(d.supplySourceId)}
-                        </button>
-                      )}
-
-                      {d.status === 'Dispatched' && (
-                        <button
-                          className="btn btn-success btn-sm"
-                          onClick={() => openReceive(d)}
-                        >
-                          <PackageCheck size={13} /> Confirm Receipt
-                        </button>
-                      )}
-
-                      {d.status === 'Received' && role !== 'Counter' && (
-                        <button
-                          className="btn btn-secondary btn-sm"
-                          onClick={() => {
-                            closeDemand(d.id);
-                            onShowToast(
-                              `${d.demandNo} variance acknowledged & Closed`
-                            );
-                          }}
-                        >
-                          Close Demand
-                        </button>
-                      )}
-                    </div>
+                          {locations
+                            .filter((l) => l.type === 'Counter')
+                            .map((l) => (
+                              <option key={l.id} value={l.id}>
+                                {l.name}
+                              </option>
+                            ))}
+                        </select>
+                      </>
+                    )}
                   </div>
 
-                  {d.managerNote && (
-                    <div className="muted pad-x-md">
-                      Manager note: {d.managerNote}
-                    </div>
-                  )}
-                  {d.rejectReason && (
-                    <div className="text-red pad-x-md" style={{ fontSize: 12 }}>
-                      Rejected: {d.rejectReason}
-                    </div>
-                  )}
+                  <div className="search-box" style={{ maxWidth: 260, flex: 1 }}>
+                    <Search size={15} />
+                    <input
+                      type="text"
+                      placeholder="Search ingredients..."
+                      value={ingSearch}
+                      onChange={(e) => setIngSearch(e.target.value)}
+                    />
+                  </div>
+                </>
+              )}
+            </div>
 
-                  <table className="data-table compact">
+            <div className="card table-card demand-pretty-wrap">
+              {selectedTransfer ? (() => {
+                const t = selectedTransfer;
+                const canReceive =
+                  isCounter &&
+                  activeCounterId === t.toLocationId &&
+                  t.status === 'Dispatched';
+                return (
+                  <table className="data-table demand-pretty-table">
                     <thead>
                       <tr>
+                        <th style={{ width: 38 }}>#</th>
                         <th>Ingredient</th>
-                        <th align="right">Demanded</th>
-                        <th align="right">Approved</th>
-                        <th align="right">Dispatched</th>
-                        <th align="right">Received</th>
-                        <th align="right">Variance</th>
+                        <th>Category</th>
+                        <th>Unit</th>
+                        <th style={{ textAlign: 'right' }}>Rate</th>
+                        <th style={{ textAlign: 'center' }}>From Stock</th>
+                        <th style={{ textAlign: 'center' }}>To Stock</th>
+                        <th style={{ textAlign: 'center' }}>Demanded Qty</th>
+                        {canReceive && (
+                          <th style={{ width: 110, textAlign: 'center' }}>Received Qty</th>
+                        )}
+                        <th style={{ width: 100, textAlign: 'right' }}>Amount</th>
                       </tr>
                     </thead>
                     <tbody>
-                      {d.lines.map((l) => {
-                        const variance =
-                          l.receivedQty !== undefined &&
-                          l.dispatchedQty !== undefined
-                            ? l.receivedQty - l.dispatchedQty
-                            : null;
+                      {t.lines.map((l, idx) => {
+                        const ing = ingredients.find((i) => i.id === l.ingredientId);
+                        const fromStock = getUsableStock(batches, l.ingredientId, t.fromLocationId);
+                        const toStock = getUsableStock(batches, l.ingredientId, t.toLocationId);
+                        const recVal =
+                          trfReceiveQtyMap[t.id]?.[l.ingredientId] ?? l.qty;
+                        const lineAmt = (canReceive ? recVal : l.qty) * (ing?.costPerUnit ?? 0);
+
                         return (
                           <tr key={l.ingredientId}>
+                            <td className="muted">{idx + 1}</td>
                             <td>
-                              <strong>{l.ingredientName}</strong>{' '}
-                              <span className="muted">({l.unit})</span>
+                              <strong>{ing?.name ?? l.ingredientName}</strong>
                             </td>
-                            <td align="right">{l.demandedQty}</td>
-                            <td align="right">{l.approvedQty ?? '—'}</td>
-                            <td align="right">{l.dispatchedQty ?? '—'}</td>
-                            <td align="right">{l.receivedQty ?? '—'}</td>
-                            <td align="right">
-                              {variance === null ? (
-                                <span className="muted">—</span>
-                              ) : variance === 0 ? (
-                                <span className="text-green">0</span>
-                              ) : (
-                                <span className="text-red font-bold">
-                                  {variance} {l.unit}
-                                </span>
-                              )}
+                            <td>
+                              <span className="pill pill-slate">{ing?.category ?? '—'}</span>
+                            </td>
+                            <td className="muted">{ing?.unit ?? l.unit}</td>
+                            <td style={{ textAlign: 'right' }} className="muted">
+                              {formatCurrency(ing?.costPerUnit ?? 0)}
+                            </td>
+                            <td style={{ textAlign: 'center' }}>
+                              <span className="pill pill-slate">
+                                {fromStock} {ing?.unit ?? l.unit}
+                              </span>
+                            </td>
+                            <td style={{ textAlign: 'center' }}>
+                              <span className="pill pill-slate">
+                                {toStock} {ing?.unit ?? l.unit}
+                              </span>
+                            </td>
+                            <td style={{ textAlign: 'center' }}>
+                              <strong>{l.qty}</strong>
+                            </td>
+                            {canReceive && (
+                              <td style={{ textAlign: 'center' }}>
+                                <input
+                                  type="text"
+                                  inputMode="decimal"
+                                  className="input input-sm"
+                                  style={{
+                                    width: 80,
+                                    textAlign: 'center',
+                                    fontWeight: 700,
+                                  }}
+                                  value={recVal || ''}
+                                  placeholder="0"
+                                  onChange={(e) => {
+                                    const raw = e.target.value.replace(/[^0-9.]/g, '');
+                                    setTrfReceiveQtyMap((p) => ({
+                                      ...p,
+                                      [t.id]: {
+                                        ...(p[t.id] || {}),
+                                        [l.ingredientId]: Math.max(0, parseFloat(raw) || 0),
+                                      },
+                                    }));
+                                  }}
+                                />
+                              </td>
+                            )}
+                            <td style={{ textAlign: 'right' }}>
+                              <strong className="text-green">
+                                {formatCurrency(lineAmt)}
+                              </strong>
                             </td>
                           </tr>
                         );
                       })}
                     </tbody>
                   </table>
-                </div>
-              );
-            })
-          )}
-        </div>
-        )}
-          </>
-        )}
-      </section>
+                );
+              })() : (
+              <table className="data-table demand-pretty-table">
+                <thead>
+                  <tr>
+                    <th style={{ width: 38 }}>#</th>
+                    <th>Ingredient</th>
+                    <th>Category</th>
+                    <th>Unit</th>
+                    <th style={{ textAlign: 'right' }}>Rate</th>
+                    <th style={{ textAlign: 'center' }}>From Stock</th>
+                    <th style={{ textAlign: 'center' }}>To Stock</th>
+                    <th style={{ width: 110, textAlign: 'center' }}>Transfer Qty</th>
+                    <th style={{ width: 100, textAlign: 'right' }}>Amount</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {filteredIngredients.map((ing, idx) => {
+                    const fromStock = getUsableStock(batches, ing.id, effectiveTrfFrom);
+                    const toStock = getUsableStock(batches, ing.id, effectiveTrfTo);
+                    const qty = rowTransfers[ing.id] || 0;
+                    const lineAmt = qty * ing.costPerUnit;
 
-      {/* New Item to Demand Modal (Counter can add new item, can only demand it) */}
+                    return (
+                      <tr key={ing.id}>
+                        <td className="muted">{idx + 1}</td>
+                        <td>
+                          <strong>{ing.name}</strong>
+                        </td>
+                        <td>
+                          <span className="pill pill-slate">{ing.category}</span>
+                        </td>
+                        <td className="muted">{ing.unit}</td>
+                        <td style={{ textAlign: 'right' }} className="muted">
+                          {formatCurrency(ing.costPerUnit)}
+                        </td>
+                        <td style={{ textAlign: 'center' }}>
+                          <span className="pill pill-slate">
+                            {fromStock} {ing.unit}
+                          </span>
+                        </td>
+                        <td style={{ textAlign: 'center' }}>
+                          <span className="pill pill-slate">
+                            {toStock} {ing.unit}
+                          </span>
+                        </td>
+                        <td style={{ textAlign: 'center' }}>
+                          <input
+                            type="text"
+                            inputMode="decimal"
+                            className="input input-sm"
+                            style={{
+                              width: 80,
+                              textAlign: 'center',
+                              fontWeight: 700,
+                            }}
+                            value={qty || ''}
+                            placeholder="0"
+                            onChange={(e) => {
+                              const raw = e.target.value.replace(/[^0-9.]/g, '');
+                              setTransferQty(ing.id, parseFloat(raw) || 0);
+                            }}
+                          />
+                        </td>
+                        <td style={{ textAlign: 'right' }}>
+                          <strong className={lineAmt > 0 ? 'text-green' : 'muted'}>
+                            {lineAmt > 0 ? formatCurrency(lineAmt) : '—'}
+                          </strong>
+                        </td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+              )}
+            </div>
+          </div>
+
+          <aside className="demand-status-sidebar">
+            <div className="card kpi-card" style={{ borderColor: '#bbf7d0', background: '#f0fdf4' }}>
+              <div className="muted">Transfer Amount ({selectedTransferCount} items)</div>
+              <div className="kpi-value text-green">
+                {formatCurrency(selectedTransferAmount)}
+              </div>
+            </div>
+
+            <div className="card pad-md stack-md">
+              <div className="row-actions" style={{ justifyContent: 'space-between' }}>
+                <h3>Transfer Cart ({selectedTransferCount})</h3>
+                {selectedTransferCount > 0 && (
+                  <button
+                    type="button"
+                    className="btn btn-ghost btn-sm"
+                    onClick={() => setRowTransfers({})}
+                  >
+                    Clear
+                  </button>
+                )}
+              </div>
+
+              {selectedTransferCount === 0 ? (
+                <p className="muted" style={{ margin: 0 }}>
+                  Enter Transfer Qty in any row to request an inter-counter transfer.
+                </p>
+              ) : (
+                <div className="stack-sm" style={{ maxHeight: 160, overflowY: 'auto' }}>
+                  {Object.entries(rowTransfers)
+                    .filter(([, q]) => q > 0)
+                    .map(([id, qty]) => {
+                      const ing = ingredients.find((i) => i.id === id);
+                      return (
+                        <div key={id} className="split-stat" style={{ fontSize: 12 }}>
+                          <span>{ing?.name || id}</span>
+                          <strong>
+                            {qty} {ing?.unit}
+                          </strong>
+                        </div>
+                      );
+                    })}
+                </div>
+              )}
+
+              <button
+                type="button"
+                className="btn btn-primary"
+                style={{ width: '100%', justifyContent: 'center' }}
+                disabled={selectedTransferCount === 0 || effectiveTrfFrom === effectiveTrfTo}
+                onClick={handleRequestInterTransfer}
+              >
+                <Truck size={14} /> Request Inter-Transfer ({selectedTransferCount})
+              </button>
+            </div>
+
+            <div className="card pad-md stack-md">
+              <div className="row-actions" style={{ justifyContent: 'space-between' }}>
+                <h3>Inter-Transfer Requests ({interTransfers.length})</h3>
+                {selectedTransfer && (
+                  <button
+                    type="button"
+                    className="btn btn-ghost btn-sm"
+                    onClick={() => setSelectedTransferId(null)}
+                  >
+                    New
+                  </button>
+                )}
+              </div>
+              {interTransfers.length === 0 ? (
+                <p className="muted" style={{ margin: 0 }}>
+                  No inter-transfer requests yet.
+                </p>
+              ) : (
+                <div className="stack-sm" style={{ maxHeight: 340, overflowY: 'auto' }}>
+                  {interTransfers.map((t) => {
+                    const isSourceCounter =
+                      isCounter && activeCounterId === t.fromLocationId;
+                    const isTargetCounter =
+                      isCounter && activeCounterId === t.toLocationId;
+                    const canCounterAccept =
+                      isSourceCounter && t.status === 'Pending Counter';
+                    const canManagerApprove =
+                      isManager && t.status === 'Counter Accepted';
+                    const canSourceDispatch =
+                      isSourceCounter && t.status === 'Manager Approved';
+                    const canTargetReceive =
+                      isTargetCounter && t.status === 'Dispatched';
+                    const isSel = selectedTransferId === t.id;
+
+                    return (
+                      <div
+                        key={t.id}
+                        className="stack-sm"
+                        onClick={() => setSelectedTransferId(t.id)}
+                        style={{
+                          padding: '8px',
+                          borderRadius: 8,
+                          border: isSel ? '1.5px solid #2563eb' : '1px solid transparent',
+                          background: isSel ? '#eff6ff' : 'transparent',
+                          borderBottom: isSel ? '1.5px solid #2563eb' : '1px solid #f1f5f9',
+                          fontSize: 12,
+                          cursor: 'pointer',
+                        }}
+                      >
+                        <div className="split-stat">
+                          <strong>{t.transferNo}</strong>
+                          <span
+                            className={`pill ${
+                              t.status === 'Received'
+                                ? 'pill-green'
+                                : t.status === 'Dispatched' ||
+                                  t.status === 'Manager Approved' ||
+                                  t.status === 'Counter Accepted'
+                                ? 'pill-blue'
+                                : t.status === 'Rejected'
+                                ? 'pill-red'
+                                : 'pill-amber'
+                            }`}
+                          >
+                            {t.status === 'Pending Counter'
+                              ? `Waiting: ${getLocationName(t.fromLocationId).split(' (')[0]}`
+                              : t.status === 'Counter Accepted'
+                              ? 'Waiting: Manager'
+                              : t.status === 'Manager Approved'
+                              ? `Ready Dispatch: ${getLocationName(t.fromLocationId).split(' (')[0]}`
+                              : t.status === 'Dispatched'
+                              ? `In Transit → ${getLocationName(t.toLocationId).split(' (')[0]}`
+                              : t.status}
+                          </span>
+                        </div>
+                        <div className="muted" style={{ fontSize: 11 }}>
+                          {getLocationName(t.fromLocationId).split(' (')[0]} →{' '}
+                          {getLocationName(t.toLocationId).split(' (')[0]} •{' '}
+                          {t.lines.length} items
+                        </div>
+                        <div className="muted" style={{ fontSize: 10.5 }}>
+                          {formatDateTime(t.createdAt)}
+                        </div>
+                        {canCounterAccept && (
+                          <div className="row-actions" style={{ gap: 6 }}>
+                            <button
+                              type="button"
+                              className="btn btn-success btn-sm"
+                              onClick={() => {
+                                acceptInterTransfer(t.id);
+                                onShowToast(
+                                  `${t.transferNo} accepted — sent for Manager approval.`
+                                );
+                              }}
+                            >
+                              <Check size={13} /> Accept
+                            </button>
+                            <button
+                              type="button"
+                              className="btn btn-danger btn-sm"
+                              onClick={() => {
+                                rejectInterTransfer(t.id, 'Declined by Counter');
+                                onShowToast(`${t.transferNo} declined.`);
+                              }}
+                            >
+                              <X size={13} /> Reject
+                            </button>
+                          </div>
+                        )}
+                        {canManagerApprove && (
+                          <div className="row-actions" style={{ gap: 6 }}>
+                            <button
+                              type="button"
+                              className="btn btn-primary btn-sm"
+                              onClick={() => {
+                                approveInterTransfer(t.id);
+                                onShowToast(
+                                  `${t.transferNo} approved — ready for ${getLocationName(t.fromLocationId).split(' (')[0]} to dispatch.`
+                                );
+                              }}
+                            >
+                              <Check size={13} /> Approve
+                            </button>
+                            <button
+                              type="button"
+                              className="btn btn-danger btn-sm"
+                              onClick={() => {
+                                rejectInterTransfer(t.id, 'Rejected by Manager');
+                                onShowToast(`${t.transferNo} rejected.`);
+                              }}
+                            >
+                              <X size={13} /> Reject
+                            </button>
+                          </div>
+                        )}
+                        {canSourceDispatch && (
+                          <button
+                            type="button"
+                            className="btn btn-primary btn-sm"
+                            onClick={() => {
+                              dispatchInterTransfer(t.id);
+                              onShowToast(
+                                `${t.transferNo} dispatched (stock deducted from ${getLocationName(t.fromLocationId).split(' (')[0]}).`
+                              );
+                            }}
+                          >
+                            <Truck size={13} /> Dispatch
+                          </button>
+                        )}
+                        {canTargetReceive && (
+                          <button
+                            type="button"
+                            className="btn btn-success btn-sm"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              receiveInterTransfer(t.id, trfReceiveQtyMap[t.id]);
+                              onShowToast(
+                                `${t.transferNo} received — stock added to ${getLocationName(t.toLocationId).split(' (')[0]}!`
+                              );
+                            }}
+                          >
+                            <PackageCheck size={13} /> Receive &amp; Add Stock
+                          </button>
+                        )}
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
+          </aside>
+        </div>
+      )}
+
+      {/* Counter Add New Ingredient Modal */}
       {showNewIngModal && (
         <div
           className="modal-backdrop"
@@ -1243,13 +2224,9 @@ export const DemandScreen: React.FC<DemandScreenProps> = ({ onShowToast }) => {
         >
           <div className="modal-card" onClick={(e) => e.stopPropagation()}>
             <div className="modal-header">
-              <div>
-                <h3>Add New Item to Demand</h3>
-                <p className="muted">
-                  Counter can add a new item here to raise a demand for it.
-                </p>
-              </div>
+              <h3>Add New Item to Demand</h3>
               <button
+                type="button"
                 className="icon-btn"
                 onClick={() => setShowNewIngModal(false)}
               >
@@ -1261,13 +2238,12 @@ export const DemandScreen: React.FC<DemandScreenProps> = ({ onShowToast }) => {
                 <span>Item Name</span>
                 <input
                   className="input"
+                  placeholder="e.g. Cheese Dip Cup"
                   value={newIngName}
                   onChange={(e) => setNewIngName(e.target.value)}
-                  placeholder="e.g. Aloo Tikki / Mint Chutney"
-                  autoFocus
                 />
               </label>
-              <div className="grid-3">
+              <div className="grid-2">
                 <label className="field">
                   <span>Unit</span>
                   <select
@@ -1299,441 +2275,51 @@ export const DemandScreen: React.FC<DemandScreenProps> = ({ onShowToast }) => {
                     <option value="Packaging">Packaging</option>
                   </select>
                 </label>
-                <label className="field">
-                  <span>Demand Qty</span>
-                  <input
-                    type="number"
-                    className="input"
-                    value={newIngQty}
-                    onChange={(e) => setNewIngQty(e.target.value)}
-                  />
-                </label>
               </div>
+              <label className="field">
+                <span>Initial Demand Qty</span>
+                <input
+                  type="number"
+                  className="input"
+                  value={newIngQty}
+                  onChange={(e) => setNewIngQty(e.target.value)}
+                />
+              </label>
             </div>
             <div className="modal-actions">
               <button
+                type="button"
                 className="btn btn-ghost"
                 onClick={() => setShowNewIngModal(false)}
               >
                 Cancel
               </button>
               <button
-                className="btn btn-primary"
-                onClick={handleCreateNewItemAndDemand}
-              >
-                Add to Demand
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
-
-      {/* Approve Modal (Manager/Admin) */}
-      {approveTarget && (
-        <div
-          className="modal-backdrop"
-          onClick={() => setApproveTarget(null)}
-        >
-          <div className="modal-card" onClick={(e) => e.stopPropagation()}>
-            <div className="modal-header">
-              <h3>Approve {approveTarget.demandNo}</h3>
-            </div>
-            <div className="stack-sm">
-              {approveTarget.lines.map((l) => (
-                <div key={l.ingredientId} className="held-row">
-                  <div>
-                    <strong>{l.ingredientName}</strong>
-                    <div className="muted">
-                      Demanded: {l.demandedQty} {l.unit}
-                    </div>
-                  </div>
-                  <input
-                    type="number"
-                    className="input phys-input"
-                    value={approveQtys[l.ingredientId] ?? l.demandedQty}
-                    onChange={(e) =>
-                      setApproveQtys((prev) => ({
-                        ...prev,
-                        [l.ingredientId]: parseFloat(e.target.value) || 0,
-                      }))
-                    }
-                  />
-                </div>
-              ))}
-              <label className="field">
-                <span>Route Supply Source (Warehouse / Main Store / Counter / Vendor)</span>
-                <select
-                  className="input"
-                  value={approveSourceId}
-                  onChange={(e) => setApproveSourceId(e.target.value)}
-                >
-                  {locations
-                    .filter((l) => l.id !== approveTarget.fromLocationId)
-                    .map((l) => (
-                      <option key={l.id} value={l.id}>
-                        {l.name} ({l.type})
-                      </option>
-                    ))}
-                  {vendors.map((v) => (
-                    <option key={v.id} value={v.id}>
-                      Vendor: {v.name} ({v.category})
-                    </option>
-                  ))}
-                </select>
-              </label>
-              <input
-                className="input"
-                placeholder="Manager note (optional)"
-                value={approveNote}
-                onChange={(e) => setApproveNote(e.target.value)}
-              />
-            </div>
-            <div className="modal-actions">
-              <button
-                className="btn btn-ghost"
-                onClick={() => setApproveTarget(null)}
-              >
-                Cancel
-              </button>
-              <button
-                className="btn btn-success"
-                onClick={() => {
-                  approveDemand(
-                    approveTarget.id,
-                    approveQtys,
-                    approveNote.trim() || undefined,
-                    approveSourceId
-                  );
-                  onShowToast(
-                    `${approveTarget.demandNo} approved & routed to ${locName(approveSourceId)}`
-                  );
-                  setApproveTarget(null);
-                }}
-              >
-                Approve &amp; Route
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
-
-      {/* Dispatch Modal (Manager/Admin) */}
-      {dispatchTarget && (
-        <div
-          className="modal-backdrop"
-          onClick={() => setDispatchTarget(null)}
-        >
-          <div
-            className="modal-card modal-wide"
-            onClick={(e) => e.stopPropagation()}
-          >
-            <div className="modal-header">
-              <h3>Dispatch {dispatchTarget.demandNo} to Counter</h3>
-            </div>
-            <div className="stack-md">
-              {dispatchTarget.lines.map((l) => {
-                const d = dispatchData[l.ingredientId];
-                return (
-                  <div key={l.ingredientId} className="held-row">
-                    <div>
-                      <strong>{l.ingredientName}</strong>
-                      <div className="muted">
-                        Approved: {l.approvedQty ?? l.demandedQty} {l.unit}
-                      </div>
-                    </div>
-                    <div className="row-actions">
-                      <input
-                        type="number"
-                        className="input phys-input"
-                        value={d?.qty ?? 0}
-                        onChange={(e) =>
-                          setDispatchData((prev) => ({
-                            ...prev,
-                            [l.ingredientId]: {
-                              ...prev[l.ingredientId],
-                              qty: parseFloat(e.target.value) || 0,
-                            },
-                          }))
-                        }
-                      />
-                      <input
-                        className="input"
-                        style={{ width: 110 }}
-                        placeholder="Batch"
-                        value={d?.batchNo ?? ''}
-                        onChange={(e) =>
-                          setDispatchData((prev) => ({
-                            ...prev,
-                            [l.ingredientId]: {
-                              ...prev[l.ingredientId],
-                              batchNo: e.target.value,
-                            },
-                          }))
-                        }
-                      />
-                      <input
-                        type="date"
-                        className="input"
-                        style={{ width: 140 }}
-                        value={d?.expiryDate ?? ''}
-                        onChange={(e) =>
-                          setDispatchData((prev) => ({
-                            ...prev,
-                            [l.ingredientId]: {
-                              ...prev[l.ingredientId],
-                              expiryDate: e.target.value,
-                            },
-                          }))
-                        }
-                      />
-                    </div>
-                  </div>
-                );
-              })}
-            </div>
-            <div className="modal-actions">
-              <button
-                className="btn btn-ghost"
-                onClick={() => setDispatchTarget(null)}
-              >
-                Cancel
-              </button>
-              <button
+                type="button"
                 className="btn btn-primary"
                 onClick={() => {
-                  const payload = dispatchTarget.lines.map((l) => ({
-                    ingredientId: l.ingredientId,
-                    dispatchedQty: dispatchData[l.ingredientId]?.qty ?? 0,
-                    batchNo:
-                      dispatchData[l.ingredientId]?.batchNo ||
-                      dispatchTarget.demandNo,
-                    expiryDate:
-                      dispatchData[l.ingredientId]?.expiryDate ||
-                      new Date(Date.now() + 14 * 86400000)
-                        .toISOString()
-                        .slice(0, 10),
-                  }));
-                  dispatchDemand(dispatchTarget.id, payload);
-                  onShowToast(
-                    `${dispatchTarget.demandNo} dispatched — awaiting Counter receipt`
-                  );
-                  setDispatchTarget(null);
+                  if (!newIngName.trim()) return;
+                  const created = addIngredient({
+                    name: newIngName.trim(),
+                    unit: newIngUnit,
+                    reorderLevel: 10,
+                    costPerUnit: 0,
+                    category: newIngCat,
+                  });
+                  const qty = Math.max(1, parseFloat(newIngQty) || 1);
+                  setRowQty(created.id, qty);
+                  setNewIngName('');
+                  setShowNewIngModal(false);
+                  onShowToast(`Added ${created.name} with Demand Qty ${qty}`);
                 }}
               >
-                Confirm Dispatch
+                Add Item
               </button>
             </div>
           </div>
         </div>
       )}
 
-      {/* Confirm Receipt Modal (Counter) */}
-      {receiveTarget && (
-        <div
-          className="modal-backdrop"
-          onClick={() => setReceiveTarget(null)}
-        >
-          <div className="modal-card" onClick={(e) => e.stopPropagation()}>
-            <div className="modal-header">
-              <div>
-                <h3>Confirm Receipt — {receiveTarget.demandNo}</h3>
-                <p className="muted">
-                  Stock moves into counter inventory only when you confirm received quantities.
-                </p>
-              </div>
-            </div>
-            <div className="stack-sm">
-              {receiveTarget.lines.map((l) => (
-                <div key={l.ingredientId} className="held-row">
-                  <div>
-                    <strong>{l.ingredientName}</strong>
-                    <div className="muted">
-                      Dispatched: {l.dispatchedQty ?? 0} {l.unit}
-                    </div>
-                  </div>
-                  <input
-                    type="number"
-                    className="input phys-input"
-                    value={receiveQtys[l.ingredientId] ?? 0}
-                    onChange={(e) =>
-                      setReceiveQtys((prev) => ({
-                        ...prev,
-                        [l.ingredientId]: parseFloat(e.target.value) || 0,
-                      }))
-                    }
-                  />
-                </div>
-              ))}
-            </div>
-            <div className="modal-actions">
-              <button
-                className="btn btn-ghost"
-                onClick={() => setReceiveTarget(null)}
-              >
-                Cancel
-              </button>
-              <button
-                className="btn btn-success"
-                onClick={() => {
-                  receiveDemand(receiveTarget.id, receiveQtys);
-                  onShowToast(
-                    `${receiveTarget.demandNo} received into counter stock!`
-                  );
-                  setReceiveTarget(null);
-                }}
-              >
-                Confirm Receipt &amp; Add to Stock
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
-
-      {/* Counter-to-Counter Transfer Modal (Simultaneous Charge-off & Stock-in) */}
-      {showTransfer && (
-        <div
-          className="modal-backdrop"
-          onClick={() => setShowTransfer(false)}
-        >
-          <div className="modal-card" onClick={(e) => e.stopPropagation()}>
-            <div className="modal-header">
-              <div>
-                <h3>Approve Counter / Store Stock Transfer</h3>
-                <p className="muted">
-                  Simultaneously charges off stock from Source and stocks in to Target.
-                </p>
-              </div>
-              <button
-                className="icon-btn"
-                onClick={() => setShowTransfer(false)}
-              >
-                <X size={16} />
-              </button>
-            </div>
-            <div className="stack-md">
-              <div className="grid-2">
-                <label className="field">
-                  <span>From Source</span>
-                  <select
-                    className="input"
-                    value={trfFrom}
-                    onChange={(e) => setTrfFrom(e.target.value)}
-                  >
-                    {locations.map((l) => (
-                      <option key={l.id} value={l.id}>
-                        {l.name}
-                      </option>
-                    ))}
-                  </select>
-                </label>
-                <label className="field">
-                  <span>To Counter</span>
-                  <select
-                    className="input"
-                    value={trfTo}
-                    onChange={(e) => setTrfTo(e.target.value)}
-                  >
-                    {locations.map((l) => (
-                      <option key={l.id} value={l.id}>
-                        {l.name}
-                      </option>
-                    ))}
-                  </select>
-                </label>
-              </div>
-              <div className="grid-2">
-                <label className="field">
-                  <span>Ingredient</span>
-                  <select
-                    className="input"
-                    value={trfIngId}
-                    onChange={(e) => setTrfIngId(e.target.value)}
-                  >
-                    {ingredients.map((i) => (
-                      <option key={i.id} value={i.id}>
-                        {i.name} ({i.unit})
-                      </option>
-                    ))}
-                  </select>
-                </label>
-                <label className="field">
-                  <span>Transfer Qty</span>
-                  <input
-                    type="number"
-                    className="input"
-                    value={trfQty}
-                    onChange={(e) => setTrfQty(e.target.value)}
-                  />
-                </label>
-              </div>
-            </div>
-            <div className="modal-actions">
-              <button
-                className="btn btn-ghost"
-                onClick={() => setShowTransfer(false)}
-              >
-                Cancel
-              </button>
-              <button
-                className="btn btn-primary"
-                onClick={() => {
-                  const q = parseFloat(trfQty) || 0;
-                  if (q <= 0 || trfFrom === trfTo) return;
-                  approveCounterTransfer(trfFrom, trfTo, trfIngId, q);
-                  onShowToast(
-                    `Transferred ${q} from ${locName(trfFrom)} → ${locName(trfTo)}`
-                  );
-                  setShowTransfer(false);
-                }}
-              >
-                Approve &amp; Transfer Stock
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
-
-      {/* Reject Modal */}
-      {rejectTarget && (
-        <div
-          className="modal-backdrop"
-          onClick={() => setRejectTarget(null)}
-        >
-          <div className="modal-card" onClick={(e) => e.stopPropagation()}>
-            <div className="modal-header">
-              <h3>Reject {rejectTarget.demandNo}</h3>
-            </div>
-            <input
-              className="input"
-              placeholder="Reason for rejection..."
-              value={rejectReason}
-              onChange={(e) => setRejectReason(e.target.value)}
-              autoFocus
-            />
-            <div className="modal-actions">
-              <button
-                className="btn btn-ghost"
-                onClick={() => setRejectTarget(null)}
-              >
-                Cancel
-              </button>
-              <button
-                className="btn btn-danger"
-                onClick={() => {
-                  rejectDemand(
-                    rejectTarget.id,
-                    rejectReason.trim() || 'Rejected by Manager'
-                  );
-                  onShowToast(`${rejectTarget.demandNo} rejected`);
-                  setRejectTarget(null);
-                }}
-              >
-                Confirm Reject
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
     </div>
   );
 };

@@ -40,6 +40,7 @@ export const BillsScreen: React.FC<BillsScreenProps> = ({ onShowToast }) => {
     closeShift,
     reopenShift,
     addCashDeposit,
+    approveCashDeposit,
     menuItems,
     ingredients,
     voidBill,
@@ -77,6 +78,9 @@ export const BillsScreen: React.FC<BillsScreenProps> = ({ onShowToast }) => {
   const [depositTo, setDepositTo] = useState<'Manager' | 'Bank'>('Manager');
   const [depositAmount, setDepositAmount] = useState('');
   const [depositNote, setDepositNote] = useState('');
+  const [nextOpeningCash, setNextOpeningCash] = useState(
+    String(shift.countedCash ?? 2000)
+  );
 
   const isOnlineBill = (b: Bill) =>
     b.payments.some((p) => ONLINE_MODES.includes(p.mode));
@@ -844,7 +848,10 @@ export const BillsScreen: React.FC<BillsScreenProps> = ({ onShowToast }) => {
           </div>
 
           <div className="card pad-md">
-            <h3>Cash Drawer</h3>
+            <div className="row-actions" style={{ justifyContent: 'space-between' }}>
+              <h3>Cash Drawer</h3>
+              {isManager && <span className="pill pill-slate">Read-Only</span>}
+            </div>
             <div className="stack-sm" style={{ marginTop: 10 }}>
               <div className="split-stat">
                 <span>Opening Balance</span>
@@ -867,7 +874,7 @@ export const BillsScreen: React.FC<BillsScreenProps> = ({ onShowToast }) => {
                 <strong>{formatCurrency(expectedDrawerCash)}</strong>
               </div>
 
-              {shift.isOpen && (
+              {shift.isOpen && !isManager && (
                 <form onSubmit={handleAddDeposit} className="stack-sm no-print" style={{ borderTop: '1px dashed var(--border)', paddingTop: 10, marginTop: 4 }}>
                   <div className="muted" style={{ fontSize: 11.5, fontWeight: 700 }}>
                     Cash Deposit (To Manager / Bank)
@@ -909,46 +916,71 @@ export const BillsScreen: React.FC<BillsScreenProps> = ({ onShowToast }) => {
                   <div className="muted" style={{ fontSize: 11.5, fontWeight: 700 }}>
                     Cash Deposit History ({allDeposits.length})
                   </div>
-                  <div className="stack-sm" style={{ maxHeight: 160, overflowY: 'auto' }}>
-                    {allDeposits.map((d) => (
-                      <div key={d.id} className="split-stat" style={{ fontSize: 12, alignItems: 'center' }}>
-                        <div>
-                          <div>
-                            <span className={`pill ${d.to === 'Bank' ? 'pill-blue' : 'pill-amber'}`}>
-                              To {d.to}
-                            </span>
-                            {d.note ? <span className="muted"> • {d.note}</span> : null}
+                  <div className="stack-sm" style={{ maxHeight: 190, overflowY: 'auto' }}>
+                    {allDeposits.map((d) => {
+                      const depStatus = d.status || 'Approved';
+                      const isPendingMgr = d.to === 'Manager' && depStatus === 'Pending';
+                      return (
+                        <div key={d.id} className="split-stat" style={{ fontSize: 12, alignItems: 'center', gap: 8 }}>
+                          <div style={{ minWidth: 0 }}>
+                            <div style={{ display: 'flex', alignItems: 'center', gap: 4, flexWrap: 'wrap' }}>
+                              <span className={`pill ${d.to === 'Bank' ? 'pill-blue' : 'pill-amber'}`}>
+                                To {d.to}
+                              </span>
+                              {d.to === 'Manager' && (
+                                <span className={`pill ${isPendingMgr ? 'pill-amber' : 'pill-green'}`}>
+                                  {depStatus}
+                                </span>
+                              )}
+                              {d.note ? <span className="muted"> • {d.note}</span> : null}
+                            </div>
+                            <div className="muted" style={{ fontSize: 10.5, marginTop: 2 }}>
+                              {formatDateTime(d.timestamp)}
+                            </div>
                           </div>
-                          <div className="muted" style={{ fontSize: 10.5, marginTop: 2 }}>
-                            {formatDateTime(d.timestamp)}
+                          <div className="row-actions" style={{ gap: 6, flexShrink: 0 }}>
+                            <strong className="text-red">-{formatCurrency(d.amount)}</strong>
+                            {isManager && isPendingMgr && (
+                              <button
+                                type="button"
+                                className="btn btn-success btn-sm"
+                                onClick={() => {
+                                  approveCashDeposit(d.id);
+                                  onShowToast(`Accepted ₹${d.amount} cash deposit from counter.`);
+                                }}
+                              >
+                                Accept
+                              </button>
+                            )}
                           </div>
                         </div>
-                        <strong className="text-red">-{formatCurrency(d.amount)}</strong>
-                      </div>
-                    ))}
+                      );
+                    })}
                   </div>
                 </div>
               )}
               {shift.isOpen ? (
-                <div className="shift-close-row no-print">
-                  <input
-                    type="number"
-                    className="input input-sm"
-                    placeholder="Counted cash ₹"
-                    value={countedCashInput}
-                    onChange={(e) => setCountedCashInput(e.target.value)}
-                  />
-                  <button
-                    className="btn btn-primary btn-sm"
-                    onClick={() => {
-                      const val = parseFloat(countedCashInput) || 0;
-                      closeShift(val);
-                      onShowToast(`Shift closed with counted cash ₹${val}`);
-                    }}
-                  >
-                    Close Shift
-                  </button>
-                </div>
+                !isManager && (
+                  <div className="shift-close-row no-print">
+                    <input
+                      type="number"
+                      className="input input-sm"
+                      placeholder="Counted cash ₹"
+                      value={countedCashInput}
+                      onChange={(e) => setCountedCashInput(e.target.value)}
+                    />
+                    <button
+                      className="btn btn-primary btn-sm"
+                      onClick={() => {
+                        const val = parseFloat(countedCashInput) || 0;
+                        closeShift(val);
+                        onShowToast(`Shift closed with counted cash ₹${val}`);
+                      }}
+                    >
+                      Close Shift
+                    </button>
+                  </div>
+                )
               ) : (
                 <div className="stack-sm">
                   <div className="split-stat">
@@ -967,15 +999,28 @@ export const BillsScreen: React.FC<BillsScreenProps> = ({ onShowToast }) => {
                       {formatCurrency((shift.countedCash ?? 0) - expectedDrawerCash)}
                     </strong>
                   </div>
-                  <button
-                    className="btn btn-secondary btn-sm no-print"
-                    onClick={() => {
-                      reopenShift(shift.countedCash ?? 2000);
-                      onShowToast('New shift opened.');
-                    }}
-                  >
-                    Open Next Shift
-                  </button>
+                  {!isManager && (
+                    <div className="shift-close-row no-print">
+                      <input
+                        type="number"
+                        className="input input-sm"
+                        placeholder="Opening Balance ₹"
+                        value={nextOpeningCash}
+                        onChange={(e) => setNextOpeningCash(e.target.value)}
+                      />
+                      <button
+                        className="btn btn-primary btn-sm"
+                        onClick={() => {
+                          const openingVal = Math.max(0, parseFloat(nextOpeningCash) || 0);
+                          reopenShift(openingVal);
+                          setCountedCashInput('');
+                          onShowToast(`New shift opened with Opening Balance ${formatCurrency(openingVal)}.`);
+                        }}
+                      >
+                        Open Next Shift
+                      </button>
+                    </div>
+                  )}
                 </div>
               )}
             </div>

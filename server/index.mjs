@@ -133,6 +133,7 @@ function readFullState() {
     vendors: kv.vendors || null,
     expenses: kv.expenses || null,
     staffUsers: kv.staffUsers || null,
+    interTransfers: kv.interTransfers || [],
   };
 }
 
@@ -273,6 +274,7 @@ function writeStateToSqlite(s) {
     if (s.vendors) insKv.run('vendors', JSON.stringify(s.vendors));
     if (s.expenses) insKv.run('expenses', JSON.stringify(s.expenses));
     if (s.staffUsers) insKv.run('staffUsers', JSON.stringify(s.staffUsers));
+    if (s.interTransfers) insKv.run('interTransfers', JSON.stringify(s.interTransfers));
 
     db.exec('COMMIT');
   } catch (err) {

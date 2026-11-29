@@ -4,6 +4,7 @@ import { BillingScreen } from './components/BillingScreen';
 import { BillsScreen } from './components/BillsScreen';
 import { CustomerMobilePortal } from './components/CustomerMobilePortal';
 import { CustomersScreen } from './components/CustomersScreen';
+import { CustomerDisplayScreen } from './components/CustomerDisplayScreen';
 import { DayEndReportScreen } from './components/DayEndReportScreen';
 import { DemandScreen } from './components/DemandScreen';
 import { LoginScreen } from './components/LoginScreen';
@@ -119,9 +120,16 @@ const PosShell: React.FC = () => {
 };
 
 export function App() {
-  const isPortalOnly =
-    typeof window !== 'undefined' &&
-    new URLSearchParams(window.location.search).get('portal') === '1';
+  const params =
+    typeof window !== 'undefined'
+      ? new URLSearchParams(window.location.search)
+      : null;
+
+  if (params?.get('customer-display') === '1') {
+    return <CustomerDisplayScreen />;
+  }
+
+  const isPortalOnly = params?.get('portal') === '1';
 
   return (
     <PosProvider>

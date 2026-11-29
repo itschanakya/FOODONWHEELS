@@ -14,22 +14,43 @@ import { formatCurrency } from '../utils/inventory';
 
 interface PaymentModalProps {
   grandTotal: number;
+  initialMode?: 'Cash' | 'UPI' | 'Card' | 'Split';
   onConfirm: (payments: PaymentSplit[]) => void;
   onClose: () => void;
 }
 
 export const PaymentModal: React.FC<PaymentModalProps> = ({
   grandTotal,
+  initialMode = 'Cash',
   onConfirm,
   onClose,
 }) => {
   const { appSettings } = usePos();
-  const [mode, setMode] = useState<'Cash' | 'UPI' | 'Card' | 'Split'>('Cash');
+  const [mode, setMode] = useState<'Cash' | 'UPI' | 'Card' | 'Split'>(initialMode);
   const [cashTendered, setCashTendered] = useState<string>(
     String(Math.ceil(grandTotal))
   );
   const [upiConfirmed, setUpiConfirmed] = useState(false);
   const [upiQrUrl, setUpiQrUrl] = useState('');
+
+  useEffect(() => {
+    const ch = new BroadcastChannel('fow_customer_display');
+    if (mode === 'UPI') {
+      const msg = {
+        type: 'upi_qr' as const,
+        storeName: appSettings.cartName,
+        upiId: appSettings.upiId,
+        payeeName: appSettings.payeeName,
+        grandTotal,
+        items: [],
+      };
+      ch.postMessage(msg);
+      localStorage.setItem('fow_customer_display_state', JSON.stringify(msg));
+    }
+    return () => {
+      ch.close();
+    };
+  }, [mode, grandTotal, appSettings.cartName, appSettings.upiId, appSettings.payeeName]);
 
   useEffect(() => {
     if (mode !== 'UPI') return;
