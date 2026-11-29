@@ -1,4 +1,7 @@
+import fs from 'node:fs';
 import os from 'node:os';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import express from 'express';
 import cors from 'cors';
 import { db, DB_PATH, initSchema, seedIfEmpty } from './db.mjs';
@@ -305,7 +308,19 @@ try {
   // ignore
 }
 
-const PORT = 4000;
-app.listen(PORT, '127.0.0.1', () => {
-  console.log(`FrostByte POS SQLite API running on http://127.0.0.1:${PORT} (DB: ${DB_PATH})`);
+// Serve built Vite frontend in production (Render / single-server mode)
+const __dirname = path.dirname(fileURLToPath(import.meta.url));
+const distDir = path.resolve(__dirname, '../dist');
+if (fs.existsSync(path.join(distDir, 'index.html'))) {
+  app.use(express.static(distDir));
+  app.get('/{*splat}', (req, res, next) => {
+    if (req.path.startsWith('/api/')) return next();
+    res.sendFile(path.join(distDir, 'index.html'));
+  });
+}
+
+const PORT = Number(process.env.PORT) || 4000;
+const HOST = process.env.PORT ? '0.0.0.0' : '127.0.0.1';
+app.listen(PORT, HOST, () => {
+  console.log(`FrostByte POS SQLite API running on http://${HOST}:${PORT} (DB: ${DB_PATH})`);
 });
