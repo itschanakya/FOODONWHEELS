@@ -25,3 +25,8 @@ dist-ssr
 
 # SQLite database files
 server/*.db*
+
+# Environment variables (never commit secrets)
+.env
+.env.*
+!.env.example

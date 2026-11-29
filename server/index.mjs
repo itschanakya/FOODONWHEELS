@@ -5,6 +5,7 @@ import { fileURLToPath } from 'node:url';
 import express from 'express';
 import cors from 'cors';
 import { db, DB_PATH, initSchema, seedIfEmpty } from './db.mjs';
+import { isCloudConfigured, pullCloudState, pushCloudState } from './cloudSync.mjs';
 
 initSchema();
 seedIfEmpty(false);
@@ -136,7 +137,13 @@ function readFullState() {
 }
 
 app.get('/api/health', (_req, res) => {
-  res.json({ ok: true, db: 'sqlite', path: DB_PATH });
+  res.json({
+    ok: true,
+    db: isCloudConfigured() ? 'sqlite+cloud' : 'sqlite',
+    cloudSync: isCloudConfigured(),
+    lastCloudSyncAt,
+    path: DB_PATH,
+  });
 });
 
 app.get('/api/network-info', (_req, res) => {
@@ -182,6 +189,7 @@ app.post('/api/online-orders', (req, res) => {
     o.customerEmail || null, o.deliveryAddress, o.geotagUrl || null,
     JSON.stringify(o.items), o.totalAmount, o.paidSignal, o.status, o.billNo || null
   );
+  scheduleCloudPush();
   res.json({ ok: true });
 });
 
@@ -202,6 +210,7 @@ app.patch('/api/online-orders/:id', (req, res) => {
   if (paidSignal !== undefined) {
     db.prepare('UPDATE online_orders SET paid_signal = ? WHERE id = ?').run(paidSignal, id);
   }
+  scheduleCloudPush();
   res.json({ ok: true });
 });
 
@@ -216,16 +225,11 @@ app.post('/api/customers', (req, res) => {
     c.points ?? 0, c.visitCount ?? 0, c.totalSpent ?? 0,
     c.lastVisitAt || new Date().toISOString(), c.inBroadcastGroup ? 1 : 0
   );
+  scheduleCloudPush();
   res.json({ ok: true });
 });
 
-// Full transactional state sync from POS
-app.post('/api/sync-state', (req, res) => {
-  const s = req.body;
-  if (!s || !Array.isArray(s.ingredients)) {
-    return res.status(400).json({ error: 'Invalid state payload' });
-  }
-
+function writeStateToSqlite(s) {
   db.exec('BEGIN');
   try {
     db.exec('DELETE FROM ingredients; DELETE FROM stock_batches; DELETE FROM inventory_ledger; DELETE FROM menu_items; DELETE FROM bills; DELETE FROM demands; DELETE FROM online_orders; DELETE FROM customers; DELETE FROM wastage_logs; DELETE FROM audit_logs;');
@@ -271,15 +275,63 @@ app.post('/api/sync-state', (req, res) => {
     if (s.staffUsers) insKv.run('staffUsers', JSON.stringify(s.staffUsers));
 
     db.exec('COMMIT');
-    res.json({ ok: true });
   } catch (err) {
     db.exec('ROLLBACK');
+    throw err;
+  }
+}
+
+let lastCloudSyncAt = '';
+let cloudSyncInFlight = false;
+
+function scheduleCloudPush() {
+  if (!isCloudConfigured()) return;
+  const ts = new Date().toISOString();
+  lastCloudSyncAt = ts;
+  pushCloudState(readFullState(), ts).catch((err) => {
+    console.error('[CloudSync] push failed:', err?.message || err);
+  });
+}
+
+async function pullFromCloudOnce() {
+  if (!isCloudConfigured() || cloudSyncInFlight) return;
+  cloudSyncInFlight = true;
+  try {
+    const remote = await pullCloudState();
+    if (!remote) {
+      await pushCloudState(readFullState(), new Date().toISOString());
+      return;
+    }
+    if (remote.updatedAt && remote.updatedAt > lastCloudSyncAt && remote.state?.ingredients) {
+      writeStateToSqlite(remote.state);
+      lastCloudSyncAt = remote.updatedAt;
+    }
+  } catch (err) {
+    console.error('[CloudSync] pull failed:', err?.message || err);
+  } finally {
+    cloudSyncInFlight = false;
+  }
+}
+
+// Full transactional state sync from POS
+app.post('/api/sync-state', (req, res) => {
+  const s = req.body;
+  if (!s || !Array.isArray(s.ingredients)) {
+    return res.status(400).json({ error: 'Invalid state payload' });
+  }
+
+  try {
+    writeStateToSqlite(s);
+    scheduleCloudPush();
+    res.json({ ok: true });
+  } catch (err) {
     res.status(500).json({ error: String(err) });
   }
 });
 
 app.post('/api/reset', (_req, res) => {
   seedIfEmpty(true);
+  scheduleCloudPush();
   res.json({ ok: true, state: readFullState() });
 });
 
@@ -323,4 +375,9 @@ const PORT = Number(process.env.PORT) || 4000;
 const HOST = process.env.PORT ? '0.0.0.0' : '127.0.0.1';
 app.listen(PORT, HOST, () => {
   console.log(`FrostByte POS SQLite API running on http://${HOST}:${PORT} (DB: ${DB_PATH})`);
+  if (isCloudConfigured()) {
+    console.log('[CloudSync] TiDB Cloud / MySQL DATABASE_URL detected — 24x7 sync active');
+    pullFromCloudOnce();
+    setInterval(pullFromCloudOnce, 10000);
+  }
 });
