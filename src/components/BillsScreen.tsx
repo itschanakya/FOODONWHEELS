@@ -412,9 +412,9 @@ export const BillsScreen: React.FC<BillsScreenProps> = ({ onShowToast }) => {
             </div>
           </div>
 
-          {/* Multi-Filter Search Toolbar */}
-          <div className="stock-toolbar">
-            <div className="search-box" style={{ maxWidth: 340 }}>
+          {/* Multi-Filter Search Toolbar + Payment Mode Split */}
+          <div className="stock-toolbar" style={{ alignItems: 'center', flexWrap: 'wrap', gap: 10 }}>
+            <div className="search-box" style={{ minWidth: 260, flex: '1 1 260px' }}>
               <Search size={15} />
               <input
                 type="text"
@@ -422,6 +422,21 @@ export const BillsScreen: React.FC<BillsScreenProps> = ({ onShowToast }) => {
                 value={search}
                 onChange={(e) => setSearch(e.target.value)}
               />
+            </div>
+
+            <div className="category-pills" style={{ flexWrap: 'wrap' }}>
+              {(['Cash', 'UPI', 'Card', 'Website', 'Swiggy', 'Zomato'] as PaymentMode[]).map(
+                (m) => (
+                  <button
+                    key={m}
+                    className={`cat-pill ${modeFilter === m ? 'active' : ''}`}
+                    onClick={() => setModeFilter(modeFilter === m ? 'All' : m)}
+                    title={`Filter by ${m}`}
+                  >
+                    {m}: <strong>{formatCurrency(stats.byMode[m])}</strong>
+                  </button>
+                )
+              )}
             </div>
 
             <div className="row-actions" style={{ flexWrap: 'wrap' }}>
@@ -651,28 +666,8 @@ export const BillsScreen: React.FC<BillsScreenProps> = ({ onShowToast }) => {
       </div>
         </div>
 
-        {/* Right Sidebar: Payment Mode, Local Expenses, Cash Drawer & Top Items */}
+        {/* Left Sidebar: Local Expenses, Cash Drawer & Top Items */}
         <aside className="sales-summary-sidebar">
-          <div className="card pad-md">
-            <h3>Payment Mode Split</h3>
-            <div className="mode-grid" style={{ marginTop: 10 }}>
-              {(['Cash', 'UPI', 'Card', 'Website', 'Swiggy', 'Zomato'] as PaymentMode[]).map(
-                (m) => (
-                  <button
-                    key={m}
-                    className={`mode-box mode-filter-btn ${
-                      modeFilter === m ? 'active' : ''
-                    }`}
-                    onClick={() => setModeFilter(modeFilter === m ? 'All' : m)}
-                  >
-                    <span className="muted">{m}</span>
-                    <strong>{formatCurrency(stats.byMode[m])}</strong>
-                  </button>
-                )
-              )}
-            </div>
-          </div>
-
           <div className="card pad-md stack-md">
             <div className="row-actions" style={{ justifyContent: 'space-between' }}>
               <h3>Local Expenses ({filteredExpenses.length})</h3>
