@@ -305,6 +305,7 @@ interface PosContextValue extends PersistedState {
   setPhysicalCount: (ingredientId: string, count: number) => void;
   closeShift: (countedCash: number) => void;
   reopenShift: (openingCash: number) => void;
+  addCashDeposit: (deposit: { to: 'Manager' | 'Bank'; amount: number; note?: string }) => void;
   updateAppSettings: (settings: AppSettings) => void;
   updateStaffUsers: (users: StaffUser[]) => void;
   resetDemoData: () => void;
@@ -1503,9 +1504,42 @@ export const PosProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         isOpen: true,
         openedAt: new Date().toISOString(),
         openingCash,
+        deposits: [],
       },
       auditLogs: appendAudit(prev, 'Shift Opened', `New shift opened with float ₹${openingCash}`),
     }));
+  };
+
+  const addCashDeposit = (deposit: {
+    to: 'Manager' | 'Bank';
+    amount: number;
+    note?: string;
+  }) => {
+    if (!(deposit.amount > 0)) return;
+    setState((prev) => {
+      const entry = {
+        id: `dep-${Date.now()}`,
+        timestamp: new Date().toISOString(),
+        to: deposit.to,
+        amount: deposit.amount,
+        note: deposit.note?.trim() || undefined,
+        counterId: prev.activeCounterId,
+        actorRole: prev.role,
+      };
+      const prevDeposits = prev.shift.deposits || [];
+      return {
+        ...prev,
+        shift: {
+          ...prev.shift,
+          deposits: [entry, ...prevDeposits],
+        },
+        auditLogs: appendAudit(
+          prev,
+          `Cash Deposit to ${deposit.to}`,
+          `₹${deposit.amount} deposited to ${deposit.to}${entry.note ? ` (${entry.note})` : ''}`
+        ),
+      };
+    });
   };
 
   const updateAppSettings = (settings: AppSettings) => {
@@ -1908,6 +1942,7 @@ export const PosProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         setPhysicalCount,
         closeShift,
         reopenShift,
+        addCashDeposit,
         updateAppSettings,
         updateStaffUsers,
         resetDemoData,

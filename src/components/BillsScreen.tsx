@@ -39,6 +39,7 @@ export const BillsScreen: React.FC<BillsScreenProps> = ({ onShowToast }) => {
     shift,
     closeShift,
     reopenShift,
+    addCashDeposit,
     menuItems,
     ingredients,
     voidBill,
@@ -71,6 +72,11 @@ export const BillsScreen: React.FC<BillsScreenProps> = ({ onShowToast }) => {
   const [expPaidBy, setExpPaidBy] = useState<ExpenseEntry['paidBy']>('Cash Drawer');
   const [expBillImage, setExpBillImage] = useState('');
   const [previewBillImg, setPreviewBillImg] = useState<string | null>(null);
+
+  // Cash Deposit to Manager / Bank state
+  const [depositTo, setDepositTo] = useState<'Manager' | 'Bank'>('Manager');
+  const [depositAmount, setDepositAmount] = useState('');
+  const [depositNote, setDepositNote] = useState('');
 
   const isOnlineBill = (b: Bill) =>
     b.payments.some((p) => ONLINE_MODES.includes(p.mode));
@@ -228,8 +234,65 @@ export const BillsScreen: React.FC<BillsScreenProps> = ({ onShowToast }) => {
     return cogs;
   }, [filteredBills, menuItems, ingredients]);
 
+  const shiftOpenedMs = shift.openedAt ? new Date(shift.openedAt).getTime() : 0;
+
+  const shiftCashSales = useMemo(() => {
+    let total = 0;
+    for (const b of bills) {
+      if (b.status !== 'Paid') continue;
+      const bCounter = b.counterId || 'counter-a';
+      if (isCounterRole && bCounter !== activeCounterId) continue;
+      if (!isCounterRole && counterSlicer !== 'All' && bCounter !== counterSlicer) continue;
+      if (new Date(b.createdAt).getTime() < shiftOpenedMs) continue;
+      for (const p of b.payments) {
+        if (p.mode === 'Cash') total += p.amount;
+      }
+    }
+    return total;
+  }, [bills, isCounterRole, activeCounterId, counterSlicer, shiftOpenedMs]);
+
+  const shiftDrawerExpenses = useMemo(() => {
+    return expenses
+      .filter((e) => {
+        if (e.paidBy !== 'Cash Drawer') return false;
+        const eCounter = e.counterId || 'counter-a';
+        if (isCounterRole && eCounter !== activeCounterId) return false;
+        if (!isCounterRole && counterSlicer !== 'All' && eCounter !== counterSlicer) return false;
+        return new Date(e.timestamp).getTime() >= shiftOpenedMs;
+      })
+      .reduce((s, e) => s + e.amount, 0);
+  }, [expenses, isCounterRole, activeCounterId, counterSlicer, shiftOpenedMs]);
+
+  const shiftDeposits = useMemo(() => {
+    const list = shift.deposits || [];
+    if (isCounterRole) {
+      return list.filter((d) => (d.counterId || 'counter-a') === activeCounterId);
+    }
+    if (counterSlicer !== 'All') {
+      return list.filter((d) => (d.counterId || 'counter-a') === counterSlicer);
+    }
+    return list;
+  }, [shift.deposits, isCounterRole, activeCounterId, counterSlicer]);
+
+  const totalDeposits = shiftDeposits.reduce((s, d) => s + d.amount, 0);
+
   const netProfit = stats.totalSales - totalGst - totalCogs - totalExpenses;
-  const expectedDrawerCash = shift.openingCash + stats.byMode.Cash - cashDrawerExpenses;
+  const expectedDrawerCash =
+    shift.openingCash + shiftCashSales - shiftDrawerExpenses - totalDeposits;
+
+  const handleAddDeposit = (e: React.FormEvent) => {
+    e.preventDefault();
+    const amt = parseFloat(depositAmount);
+    if (!(amt > 0)) return;
+    addCashDeposit({
+      to: depositTo,
+      amount: amt,
+      note: depositNote.trim() || undefined,
+    });
+    onShowToast(`Cash ₹${amt} deposited to ${depositTo}`);
+    setDepositAmount('');
+    setDepositNote('');
+  };
 
   const handleAddExpense = (e: React.FormEvent) => {
     e.preventDefault();
@@ -783,17 +846,74 @@ export const BillsScreen: React.FC<BillsScreenProps> = ({ onShowToast }) => {
                 <strong>{formatCurrency(shift.openingCash)}</strong>
               </div>
               <div className="split-stat">
-                <span>+ Cash Sales</span>
-                <strong>{formatCurrency(stats.byMode.Cash)}</strong>
+                <span>+ Cash Sales (This Shift)</span>
+                <strong>{formatCurrency(shiftCashSales)}</strong>
               </div>
               <div className="split-stat">
-                <span>− Drawer Expenses</span>
-                <strong className="text-red">-{formatCurrency(cashDrawerExpenses)}</strong>
+                <span>− Drawer Expenses (This Shift)</span>
+                <strong className="text-red">-{formatCurrency(shiftDrawerExpenses)}</strong>
+              </div>
+              <div className="split-stat">
+                <span>− Cash Deposit (Manager / Bank)</span>
+                <strong className="text-red">-{formatCurrency(totalDeposits)}</strong>
               </div>
               <div className="split-stat">
                 <span>Expected Closing</span>
                 <strong>{formatCurrency(expectedDrawerCash)}</strong>
               </div>
+
+              {shift.isOpen && (
+                <form onSubmit={handleAddDeposit} className="stack-sm no-print" style={{ borderTop: '1px dashed var(--border)', paddingTop: 10, marginTop: 4 }}>
+                  <div className="muted" style={{ fontSize: 11.5, fontWeight: 700 }}>
+                    Cash Deposit (To Manager / Bank)
+                  </div>
+                  <div className="grid-2">
+                    <select
+                      className="input input-sm"
+                      value={depositTo}
+                      onChange={(e) => setDepositTo(e.target.value as 'Manager' | 'Bank')}
+                    >
+                      <option value="Manager">Deposit to Manager</option>
+                      <option value="Bank">Deposit to Bank</option>
+                    </select>
+                    <input
+                      type="number"
+                      className="input input-sm"
+                      placeholder="Amount (₹)"
+                      value={depositAmount}
+                      onChange={(e) => setDepositAmount(e.target.value)}
+                      required
+                    />
+                  </div>
+                  <div className="row-actions">
+                    <input
+                      className="input input-sm"
+                      placeholder="Ref / Note (optional)"
+                      value={depositNote}
+                      onChange={(e) => setDepositNote(e.target.value)}
+                    />
+                    <button type="submit" className="btn btn-secondary btn-sm">
+                      <Plus size={14} /> Deposit
+                    </button>
+                  </div>
+                </form>
+              )}
+
+              {shiftDeposits.length > 0 && (
+                <div className="stack-sm" style={{ borderTop: '1px dashed var(--border)', paddingTop: 8 }}>
+                  {shiftDeposits.map((d) => (
+                    <div key={d.id} className="split-stat" style={{ fontSize: 12 }}>
+                      <span>
+                        <span className={`pill ${d.to === 'Bank' ? 'pill-blue' : 'pill-amber'}`}>
+                          To {d.to}
+                        </span>
+                        {d.note ? <span className="muted"> • {d.note}</span> : null}
+                      </span>
+                      <strong className="text-red">-{formatCurrency(d.amount)}</strong>
+                    </div>
+                  ))}
+                </div>
+              )}
               {shift.isOpen ? (
                 <div className="shift-close-row no-print">
                   <input

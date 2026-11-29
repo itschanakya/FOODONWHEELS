@@ -283,10 +283,21 @@ export interface AppSettings {
   autoReportEnabled?: boolean;
 }
 
+export interface CashDeposit {
+  id: string;
+  timestamp: string;
+  to: 'Manager' | 'Bank';
+  amount: number;
+  note?: string;
+  counterId?: string;
+  actorRole: Role;
+}
+
 export interface ShiftState {
   isOpen: boolean;
   openedAt: string;
   openingCash: number;
   closedAt?: string;
   countedCash?: number;
+  deposits?: CashDeposit[];
 }
