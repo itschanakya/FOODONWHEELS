@@ -307,7 +307,7 @@ export const BillsScreen: React.FC<BillsScreenProps> = ({ onShowToast }) => {
   };
 
   return (
-    <div className="page-container">
+    <div className="page-container full-width">
       <div className="sales-summary-layout">
         {/* Main Area: Header, KPIs & Sales Summary Table */}
         <div className="sales-summary-main">

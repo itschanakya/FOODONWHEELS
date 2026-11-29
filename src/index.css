@@ -4698,12 +4698,14 @@ kbd {
    ========================================================= */
 .sales-summary-layout {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) 360px;
+  grid-template-columns: 350px minmax(0, 1fr);
   gap: 16px;
   align-items: start;
 }
 
 .sales-summary-main {
+  grid-column: 2;
+  grid-row: 1;
   display: flex;
   flex-direction: column;
   gap: 14px;
@@ -4711,6 +4713,8 @@ kbd {
 }
 
 .sales-summary-sidebar {
+  grid-column: 1;
+  grid-row: 1;
   display: flex;
   flex-direction: column;
   gap: 12px;
@@ -4722,7 +4726,10 @@ kbd {
   .sales-summary-layout {
     grid-template-columns: 1fr;
   }
+  .sales-summary-main,
   .sales-summary-sidebar {
+    grid-column: 1;
+    grid-row: auto;
     position: static;
   }
 }
