@@ -308,423 +308,156 @@ export const BillsScreen: React.FC<BillsScreenProps> = ({ onShowToast }) => {
 
   return (
     <div className="page-container">
-      <div className="page-header">
-        <div>
-          <h2>Sales Summary</h2>
-          <p className="muted">
-            Bills, Local Expenses, Net Profit, Cash Drawer Balance, Payment Modes &amp; Channel Analytics.
-          </p>
-        </div>
-        <div className="row-actions">
-          <div className="period-tabs">
-            {(
-              [
-                ['day', 'Today'],
-                ['week', 'Weekly'],
-                ['month', 'Monthly'],
-                ['year', 'Annually'],
-                ['all', 'All Time'],
-              ] as [PeriodFilter, string][]
-            ).map(([key, label]) => (
-              <button
-                key={key}
-                className={`period-tab ${period === key ? 'active' : ''}`}
-                onClick={() => setPeriod(key)}
-              >
-                {label}
-              </button>
-            ))}
-          </div>
-          <button className="btn btn-secondary btn-sm" onClick={handleExportCsv}>
-            <Download size={14} /> Export CSV
-          </button>
-        </div>
-      </div>
-
-      {/* Counter Slicer for Bills (Manager/Admin only) */}
-      {isCounterRole ? (
-        <div className="row-actions">
-          <span className="pill pill-blue">
-            Counter Bills:{' '}
-            {locations.find((l) => l.id === activeCounterId)?.name || activeCounterId}
-          </span>
-        </div>
-      ) : (
-        <div className="category-pills">
-          <button
-            className={`cat-pill ${counterSlicer === 'All' ? 'active' : ''}`}
-            onClick={() => setCounterSlicer('All')}
-          >
-            All Counters
-          </button>
-          {locations
-            .filter((l) => l.type === 'Counter')
-            .map((c) => {
-              const cPaid = bills.filter(
-                (b) => b.status === 'Paid' && (b.counterId || 'counter-a') === c.id
-              );
-              const cAmt = cPaid.reduce((s, b) => s + b.grandTotal, 0);
-              return (
-                <button
-                  key={c.id}
-                  className={`cat-pill ${counterSlicer === c.id ? 'active' : ''}`}
-                  onClick={() => setCounterSlicer(c.id)}
-                >
-                  {c.name} ({cPaid.length} • {formatCurrency(cAmt)})
-                </button>
-              );
-            })}
-        </div>
-      )}
-
-      {/* Dynamic KPI Cards */}
-      <div className="kpi-grid">
-        <div className="card kpi-card">
-          <div className="muted">Sales ({stats.paidCount} bills)</div>
-          <div className="kpi-value">{formatCurrency(stats.totalSales)}</div>
-        </div>
-        <div className="card kpi-card">
-          <div className="muted">Daily Expenses (Cash + Self)</div>
-          <div className="kpi-value text-red">
-            {formatCurrency(totalExpenses)}
-          </div>
-        </div>
-        <div className="card kpi-card">
-          <div className="muted">Net Profit (Est.)</div>
-          <div
-            className={`kpi-value ${netProfit >= 0 ? 'text-green' : 'text-red'}`}
-          >
-            {formatCurrency(netProfit)}
-          </div>
-        </div>
-        <div className="card kpi-card">
-          <div className="muted">Avg Bill • Offline / Online</div>
-          <div className="kpi-value" style={{ fontSize: 17 }}>
-            {formatCurrency(stats.avgBill)}
-          </div>
-          <div className="muted" style={{ fontSize: 11.5 }}>
-            Counter {formatCurrency(stats.offlineSales)} • Online{' '}
-            {formatCurrency(stats.onlineSales)}
-          </div>
-        </div>
-      </div>
-
-      {/* Payment Mode Breakdown + Top Selling Items */}
-      <div className="grid-2-uneven">
-        <div className="card pad-md">
-          <h3>Payment Mode Split</h3>
-          <div className="mode-grid" style={{ marginTop: 10 }}>
-            {(['Cash', 'UPI', 'Card', 'Website', 'Swiggy', 'Zomato'] as PaymentMode[]).map(
-              (m) => (
-                <button
-                  key={m}
-                  className={`mode-box mode-filter-btn ${
-                    modeFilter === m ? 'active' : ''
-                  }`}
-                  onClick={() => setModeFilter(modeFilter === m ? 'All' : m)}
-                >
-                  <span className="muted">{m}</span>
-                  <strong>{formatCurrency(stats.byMode[m])}</strong>
-                </button>
-              )
-            )}
-          </div>
-        </div>
-
-        <div className="card pad-md">
-          <h3>Top Selling Items ({period.toUpperCase()})</h3>
-          {stats.topItems.length === 0 ? (
-            <p className="muted" style={{ marginTop: 10 }}>
-              No sales in this period.
-            </p>
-          ) : (
-            <div className="stack-sm" style={{ marginTop: 10 }}>
-              {stats.topItems.map(([name, qty], i) => (
-                <div key={name} className="split-stat">
-                  <span>
-                    #{i + 1} <strong>{name}</strong>
-                  </span>
-                  <span className="pill pill-blue">{qty} sold</span>
-                </div>
-              ))}
+      <div className="sales-summary-layout">
+        {/* Main Area: Header, KPIs & Sales Summary Table */}
+        <div className="sales-summary-main">
+          <div className="page-header">
+            <div>
+              <h2>Sales Summary</h2>
+              <p className="muted">
+                Sales Summary Table, Payment Modes, Local Expenses &amp; Cash Drawer.
+              </p>
             </div>
-          )}
-        </div>
-      </div>
-
-      {/* Local Expenses & Purchase Bills + Cash Drawer Opening & Closing Balance */}
-      <div className="grid-2-uneven">
-        <div className="card pad-md stack-md">
-          <div className="row-actions" style={{ justifyContent: 'space-between' }}>
-            <h3>Local Expenses &amp; Purchase Bills ({filteredExpenses.length})</h3>
-            {isManager && (
-              <span className="pill pill-slate">Counter-Only Entry (Read-Only)</span>
-            )}
-          </div>
-          {!isManager && (
-            <form onSubmit={handleAddExpense} className="grid-2 no-print">
-              <input
-                className="input input-sm"
-                placeholder="Expense / Purchase Item"
-                value={expTitle}
-                onChange={(e) => setExpTitle(e.target.value)}
-                required
-              />
-              <input
-                type="number"
-                className="input input-sm"
-                placeholder="Amount (₹)"
-                value={expAmount}
-                onChange={(e) => setExpAmount(e.target.value)}
-                required
-              />
-              <input
-                className="input input-sm"
-                placeholder="Purchase Bill No (optional)"
-                value={expBillNo}
-                onChange={(e) => setExpBillNo(e.target.value)}
-              />
-              <div className="row-actions">
-                <select
-                  className="input input-sm"
-                  value={expPaidBy}
-                  onChange={(e) =>
-                    setExpPaidBy(e.target.value as ExpenseEntry['paidBy'])
-                  }
-                >
-                  <option value="Cash Drawer">Paid by Cash Drawer</option>
-                  <option value="Self Paid">Self Paid</option>
-                </select>
-                <label
-                  className="btn btn-secondary btn-sm upload-btn"
-                  title="Upload Purchase Bill Photo"
-                >
-                  <ImagePlus size={14} /> {expBillImage ? 'Bill ✓' : 'Bill Photo'}
-                  <input
-                    type="file"
-                    accept="image/*"
-                    capture="environment"
-                    hidden
-                    onChange={(e) => {
-                      const file = e.target.files?.[0];
-                      if (!file) return;
-                      const reader = new FileReader();
-                      reader.onload = () => {
-                        if (typeof reader.result === 'string') {
-                          setExpBillImage(reader.result);
-                        }
-                      };
-                      reader.readAsDataURL(file);
-                    }}
-                  />
-                </label>
-                <button type="submit" className="btn btn-primary btn-sm">
-                  <Plus size={14} /> Add
-                </button>
-              </div>
-            </form>
-          )}
-
-          <table className="data-table compact">
-            <thead>
-              <tr>
-                <th>Item</th>
-                {isManager && <th>Counter</th>}
-                <th>Bill No</th>
-                <th>Uploaded Bill</th>
-                <th>Paid By</th>
-                <th align="right">Amount</th>
-              </tr>
-            </thead>
-            <tbody>
-              {filteredExpenses.length === 0 ? (
-                <tr>
-                  <td colSpan={isManager ? 6 : 5} className="muted">
-                    No local expenses recorded for this period.
-                  </td>
-                </tr>
-              ) : (
-                filteredExpenses.map((ex) => (
-                  <tr key={ex.id}>
-                    <td>
-                      <strong>{ex.title}</strong>
-                    </td>
-                    {isManager && (
-                      <td>
-                        <span className="pill pill-slate">
-                          {locations.find((l) => l.id === (ex.counterId || 'counter-a'))
-                            ?.name ||
-                            ex.counterId ||
-                            'Counter A'}
-                        </span>
-                      </td>
-                    )}
-                    <td className="muted">{ex.purchaseBillNo || '—'}</td>
-                    <td>
-                      {ex.billImage ? (
-                        <button
-                          type="button"
-                          className="btn btn-secondary btn-sm"
-                          onClick={() => setPreviewBillImg(ex.billImage!)}
-                          title="Click to view full bill image"
-                        >
-                          <img
-                            src={ex.billImage}
-                            alt="Purchase Bill"
-                            style={{
-                              width: 22,
-                              height: 22,
-                              objectFit: 'cover',
-                              borderRadius: 4,
-                            }}
-                          />
-                          <Eye size={12} /> View Bill
-                        </button>
-                      ) : (
-                        <span className="muted">No image</span>
-                      )}
-                    </td>
-                    <td>
-                      <span
-                        className={`pill ${
-                          ex.paidBy === 'Cash Drawer' ? 'pill-amber' : 'pill-blue'
-                        }`}
-                      >
-                        {ex.paidBy}
-                      </span>
-                    </td>
-                    <td align="right" className="text-red font-bold">
-                      {formatCurrency(ex.amount)}
-                    </td>
-                  </tr>
-                ))
-              )}
-            </tbody>
-          </table>
-        </div>
-
-        <div className="card pad-md">
-          <h3>Cash Drawer Opening &amp; Closing Balance</h3>
-          <div className="stack-sm" style={{ marginTop: 10 }}>
-            <div className="split-stat">
-              <span>Opening Balance of Day</span>
-              <strong>{formatCurrency(shift.openingCash)}</strong>
-            </div>
-            <div className="split-stat">
-              <span>+ Cash Sales</span>
-              <strong>{formatCurrency(stats.byMode.Cash)}</strong>
-            </div>
-            <div className="split-stat">
-              <span>− Cash Drawer Expenses</span>
-              <strong className="text-red">
-                -{formatCurrency(cashDrawerExpenses)}
-              </strong>
-            </div>
-            <div className="split-stat">
-              <span>Expected Closing Drawer Cash</span>
-              <strong>{formatCurrency(expectedDrawerCash)}</strong>
-            </div>
-            {shift.isOpen ? (
-              <div className="shift-close-row no-print">
-                <input
-                  type="number"
-                  className="input"
-                  placeholder="Counted cash ₹"
-                  value={countedCashInput}
-                  onChange={(e) => setCountedCashInput(e.target.value)}
-                />
-                <button
-                  className="btn btn-primary"
-                  onClick={() => {
-                    const val = parseFloat(countedCashInput) || 0;
-                    closeShift(val);
-                    onShowToast(`Shift closed with counted cash ₹${val}`);
-                  }}
-                >
-                  Close Shift
-                </button>
-              </div>
-            ) : (
-              <div className="stack-sm">
-                <div className="split-stat">
-                  <span>Counted Closing Cash</span>
-                  <strong>{formatCurrency(shift.countedCash ?? 0)}</strong>
-                </div>
-                <div className="split-stat">
-                  <span>Cash Mismatch</span>
-                  <strong
-                    className={
-                      (shift.countedCash ?? 0) - expectedDrawerCash < 0
-                        ? 'text-red'
-                        : 'text-green'
-                    }
+            <div className="row-actions">
+              <div className="period-tabs">
+                {(
+                  [
+                    ['day', 'Today'],
+                    ['week', 'Weekly'],
+                    ['month', 'Monthly'],
+                    ['year', 'Annually'],
+                    ['all', 'All Time'],
+                  ] as [PeriodFilter, string][]
+                ).map(([key, label]) => (
+                  <button
+                    key={key}
+                    className={`period-tab ${period === key ? 'active' : ''}`}
+                    onClick={() => setPeriod(key)}
                   >
-                    {formatCurrency(
-                      (shift.countedCash ?? 0) - expectedDrawerCash
-                    )}
-                  </strong>
-                </div>
-                <button
-                  className="btn btn-secondary btn-sm no-print"
-                  onClick={() => {
-                    reopenShift(shift.countedCash ?? 2000);
-                    onShowToast('New shift opened.');
-                  }}
-                >
-                  Open Next Shift
-                </button>
+                    {label}
+                  </button>
+                ))}
               </div>
-            )}
-          </div>
-        </div>
-      </div>
-
-      {/* Multi-Filter Search Toolbar */}
-      <div className="stock-toolbar">
-        <div className="search-box" style={{ maxWidth: 340 }}>
-          <Search size={15} />
-          <input
-            type="text"
-            placeholder="Search Customer Mobile, Name, or Bill No..."
-            value={search}
-            onChange={(e) => setSearch(e.target.value)}
-          />
-        </div>
-
-        <div className="row-actions" style={{ flexWrap: 'wrap' }}>
-          <div className="category-pills">
-            {(['All', 'Offline', 'Online'] as ChannelFilter[]).map((ch) => (
-              <button
-                key={ch}
-                className={`cat-pill ${channelFilter === ch ? 'active' : ''}`}
-                onClick={() => setChannelFilter(ch)}
-              >
-                {ch === 'Offline'
-                  ? 'Offline Counter'
-                  : ch === 'Online'
-                  ? 'Online Orders'
-                  : 'All Channels'}
+              <button className="btn btn-secondary btn-sm" onClick={handleExportCsv}>
+                <Download size={14} /> Export CSV
               </button>
-            ))}
+            </div>
           </div>
 
-          <div className="category-pills">
-            {(['All', 'Paid', 'Voided'] as const).map((st) => (
+          {/* Counter Slicer for Bills (Manager/Admin only) */}
+          {isCounterRole ? (
+            <div className="row-actions">
+              <span className="pill pill-blue">
+                Counter Bills:{' '}
+                {locations.find((l) => l.id === activeCounterId)?.name || activeCounterId}
+              </span>
+            </div>
+          ) : (
+            <div className="category-pills">
               <button
-                key={st}
-                className={`cat-pill ${statusFilter === st ? 'active' : ''}`}
-                onClick={() => setStatusFilter(st)}
+                className={`cat-pill ${counterSlicer === 'All' ? 'active' : ''}`}
+                onClick={() => setCounterSlicer('All')}
               >
-                {st}
+                All Counters
               </button>
-            ))}
-          </div>
-        </div>
-      </div>
+              {locations
+                .filter((l) => l.type === 'Counter')
+                .map((c) => {
+                  const cPaid = bills.filter(
+                    (b) => b.status === 'Paid' && (b.counterId || 'counter-a') === c.id
+                  );
+                  const cAmt = cPaid.reduce((s, b) => s + b.grandTotal, 0);
+                  return (
+                    <button
+                      key={c.id}
+                      className={`cat-pill ${counterSlicer === c.id ? 'active' : ''}`}
+                      onClick={() => setCounterSlicer(c.id)}
+                    >
+                      {c.name} ({cPaid.length} • {formatCurrency(cAmt)})
+                    </button>
+                  );
+                })}
+            </div>
+          )}
 
-      {/* Dynamic Bills Table */}
-      <div className="card table-card">
-        <table className="data-table">
+          {/* Dynamic KPI Cards */}
+          <div className="kpi-grid">
+            <div className="card kpi-card">
+              <div className="muted">Sales ({stats.paidCount} bills)</div>
+              <div className="kpi-value">{formatCurrency(stats.totalSales)}</div>
+            </div>
+            <div className="card kpi-card">
+              <div className="muted">Daily Expenses (Cash + Self)</div>
+              <div className="kpi-value text-red">
+                {formatCurrency(totalExpenses)}
+              </div>
+            </div>
+            <div className="card kpi-card">
+              <div className="muted">Net Profit (Est.)</div>
+              <div
+                className={`kpi-value ${netProfit >= 0 ? 'text-green' : 'text-red'}`}
+              >
+                {formatCurrency(netProfit)}
+              </div>
+            </div>
+            <div className="card kpi-card">
+              <div className="muted">Avg Bill • Offline / Online</div>
+              <div className="kpi-value" style={{ fontSize: 17 }}>
+                {formatCurrency(stats.avgBill)}
+              </div>
+              <div className="muted" style={{ fontSize: 11.5 }}>
+                Counter {formatCurrency(stats.offlineSales)} • Online{' '}
+                {formatCurrency(stats.onlineSales)}
+              </div>
+            </div>
+          </div>
+
+          {/* Multi-Filter Search Toolbar */}
+          <div className="stock-toolbar">
+            <div className="search-box" style={{ maxWidth: 340 }}>
+              <Search size={15} />
+              <input
+                type="text"
+                placeholder="Search Customer Mobile, Name, or Bill No..."
+                value={search}
+                onChange={(e) => setSearch(e.target.value)}
+              />
+            </div>
+
+            <div className="row-actions" style={{ flexWrap: 'wrap' }}>
+              <div className="category-pills">
+                {(['All', 'Offline', 'Online'] as ChannelFilter[]).map((ch) => (
+                  <button
+                    key={ch}
+                    className={`cat-pill ${channelFilter === ch ? 'active' : ''}`}
+                    onClick={() => setChannelFilter(ch)}
+                  >
+                    {ch === 'Offline'
+                      ? 'Offline Counter'
+                      : ch === 'Online'
+                      ? 'Online Orders'
+                      : 'All Channels'}
+                  </button>
+                ))}
+              </div>
+
+              <div className="category-pills">
+                {(['All', 'Paid', 'Voided'] as const).map((st) => (
+                  <button
+                    key={st}
+                    className={`cat-pill ${statusFilter === st ? 'active' : ''}`}
+                    onClick={() => setStatusFilter(st)}
+                  >
+                    {st}
+                  </button>
+                ))}
+              </div>
+            </div>
+          </div>
+
+          {/* Main Sales Summary Table */}
+          <div className="card table-card">
+            <table className="data-table">
           <thead>
             <tr>
               <th>Bill No</th>
@@ -915,6 +648,229 @@ export const BillsScreen: React.FC<BillsScreenProps> = ({ onShowToast }) => {
             )}
           </tbody>
         </table>
+      </div>
+        </div>
+
+        {/* Right Sidebar: Payment Mode, Local Expenses, Cash Drawer & Top Items */}
+        <aside className="sales-summary-sidebar">
+          <div className="card pad-md">
+            <h3>Payment Mode Split</h3>
+            <div className="mode-grid" style={{ marginTop: 10 }}>
+              {(['Cash', 'UPI', 'Card', 'Website', 'Swiggy', 'Zomato'] as PaymentMode[]).map(
+                (m) => (
+                  <button
+                    key={m}
+                    className={`mode-box mode-filter-btn ${
+                      modeFilter === m ? 'active' : ''
+                    }`}
+                    onClick={() => setModeFilter(modeFilter === m ? 'All' : m)}
+                  >
+                    <span className="muted">{m}</span>
+                    <strong>{formatCurrency(stats.byMode[m])}</strong>
+                  </button>
+                )
+              )}
+            </div>
+          </div>
+
+          <div className="card pad-md stack-md">
+            <div className="row-actions" style={{ justifyContent: 'space-between' }}>
+              <h3>Local Expenses ({filteredExpenses.length})</h3>
+              {isManager && (
+                <span className="pill pill-slate">Read-Only</span>
+              )}
+            </div>
+            {!isManager && (
+              <form onSubmit={handleAddExpense} className="stack-sm no-print">
+                <input
+                  className="input input-sm"
+                  placeholder="Expense / Purchase Item"
+                  value={expTitle}
+                  onChange={(e) => setExpTitle(e.target.value)}
+                  required
+                />
+                <div className="grid-2">
+                  <input
+                    type="number"
+                    className="input input-sm"
+                    placeholder="Amount (₹)"
+                    value={expAmount}
+                    onChange={(e) => setExpAmount(e.target.value)}
+                    required
+                  />
+                  <input
+                    className="input input-sm"
+                    placeholder="Bill No (opt)"
+                    value={expBillNo}
+                    onChange={(e) => setExpBillNo(e.target.value)}
+                  />
+                </div>
+                <div className="row-actions">
+                  <select
+                    className="input input-sm"
+                    value={expPaidBy}
+                    onChange={(e) =>
+                      setExpPaidBy(e.target.value as ExpenseEntry['paidBy'])
+                    }
+                  >
+                    <option value="Cash Drawer">Cash Drawer</option>
+                    <option value="Self Paid">Self Paid</option>
+                  </select>
+                  <label
+                    className="btn btn-secondary btn-sm upload-btn"
+                    title="Upload Purchase Bill Photo"
+                  >
+                    <ImagePlus size={14} /> {expBillImage ? '✓' : 'Photo'}
+                    <input
+                      type="file"
+                      accept="image/*"
+                      capture="environment"
+                      hidden
+                      onChange={(e) => {
+                        const file = e.target.files?.[0];
+                        if (!file) return;
+                        const reader = new FileReader();
+                        reader.onload = () => {
+                          if (typeof reader.result === 'string') {
+                            setExpBillImage(reader.result);
+                          }
+                        };
+                        reader.readAsDataURL(file);
+                      }}
+                    />
+                  </label>
+                  <button type="submit" className="btn btn-primary btn-sm">
+                    <Plus size={14} /> Add
+                  </button>
+                </div>
+              </form>
+            )}
+
+            <div className="stack-sm">
+              {filteredExpenses.length === 0 ? (
+                <p className="muted" style={{ margin: 0 }}>
+                  No local expenses recorded for this period.
+                </p>
+              ) : (
+                filteredExpenses.map((ex) => (
+                  <div key={ex.id} className="split-stat" style={{ alignItems: 'center' }}>
+                    <div style={{ minWidth: 0 }}>
+                      <div style={{ fontWeight: 600, fontSize: 13 }}>{ex.title}</div>
+                      <div className="muted" style={{ fontSize: 11.5 }}>
+                        {ex.paidBy}
+                        {ex.purchaseBillNo ? ` • ${ex.purchaseBillNo}` : ''}
+                      </div>
+                    </div>
+                    <div className="row-actions" style={{ gap: 6 }}>
+                      {ex.billImage && (
+                        <button
+                          type="button"
+                          className="btn btn-secondary btn-sm"
+                          onClick={() => setPreviewBillImg(ex.billImage!)}
+                          title="View Bill Photo"
+                        >
+                          <Eye size={12} />
+                        </button>
+                      )}
+                      <strong className="text-red">{formatCurrency(ex.amount)}</strong>
+                    </div>
+                  </div>
+                ))
+              )}
+            </div>
+          </div>
+
+          <div className="card pad-md">
+            <h3>Cash Drawer</h3>
+            <div className="stack-sm" style={{ marginTop: 10 }}>
+              <div className="split-stat">
+                <span>Opening Balance</span>
+                <strong>{formatCurrency(shift.openingCash)}</strong>
+              </div>
+              <div className="split-stat">
+                <span>+ Cash Sales</span>
+                <strong>{formatCurrency(stats.byMode.Cash)}</strong>
+              </div>
+              <div className="split-stat">
+                <span>− Drawer Expenses</span>
+                <strong className="text-red">-{formatCurrency(cashDrawerExpenses)}</strong>
+              </div>
+              <div className="split-stat">
+                <span>Expected Closing</span>
+                <strong>{formatCurrency(expectedDrawerCash)}</strong>
+              </div>
+              {shift.isOpen ? (
+                <div className="shift-close-row no-print">
+                  <input
+                    type="number"
+                    className="input input-sm"
+                    placeholder="Counted cash ₹"
+                    value={countedCashInput}
+                    onChange={(e) => setCountedCashInput(e.target.value)}
+                  />
+                  <button
+                    className="btn btn-primary btn-sm"
+                    onClick={() => {
+                      const val = parseFloat(countedCashInput) || 0;
+                      closeShift(val);
+                      onShowToast(`Shift closed with counted cash ₹${val}`);
+                    }}
+                  >
+                    Close Shift
+                  </button>
+                </div>
+              ) : (
+                <div className="stack-sm">
+                  <div className="split-stat">
+                    <span>Counted Cash</span>
+                    <strong>{formatCurrency(shift.countedCash ?? 0)}</strong>
+                  </div>
+                  <div className="split-stat">
+                    <span>Mismatch</span>
+                    <strong
+                      className={
+                        (shift.countedCash ?? 0) - expectedDrawerCash < 0
+                          ? 'text-red'
+                          : 'text-green'
+                      }
+                    >
+                      {formatCurrency((shift.countedCash ?? 0) - expectedDrawerCash)}
+                    </strong>
+                  </div>
+                  <button
+                    className="btn btn-secondary btn-sm no-print"
+                    onClick={() => {
+                      reopenShift(shift.countedCash ?? 2000);
+                      onShowToast('New shift opened.');
+                    }}
+                  >
+                    Open Next Shift
+                  </button>
+                </div>
+              )}
+            </div>
+          </div>
+
+          <div className="card pad-md">
+            <h3>Top Selling Items ({period.toUpperCase()})</h3>
+            {stats.topItems.length === 0 ? (
+              <p className="muted" style={{ marginTop: 10 }}>
+                No sales in this period.
+              </p>
+            ) : (
+              <div className="stack-sm" style={{ marginTop: 10 }}>
+                {stats.topItems.map(([name, qty], i) => (
+                  <div key={name} className="split-stat">
+                    <span>
+                      #{i + 1} <strong>{name}</strong>
+                    </span>
+                    <span className="pill pill-blue">{qty} sold</span>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+        </aside>
       </div>
 
       {reprintBill && (
