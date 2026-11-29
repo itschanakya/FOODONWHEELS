@@ -1,0 +1,1926 @@
+import React, { createContext, useContext, useEffect, useRef, useState } from 'react';
+import type {
+  AppSettings,
+  AuditLog,
+  Bill,
+  CartItem,
+  CustomerProfile,
+  DemandLine,
+  DemandOrder,
+  ExpenseEntry,
+  HeldBill,
+  Ingredient,
+  LedgerEntry,
+  MenuItem,
+  ModifierOption,
+  OnlineOrder,
+  OnlineOrderStatus,
+  OnlineSource,
+  PaymentSplit,
+  Role,
+  ShiftState,
+  StaffUser,
+  StockBatch,
+  StoreLocation,
+  Vendor,
+  WastageLog,
+} from '../types';
+import {
+  buildSeedLedger,
+  CART_SETTINGS,
+  SEED_AUDIT,
+  SEED_BATCHES,
+  SEED_BILLS,
+  SEED_CUSTOMERS,
+  SEED_DEMANDS,
+  SEED_EXPENSES,
+  SEED_INGREDIENTS,
+  SEED_LOCATIONS,
+  SEED_MENU_ITEMS,
+  SEED_MODIFIERS,
+  SEED_ONLINE_ORDERS,
+  SEED_SHIFT,
+  SEED_VENDORS,
+  SEED_WASTAGE,
+} from '../data/seed';
+import {
+  deductIngredientsFEFO,
+  expandCartToRecipeTotals,
+  getExpiryStatus,
+  getUsableStock,
+} from '../utils/inventory';
+
+const STORAGE_KEY = 'frostbyte_pos_state_v2';
+
+export const STAFF_CREDENTIALS: Record<
+  string,
+  { password: string; role: Role; displayName: string; counterId?: string }
+> = {
+  counter: { password: '123', role: 'Counter', displayName: 'Counter A (Main Cart)', counterId: 'counter-a' },
+  counterb: { password: '123', role: 'Counter', displayName: 'Counter B (Nearby Cart)', counterId: 'counter-b' },
+  warehouse: { password: 'wh123', role: 'Warehouse', displayName: 'Frozen Warehouse' },
+  manager: { password: '1234', role: 'Manager', displayName: 'Cart Manager' },
+  admin: { password: 'admin123', role: 'Admin', displayName: 'Owner / Admin' },
+};
+
+interface PersistedState {
+  isAuthenticated: boolean;
+  loggedInUser: string;
+  role: Role;
+  ingredients: Ingredient[];
+  modifiers: ModifierOption[];
+  menuItems: MenuItem[];
+  batches: StockBatch[];
+  ledger: LedgerEntry[];
+  bills: Bill[];
+  heldBills: HeldBill[];
+  wastageLogs: WastageLog[];
+  auditLogs: AuditLog[];
+  demands: DemandOrder[];
+  customers: CustomerProfile[];
+  onlineOrders: OnlineOrder[];
+  physicalCounts: Record<string, number>;
+  shift: ShiftState;
+  appSettings: AppSettings;
+  locations: StoreLocation[];
+  vendors: Vendor[];
+  expenses: ExpenseEntry[];
+  staffUsers: StaffUser[];
+  activeCounterId: string;
+  isOffline: boolean;
+}
+
+const DEFAULT_STAFF_USERS: StaffUser[] = Object.entries(STAFF_CREDENTIALS).map(
+  ([userId, info]) => ({
+    userId,
+    password: info.password,
+    role: info.role,
+    displayName: info.displayName,
+    counterId: info.counterId,
+  })
+);
+
+function loadInitialState(): PersistedState {
+  try {
+    const raw = localStorage.getItem(STORAGE_KEY);
+    if (raw) {
+      const parsed = JSON.parse(raw) as PersistedState;
+      parsed.staffUsers =
+        Array.isArray(parsed.staffUsers) && parsed.staffUsers.length > 0
+          ? parsed.staffUsers
+          : DEFAULT_STAFF_USERS;
+      parsed.menuItems = parsed.menuItems.map((m) => {
+        const seedMatch = SEED_MENU_ITEMS.find((s) => s.id === m.id);
+        return {
+          ...m,
+          name: seedMatch?.name ?? m.name,
+          isVeg: m.isVeg ?? seedMatch?.isVeg ?? true,
+          image: m.image || seedMatch?.image,
+          tag: m.tag ?? seedMatch?.tag,
+          offerText: m.offerText ?? seedMatch?.offerText,
+        };
+      });
+      const existingIds = new Set(parsed.menuItems.map((m) => m.id));
+      const newSeedItems = SEED_MENU_ITEMS.filter((s) => !existingIds.has(s.id));
+      parsed.menuItems = [...parsed.menuItems, ...newSeedItems];
+      parsed.demands = parsed.demands ?? SEED_DEMANDS;
+      parsed.customers = parsed.customers ?? SEED_CUSTOMERS;
+      parsed.onlineOrders = parsed.onlineOrders ?? SEED_ONLINE_ORDERS;
+      parsed.isAuthenticated = parsed.isAuthenticated ?? false;
+      parsed.loggedInUser = parsed.loggedInUser ?? '';
+      parsed.appSettings = parsed.appSettings ?? {
+        cartName: CART_SETTINGS.cartName,
+        address: CART_SETTINGS.address,
+        gstin: CART_SETTINGS.gstin,
+        fssai: CART_SETTINGS.fssai,
+        upiId: CART_SETTINGS.upiId,
+        payeeName: CART_SETTINGS.payeeName,
+        ownerName: CART_SETTINGS.ownerName,
+        ownerEmail: CART_SETTINGS.ownerEmail,
+        autoReportTime: CART_SETTINGS.autoReportTime,
+        autoReportEnabled: CART_SETTINGS.autoReportEnabled,
+        maxCounterDiscountPct: CART_SETTINGS.maxCounterDiscountPct,
+      };
+      if (parsed.appSettings.fssai === '11224331000892') {
+        parsed.appSettings.fssai = CART_SETTINGS.fssai;
+      }
+      parsed.locations = parsed.locations ?? SEED_LOCATIONS;
+      parsed.vendors = parsed.vendors ?? SEED_VENDORS;
+      parsed.expenses = parsed.expenses ?? SEED_EXPENSES;
+      parsed.activeCounterId = parsed.activeCounterId ?? 'counter-a';
+      return parsed;
+    }
+  } catch {
+    // fallback to seed
+  }
+  return {
+    isAuthenticated: false,
+    loggedInUser: '',
+    role: 'Counter',
+    ingredients: SEED_INGREDIENTS,
+    modifiers: SEED_MODIFIERS,
+    menuItems: SEED_MENU_ITEMS,
+    batches: SEED_BATCHES,
+    ledger: buildSeedLedger(),
+    bills: SEED_BILLS,
+    heldBills: [],
+    wastageLogs: SEED_WASTAGE,
+    auditLogs: SEED_AUDIT,
+    demands: SEED_DEMANDS,
+    customers: SEED_CUSTOMERS,
+    onlineOrders: SEED_ONLINE_ORDERS,
+    physicalCounts: {},
+    shift: SEED_SHIFT,
+    appSettings: {
+      cartName: CART_SETTINGS.cartName,
+      address: CART_SETTINGS.address,
+      gstin: CART_SETTINGS.gstin,
+      fssai: CART_SETTINGS.fssai,
+      upiId: CART_SETTINGS.upiId,
+      payeeName: CART_SETTINGS.payeeName,
+      ownerName: CART_SETTINGS.ownerName,
+      ownerEmail: CART_SETTINGS.ownerEmail,
+      autoReportTime: CART_SETTINGS.autoReportTime,
+      autoReportEnabled: CART_SETTINGS.autoReportEnabled,
+      maxCounterDiscountPct: CART_SETTINGS.maxCounterDiscountPct,
+    },
+    locations: SEED_LOCATIONS,
+    vendors: SEED_VENDORS,
+    expenses: SEED_EXPENSES,
+    staffUsers: DEFAULT_STAFF_USERS,
+    activeCounterId: 'counter-a',
+    isOffline: false,
+  };
+}
+
+interface ConfirmBillResult {
+  bill: Bill;
+  shortfalls: { ingredientId: string; missingQty: number }[];
+}
+
+interface PosContextValue extends PersistedState {
+  dbConnected: boolean;
+  cart: CartItem[];
+  discountPct: number;
+  customerName: string;
+  customerPhone: string;
+  redeemPoints: number;
+  loginStaff: (userId: string, password: string) => { ok: boolean; error?: string };
+  logoutStaff: () => void;
+  setRole: (role: Role) => void;
+  setIsOffline: (offline: boolean) => void;
+  syncOfflineBills: () => number;
+  addToCart: (menuItemId: string) => { ok: boolean; error?: string };
+  updateCartQty: (lineId: string, delta: number) => { ok: boolean; error?: string };
+  toggleCartModifier: (lineId: string, modifierId: string) => { ok: boolean; error?: string };
+  updateCartNote: (lineId: string, note: string) => void;
+  removeCartLine: (lineId: string) => void;
+  clearCart: () => void;
+  setDiscountPct: (pct: number) => void;
+  setCustomerName: (name: string) => void;
+  setCustomerPhone: (phone: string) => void;
+  setRedeemPoints: (pts: number) => void;
+  toggleBroadcastMember: (phone: string) => void;
+  addCustomer: (
+    name: string,
+    phone: string,
+    inBroadcastGroup: boolean,
+    email?: string,
+    address?: string
+  ) => void;
+  placeOnlineOrder: (order: {
+    source: OnlineSource;
+    customerName: string;
+    customerPhone: string;
+    customerEmail?: string;
+    deliveryAddress: string;
+    geotagUrl?: string;
+    paidSignal?: string;
+    items: { menuItemId: string; qty: number }[];
+  }) => OnlineOrder;
+  confirmOnlineOrderPayment: (orderId: string, method?: 'Cash' | 'UPI') => void;
+  acceptOnlineOrder: (orderId: string) => void;
+  advanceOnlineOrder: (orderId: string, nextStatus: OnlineOrderStatus) => void;
+  rejectOnlineOrder: (orderId: string) => void;
+  holdCurrentBill: (label?: string) => void;
+  recallHeldBill: (heldId: string) => void;
+  deleteHeldBill: (heldId: string) => void;
+  confirmBill: (payments: PaymentSplit[]) => ConfirmBillResult;
+  voidBill: (billId: string, reason: string) => void;
+  proposeOrAddMenuItem: (item: Omit<MenuItem, 'id' | 'status' | 'proposedBy'>) => void;
+  approveMenuItem: (menuItemId: string) => void;
+  updateMenuRecipe: (
+    menuItemId: string,
+    recipe: MenuItem['recipe'],
+    updates?: Partial<Pick<MenuItem, 'price' | 'image' | 'isVeg' | 'tag' | 'offerText'>>
+  ) => void;
+  addIngredient: (ing: Omit<Ingredient, 'id'>) => Ingredient;
+  createDemand: (
+    lines: DemandLine[],
+    asDraft?: boolean,
+    fromLocationId?: string,
+    supplySourceId?: string
+  ) => void;
+  submitDemand: (demandId: string) => void;
+  updateDraftDemand: (demandId: string, lines: DemandLine[], submitNow?: boolean) => void;
+  deleteDemand: (demandId: string) => void;
+  approveDemand: (
+    demandId: string,
+    approvedQtys: Record<string, number>,
+    note?: string,
+    supplySourceId?: string
+  ) => void;
+  rejectDemand: (demandId: string, reason: string) => void;
+  dispatchDemand: (
+    demandId: string,
+    dispatchLines: { ingredientId: string; dispatchedQty: number; batchNo: string; expiryDate: string }[]
+  ) => void;
+  receiveDemand: (demandId: string, receivedQtys: Record<string, number>) => void;
+  closeDemand: (demandId: string) => void;
+  setActiveCounterId: (id: string) => void;
+  addCounterLocation: (name: string) => void;
+  addVendor: (name: string, phone: string, category: string) => void;
+  addExpense: (exp: Omit<ExpenseEntry, 'id' | 'timestamp' | 'actorRole'>) => void;
+  approveCounterTransfer: (
+    fromLocationId: string,
+    toLocationId: string,
+    ingredientId: string,
+    qty: number
+  ) => void;
+  receiveStockBatch: (
+    ingredientId: string,
+    batchNo: string,
+    qty: number,
+    expiryDate: string,
+    locationId?: string
+  ) => void;
+  logWastage: (
+    ingredientId: string,
+    qty: number,
+    reason: WastageLog['reason'],
+    batchId?: string,
+    note?: string
+  ) => void;
+  moveExpiredBatchToWastage: (batchId: string) => void;
+  setPhysicalCount: (ingredientId: string, count: number) => void;
+  closeShift: (countedCash: number) => void;
+  reopenShift: (openingCash: number) => void;
+  updateAppSettings: (settings: AppSettings) => void;
+  updateStaffUsers: (users: StaffUser[]) => void;
+  resetDemoData: () => void;
+  verifyManagerPin: (pin: string) => boolean;
+}
+
+const PosContext = createContext<PosContextValue | null>(null);
+
+export const PosProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
+  const [state, setState] = useState<PersistedState>(loadInitialState);
+  const [dbConnected, setDbConnected] = useState<boolean>(false);
+  const hydratedFromDb = useRef<boolean>(false);
+  const skipNextSync = useRef<boolean>(false);
+  const lastLocalMutationAt = useRef<number>(0);
+  const isSyncing = useRef<boolean>(false);
+  const [cart, setCart] = useState<CartItem[]>([]);
+  const [discountPct, setDiscountPct] = useState<number>(0);
+  const [customerName, setCustomerName] = useState<string>('');
+  const [customerPhone, setCustomerPhone] = useState<string>('');
+  const [redeemPoints, setRedeemPoints] = useState<number>(0);
+
+  // Hydrate from SQLite backend on mount & poll every 5s for multi-device sync
+  useEffect(() => {
+    let active = true;
+    const pullState = async () => {
+      if (isSyncing.current || Date.now() - lastLocalMutationAt.current < 4000) {
+        return;
+      }
+      const pullStartedAt = Date.now();
+      try {
+        const res = await fetch('/api/state');
+        if (!res.ok) return;
+        const data = await res.json();
+        if (!active) return;
+        // Abort if a local mutation or sync started while /api/state was in flight
+        if (
+          isSyncing.current ||
+          lastLocalMutationAt.current > pullStartedAt ||
+          Date.now() - lastLocalMutationAt.current < 4000
+        ) {
+          return;
+        }
+        hydratedFromDb.current = true;
+        setDbConnected(true);
+        const needsCounterB =
+          (Array.isArray(data.bills) && !data.bills.some((b: Bill) => b.counterId === 'counter-b')) ||
+          (Array.isArray(data.expenses) && !data.expenses.some((e: ExpenseEntry) => e.counterId === 'counter-b')) ||
+          (Array.isArray(data.batches) &&
+            data.batches.filter((bt: StockBatch) => bt.locationId === 'counter-b').length < 10);
+        const hasDupOrders =
+          Array.isArray(data.onlineOrders) &&
+          new Set(data.onlineOrders.map((x: OnlineOrder) => x.id)).size !== data.onlineOrders.length;
+        skipNextSync.current = !needsCounterB && !hasDupOrders;
+
+        setState((prev) => {
+          const dedupById = <T extends { id: string }>(arr: T[]): T[] => {
+            const seen = new Set<string>();
+            return arr.filter((item) => {
+              if (seen.has(item.id)) return false;
+              seen.add(item.id);
+              return true;
+            });
+          };
+          const loadedBills: Bill[] = dedupById(data.bills ?? prev.bills);
+          const loadedOrders: OnlineOrder[] = dedupById(data.onlineOrders ?? prev.onlineOrders);
+          const loadedExpenses: ExpenseEntry[] = dedupById(data.expenses ?? prev.expenses);
+          const loadedBatches: StockBatch[] = dedupById(data.batches ?? prev.batches);
+          const existingBatchIds = new Set(loadedBatches.map((bt) => bt.id));
+          const missingCounterBBatches = SEED_BATCHES.filter(
+            (bt) => bt.locationId === 'counter-b' && !existingBatchIds.has(bt.id)
+          );
+          const mergedBills = loadedBills.some((b) => b.counterId === 'counter-b')
+            ? loadedBills
+            : [...loadedBills, ...SEED_BILLS.filter((b) => b.counterId === 'counter-b')];
+          const mergedOrders = loadedOrders;
+          const mergedExpenses = loadedExpenses.some((e) => e.counterId === 'counter-b')
+            ? loadedExpenses
+            : [...loadedExpenses, ...SEED_EXPENSES.filter((e) => e.counterId === 'counter-b')];
+          const mergedBatches =
+            missingCounterBBatches.length > 0
+              ? [...loadedBatches, ...missingCounterBBatches]
+              : loadedBatches;
+
+          return {
+            ...prev,
+            ingredients: data.ingredients ?? prev.ingredients,
+            batches: mergedBatches,
+            ledger: data.ledger ?? prev.ledger,
+            menuItems: data.menuItems ?? prev.menuItems,
+            bills: mergedBills,
+            demands: data.demands ?? prev.demands,
+            onlineOrders: mergedOrders,
+            customers: data.customers ?? prev.customers,
+            wastageLogs: data.wastageLogs ?? prev.wastageLogs,
+            auditLogs: data.auditLogs ?? prev.auditLogs,
+            heldBills: data.heldBills ?? prev.heldBills,
+            physicalCounts: data.physicalCounts ?? prev.physicalCounts,
+            shift: data.shift ?? prev.shift,
+            appSettings: data.appSettings ?? prev.appSettings,
+            locations: data.locations ?? prev.locations,
+            vendors: data.vendors ?? prev.vendors,
+            expenses: mergedExpenses,
+            staffUsers:
+              Array.isArray(data.staffUsers) && data.staffUsers.length > 0
+                ? data.staffUsers
+                : prev.staffUsers?.length
+                ? prev.staffUsers
+                : DEFAULT_STAFF_USERS,
+          };
+        });
+      } catch {
+        if (active) setDbConnected(false);
+      }
+    };
+
+    pullState();
+    const timer = setInterval(pullState, 5000);
+    return () => {
+      active = false;
+      clearInterval(timer);
+    };
+  }, []);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
+    } catch {
+      // ignore storage quota errors
+    }
+
+    if (!hydratedFromDb.current) return;
+    if (typeof window !== 'undefined' && new URLSearchParams(window.location.search).get('portal') === '1') {
+      return;
+    }
+    if (skipNextSync.current) {
+      skipNextSync.current = false;
+      return;
+    }
+
+    lastLocalMutationAt.current = Date.now();
+    isSyncing.current = true;
+    fetch('/api/sync-state', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(state),
+    })
+      .then((r) => setDbConnected(r.ok))
+      .catch(() => setDbConnected(false))
+      .finally(() => {
+        isSyncing.current = false;
+      });
+  }, [state]);
+
+  const appendAudit = (
+    prev: PersistedState,
+    action: string,
+    details: string,
+    actorRole: Role = prev.role
+  ): AuditLog[] => [
+    {
+      id: `aud-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+      timestamp: new Date().toISOString(),
+      actorRole,
+      action,
+      details,
+    },
+    ...prev.auditLogs,
+  ];
+
+  const loginStaff = (
+    userId: string,
+    password: string
+  ): { ok: boolean; error?: string } => {
+    const key = userId.trim().toLowerCase();
+    const usersList =
+      state.staffUsers && state.staffUsers.length > 0
+        ? state.staffUsers
+        : DEFAULT_STAFF_USERS;
+    const account = usersList.find((u) => u.userId.trim().toLowerCase() === key);
+    if (!account || account.password !== password) {
+      return { ok: false, error: 'Invalid User ID or Password.' };
+    }
+    setState((prev) => ({
+      ...prev,
+      isAuthenticated: true,
+      loggedInUser: key,
+      role: account.role,
+      activeCounterId: account.counterId ?? prev.activeCounterId,
+      auditLogs: appendAudit(
+        prev,
+        'Staff Login',
+        `${account.displayName} (${key}) signed in as ${account.role}`,
+        account.role
+      ),
+    }));
+    return { ok: true };
+  };
+
+  const logoutStaff = () => {
+    setState((prev) => ({
+      ...prev,
+      isAuthenticated: false,
+      loggedInUser: '',
+      auditLogs: appendAudit(prev, 'Staff Logout', `${prev.role} signed out`),
+    }));
+  };
+
+  const setRole = (role: Role) => {
+    setState((prev) => ({
+      ...prev,
+      role,
+      auditLogs: appendAudit(prev, 'Role Switched', `Active console switched to ${role}`, role),
+    }));
+  };
+
+  const setIsOffline = (isOffline: boolean) => {
+    setState((prev) => ({ ...prev, isOffline }));
+  };
+
+  const syncOfflineBills = (): number => {
+    let syncedCount = 0;
+    setState((prev) => {
+      const updated = prev.bills.map((b) => {
+        if (!b.synced) {
+          syncedCount += 1;
+          return { ...b, synced: true };
+        }
+        return b;
+      });
+      return {
+        ...prev,
+        isOffline: false,
+        bills: updated,
+        auditLogs:
+          syncedCount > 0
+            ? appendAudit(prev, 'Offline Sync', `Synced ${syncedCount} offline bill(s) to server`)
+            : prev.auditLogs,
+      };
+    });
+    return syncedCount;
+  };
+
+  const checkCartStock = (candidateCart: CartItem[]): { ok: boolean; error?: string } => {
+    const totals = expandCartToRecipeTotals(
+      candidateCart,
+      state.menuItems,
+      state.modifiers
+    );
+    for (const [ingredientId, reqQty] of Object.entries(totals)) {
+      const avail = getUsableStock(state.batches, ingredientId, state.activeCounterId);
+      if (avail < reqQty) {
+        const ing = state.ingredients.find((i) => i.id === ingredientId);
+        const name = ing?.name || ingredientId;
+        const unit = ing?.unit || '';
+        return {
+          ok: false,
+          error: `Stock shortfall: ${name} (need ${reqQty}${unit}, bal ${avail}${unit})`,
+        };
+      }
+    }
+    return { ok: true };
+  };
+
+  const addToCart = (menuItemId: string): { ok: boolean; error?: string } => {
+    const item = state.menuItems.find((m) => m.id === menuItemId);
+    if (!item || item.status !== 'Live') return { ok: false, error: 'Item not available' };
+
+    const existing = cart.find(
+      (c) => c.menuItemId === menuItemId && c.modifierIds.length === 0 && !c.note
+    );
+    const nextCart: CartItem[] = existing
+      ? cart.map((c) =>
+          c.lineId === existing.lineId ? { ...c, qty: c.qty + 1 } : c
+        )
+      : [
+          ...cart,
+          {
+            lineId: `line-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+            menuItemId,
+            qty: 1,
+            modifierIds: [],
+          },
+        ];
+
+    const check = checkCartStock(nextCart);
+    if (!check.ok) return check;
+    setCart(nextCart);
+    return { ok: true };
+  };
+
+  const updateCartQty = (lineId: string, delta: number): { ok: boolean; error?: string } => {
+    const nextCart = cart
+      .map((c) => (c.lineId === lineId ? { ...c, qty: c.qty + delta } : c))
+      .filter((c) => c.qty > 0);
+
+    if (delta > 0) {
+      const check = checkCartStock(nextCart);
+      if (!check.ok) return check;
+    }
+    setCart(nextCart);
+    return { ok: true };
+  };
+
+  const toggleCartModifier = (lineId: string, modifierId: string): { ok: boolean; error?: string } => {
+    let isAdding = false;
+    const nextCart = cart.map((c) => {
+      if (c.lineId !== lineId) return c;
+      const exists = c.modifierIds.includes(modifierId);
+      isAdding = !exists;
+      return {
+        ...c,
+        modifierIds: exists
+          ? c.modifierIds.filter((id) => id !== modifierId)
+          : [...c.modifierIds, modifierId],
+      };
+    });
+
+    if (isAdding) {
+      const check = checkCartStock(nextCart);
+      if (!check.ok) return check;
+    }
+    setCart(nextCart);
+    return { ok: true };
+  };
+
+  const updateCartNote = (lineId: string, note: string) => {
+    setCart((prev) => prev.map((c) => (c.lineId === lineId ? { ...c, note } : c)));
+  };
+
+  const removeCartLine = (lineId: string) => {
+    setCart((prev) => prev.filter((c) => c.lineId !== lineId));
+  };
+
+  const clearCart = () => {
+    setCart([]);
+    setDiscountPct(0);
+    setCustomerName('');
+    setCustomerPhone('');
+    setRedeemPoints(0);
+  };
+
+  const holdCurrentBill = (label?: string) => {
+    if (cart.length === 0) return;
+    const held: HeldBill = {
+      id: `hold-${Date.now()}`,
+      label: label || `Hold #${state.heldBills.length + 1}`,
+      createdAt: new Date().toISOString(),
+      items: cart,
+      discountPct,
+      customerName: customerName || undefined,
+      customerPhone: customerPhone || undefined,
+    };
+    setState((prev) => ({
+      ...prev,
+      heldBills: [held, ...prev.heldBills],
+    }));
+    clearCart();
+  };
+
+  const recallHeldBill = (heldId: string) => {
+    const target = state.heldBills.find((h) => h.id === heldId);
+    if (!target) return;
+    setCart(target.items);
+    setDiscountPct(target.discountPct);
+    setCustomerName(target.customerName || '');
+    setCustomerPhone(target.customerPhone || '');
+    setState((prev) => ({
+      ...prev,
+      heldBills: prev.heldBills.filter((h) => h.id !== heldId),
+    }));
+  };
+
+  const deleteHeldBill = (heldId: string) => {
+    setState((prev) => ({
+      ...prev,
+      heldBills: prev.heldBills.filter((h) => h.id !== heldId),
+    }));
+  };
+
+  const confirmBill = (payments: PaymentSplit[]): ConfirmBillResult => {
+    const nextNum = 1001 + state.bills.length;
+    const billNo = `INV-${nextNum}`;
+
+    let subtotal = 0;
+    const billItems = cart.map((c) => {
+      const menu = state.menuItems.find((m) => m.id === c.menuItemId)!;
+      const mods = c.modifierIds
+        .map((id) => state.modifiers.find((m) => m.id === id))
+        .filter((m): m is ModifierOption => Boolean(m));
+      const modPrice = mods.reduce((s, m) => s + m.price, 0);
+      const unitWithMods = menu.price + modPrice;
+      const lineTotal = unitWithMods * c.qty;
+      subtotal += lineTotal;
+      return {
+        menuItemId: menu.id,
+        name: menu.name,
+        qty: c.qty,
+        unitPrice: menu.price,
+        modifiers: mods.map((m) => ({ id: m.id, name: m.name, price: m.price })),
+        gstRate: menu.gstRate,
+        hsnCode: menu.hsnCode,
+        lineTotal,
+        note: c.note,
+      };
+    });
+
+    const discountAmount = Number(((subtotal * discountPct) / 100).toFixed(2));
+    const discountFactor = subtotal > 0 ? (subtotal - discountAmount) / subtotal : 1;
+
+    let totalGst = 0;
+    for (const bi of billItems) {
+      const discountedLine = bi.lineTotal * discountFactor;
+      totalGst += (discountedLine * bi.gstRate) / 100;
+    }
+    const cgstAmount = Number((totalGst / 2).toFixed(2));
+    const sgstAmount = Number((totalGst / 2).toFixed(2));
+    const pointsApplied = Math.max(0, Math.min(redeemPoints, Math.floor(subtotal - discountAmount + cgstAmount + sgstAmount)));
+    const grandTotal = Number(
+      Math.max(0, subtotal - discountAmount + cgstAmount + sgstAmount - pointsApplied).toFixed(2)
+    );
+    const cleanPhone = customerPhone.replace(/\D/g, '');
+    const hasCustomerDetails =
+      Boolean(customerName.trim()) || cleanPhone.length >= 10;
+    const pointsEarned = hasCustomerDetails ? Math.floor(grandTotal / 100) : 0;
+
+    const bill: Bill = {
+      id: `bill-${Date.now()}`,
+      billNo,
+      counterId: state.activeCounterId,
+      createdAt: new Date().toISOString(),
+      cashierRole: state.role,
+      items: billItems,
+      subtotal: Number(subtotal.toFixed(2)),
+      discountPct,
+      discountAmount,
+      cgstAmount,
+      sgstAmount,
+      grandTotal,
+      payments,
+      customerName: customerName.trim() || 'Guest',
+      customerPhone: cleanPhone.length >= 10 ? customerPhone : undefined,
+      pointsEarned,
+      pointsRedeemed: pointsApplied,
+      status: 'Paid',
+      synced: !state.isOffline,
+    };
+
+    const requirements = expandCartToRecipeTotals(cart, state.menuItems, state.modifiers);
+    const dedResult = deductIngredientsFEFO(
+      state.batches,
+      requirements,
+      billNo,
+      state.role,
+      state.activeCounterId
+    );
+
+    setState((prev) => {
+      let updatedCustomers = prev.customers;
+      if (cleanPhone.length >= 10) {
+        const existing = prev.customers.find((c) => c.phone === cleanPhone);
+        if (existing) {
+          updatedCustomers = prev.customers.map((c) =>
+            c.phone === cleanPhone
+              ? {
+                  ...c,
+                  name: customerName.trim() || c.name,
+                  points: Math.max(0, c.points - pointsApplied + pointsEarned),
+                  visitCount: c.visitCount + 1,
+                  totalSpent: Number((c.totalSpent + grandTotal).toFixed(2)),
+                  lastVisitAt: new Date().toISOString(),
+                }
+              : c
+          );
+        } else {
+          updatedCustomers = [
+            {
+              phone: cleanPhone,
+              name: customerName.trim() || 'Guest Customer',
+              points: pointsEarned,
+              visitCount: 1,
+              totalSpent: grandTotal,
+              lastVisitAt: new Date().toISOString(),
+              inBroadcastGroup: true,
+            },
+            ...prev.customers,
+          ];
+        }
+      }
+
+      return {
+        ...prev,
+        bills: [bill, ...prev.bills],
+        batches: dedResult.updatedBatches,
+        ledger: [...dedResult.newLedgerEntries, ...prev.ledger],
+        customers: updatedCustomers,
+        auditLogs: appendAudit(
+          prev,
+          'Bill Confirmed',
+          `${billNo} for ₹${grandTotal} (${payments.map((p) => p.mode).join('+')})${
+            prev.isOffline ? ' [OFFLINE]' : ''
+          }`
+        ),
+      };
+    });
+
+    clearCart();
+    return { bill, shortfalls: dedResult.shortfalls };
+  };
+
+  const voidBill = (billId: string, reason: string) => {
+    const target = state.bills.find((b) => b.id === billId);
+    if (!target || target.status === 'Voided') return;
+
+    // Reverse ledger entries for this bill
+    const billLedger = state.ledger.filter(
+      (l) => l.reference === target.billNo && l.type === 'sold'
+    );
+    const now = new Date().toISOString();
+    const updatedBatches = state.batches.map((b) => ({ ...b }));
+    const reversalEntries: LedgerEntry[] = [];
+
+    for (const entry of billLedger) {
+      const restoreQty = Math.abs(entry.qtyDelta);
+      if (entry.batchId) {
+        const batch = updatedBatches.find((b) => b.id === entry.batchId);
+        if (batch) {
+          batch.qtyRemaining = Number((batch.qtyRemaining + restoreQty).toFixed(3));
+        }
+      }
+      reversalEntries.push({
+        id: `led-void-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+        timestamp: now,
+        type: 'void_reversal',
+        ingredientId: entry.ingredientId,
+        batchId: entry.batchId,
+        batchNo: entry.batchNo,
+        qtyDelta: restoreQty,
+        reference: target.billNo,
+        note: `Voided: ${reason}`,
+        actorRole: state.role,
+      });
+    }
+
+    setState((prev) => ({
+      ...prev,
+      bills: prev.bills.map((b) =>
+        b.id === billId ? { ...b, status: 'Voided', voidReason: reason } : b
+      ),
+      batches: updatedBatches,
+      ledger: [...reversalEntries, ...prev.ledger],
+      auditLogs: appendAudit(
+        prev,
+        'Bill Voided',
+        `${target.billNo} voided (Reason: ${reason}). Stock restored.`
+      ),
+    }));
+  };
+
+  const proposeOrAddMenuItem = (
+    item: Omit<MenuItem, 'id' | 'status' | 'proposedBy'>
+  ) => {
+    if (state.role !== 'Manager' && state.role !== 'Admin') return;
+    const newItem: MenuItem = {
+      ...item,
+      id: `menu-${Date.now()}`,
+      status: 'Live',
+      proposedBy: state.role,
+    };
+    setState((prev) => ({
+      ...prev,
+      menuItems: [newItem, ...prev.menuItems],
+      auditLogs: appendAudit(
+        prev,
+        'Menu Item Added',
+        `${newItem.name} (₹${newItem.price}) — ${newItem.status}`
+      ),
+    }));
+  };
+
+  const approveMenuItem = (menuItemId: string) => {
+    if (state.role === 'Counter') return;
+    setState((prev) => {
+      const target = prev.menuItems.find((m) => m.id === menuItemId);
+      return {
+        ...prev,
+        menuItems: prev.menuItems.map((m) =>
+          m.id === menuItemId ? { ...m, status: 'Live' } : m
+        ),
+        auditLogs: target
+          ? appendAudit(prev, 'Menu Item Approved', `${target.name} is now Live`)
+          : prev.auditLogs,
+      };
+    });
+  };
+
+  const updateMenuRecipe = (
+    menuItemId: string,
+    recipe: MenuItem['recipe'],
+    updates?: Partial<Pick<MenuItem, 'price' | 'image' | 'isVeg' | 'tag' | 'offerText'>>
+  ) => {
+    setState((prev) => {
+      const target = prev.menuItems.find((m) => m.id === menuItemId);
+      return {
+        ...prev,
+        menuItems: prev.menuItems.map((m) =>
+          m.id === menuItemId
+            ? {
+                ...m,
+                recipe,
+                ...updates,
+              }
+            : m
+        ),
+        auditLogs: target
+          ? appendAudit(
+              prev,
+              'Recipe / Item Updated',
+              `Updated BOM/details for ${target.name}`
+            )
+          : prev.auditLogs,
+      };
+    });
+  };
+
+  const addIngredient = (ing: Omit<Ingredient, 'id'>): Ingredient => {
+    const created: Ingredient = {
+      ...ing,
+      id: `ing-${Date.now()}`,
+    };
+    setState((prev) => ({
+      ...prev,
+      ingredients: [...prev.ingredients, created],
+      auditLogs: appendAudit(
+        prev,
+        'Ingredient Added',
+        `Added raw ingredient ${created.name} (${created.unit})`
+      ),
+    }));
+    return created;
+  };
+
+  const receiveStockBatch = (
+    ingredientId: string,
+    batchNo: string,
+    qty: number,
+    expiryDate: string,
+    locationId = state.activeCounterId
+  ) => {
+    if (qty <= 0) return;
+    const now = new Date().toISOString();
+    const newBatch: StockBatch = {
+      id: `b-${Date.now()}`,
+      ingredientId,
+      locationId,
+      batchNo,
+      expiryDate,
+      qtyInitial: qty,
+      qtyRemaining: qty,
+      receivedAt: now,
+    };
+    const ing = state.ingredients.find((i) => i.id === ingredientId);
+    const ledgerEntry: LedgerEntry = {
+      id: `led-rec-${Date.now()}`,
+      timestamp: now,
+      type: 'received',
+      ingredientId,
+      locationId,
+      batchId: newBatch.id,
+      batchNo,
+      qtyDelta: qty,
+      reference: `GRN-${batchNo}`,
+      actorRole: state.role,
+    };
+    setState((prev) => ({
+      ...prev,
+      batches: [...prev.batches, newBatch],
+      ledger: [ledgerEntry, ...prev.ledger],
+      auditLogs: appendAudit(
+        prev,
+        'Stock Received',
+        `+${qty} ${ing?.unit ?? ''} ${ing?.name ?? ingredientId} (Batch ${batchNo}, Exp ${expiryDate})`
+      ),
+    }));
+  };
+
+  const logWastage = (
+    ingredientId: string,
+    qty: number,
+    reason: WastageLog['reason'],
+    batchId?: string,
+    note?: string
+  ) => {
+    if (qty <= 0) return;
+    const now = new Date().toISOString();
+    const updatedBatches = state.batches.map((b) => ({ ...b }));
+    let remaining = qty;
+    let usedBatchNo = '';
+
+    if (batchId) {
+      const target = updatedBatches.find((b) => b.id === batchId);
+      if (target) {
+        const take = Math.min(target.qtyRemaining, remaining);
+        target.qtyRemaining = Number((target.qtyRemaining - take).toFixed(3));
+        remaining = Number((remaining - take).toFixed(3));
+        usedBatchNo = target.batchNo;
+      }
+    } else {
+      const candidates = updatedBatches
+        .filter((b) => b.ingredientId === ingredientId && b.qtyRemaining > 0)
+        .sort((a, b) => a.expiryDate.localeCompare(b.expiryDate));
+      for (const b of candidates) {
+        if (remaining <= 0) break;
+        const take = Math.min(b.qtyRemaining, remaining);
+        b.qtyRemaining = Number((b.qtyRemaining - take).toFixed(3));
+        remaining = Number((remaining - take).toFixed(3));
+        usedBatchNo = usedBatchNo ? `${usedBatchNo},${b.batchNo}` : b.batchNo;
+      }
+    }
+
+    const wastage: WastageLog = {
+      id: `wst-${Date.now()}`,
+      timestamp: now,
+      ingredientId,
+      batchId,
+      batchNo: usedBatchNo || undefined,
+      qty,
+      reason,
+      note,
+      actorRole: state.role,
+    };
+
+    const ledgerEntry: LedgerEntry = {
+      id: `led-wst-${Date.now()}`,
+      timestamp: now,
+      type: 'wastage',
+      ingredientId,
+      batchId,
+      batchNo: usedBatchNo || undefined,
+      qtyDelta: -qty,
+      reference: `Wastage (${reason})`,
+      note,
+      actorRole: state.role,
+    };
+
+    const ing = state.ingredients.find((i) => i.id === ingredientId);
+    setState((prev) => ({
+      ...prev,
+      batches: updatedBatches,
+      wastageLogs: [wastage, ...prev.wastageLogs],
+      ledger: [ledgerEntry, ...prev.ledger],
+      auditLogs: appendAudit(
+        prev,
+        'Wastage Logged',
+        `${qty} ${ing?.unit ?? ''} ${ing?.name ?? ingredientId} — ${reason}`
+      ),
+    }));
+  };
+
+  const moveExpiredBatchToWastage = (batchId: string) => {
+    const batch = state.batches.find((b) => b.id === batchId);
+    if (!batch || batch.qtyRemaining <= 0) return;
+    if (getExpiryStatus(batch.expiryDate) !== 'expired') return;
+    logWastage(
+      batch.ingredientId,
+      batch.qtyRemaining,
+      'Expired',
+      batch.id,
+      `Auto-quarantined expired batch ${batch.batchNo}`
+    );
+  };
+
+  const setPhysicalCount = (ingredientId: string, count: number) => {
+    setState((prev) => ({
+      ...prev,
+      physicalCounts: {
+        ...prev.physicalCounts,
+        [ingredientId]: Math.max(0, count),
+      },
+    }));
+  };
+
+  const createDemand = (
+    lines: DemandLine[],
+    asDraft = false,
+    fromLocationId = state.activeCounterId,
+    supplySourceId = 'warehouse'
+  ) => {
+    const cleanLines = lines.filter((l) => l.demandedQty > 0);
+    if (cleanLines.length === 0) return;
+    const demandNo = `DEM-${101 + state.demands.length}`;
+    const newDemand: DemandOrder = {
+      id: `dem-${Date.now()}`,
+      demandNo,
+      createdAt: new Date().toISOString(),
+      createdBy: state.role,
+      fromLocationId,
+      supplySourceId,
+      status: asDraft ? 'Draft' : 'Requested',
+      lines: cleanLines,
+    };
+    setState((prev) => ({
+      ...prev,
+      demands: [newDemand, ...prev.demands],
+      auditLogs: appendAudit(
+        prev,
+        asDraft ? 'Demand Drafted' : 'Demand Requested',
+        `${demandNo} (${fromLocationId} → ${supplySourceId}) by ${prev.role}`
+      ),
+    }));
+  };
+
+  const submitDemand = (demandId: string) => {
+    setState((prev) => ({
+      ...prev,
+      demands: prev.demands.map((d) =>
+        d.id === demandId && d.status === 'Draft'
+          ? { ...d, status: 'Requested' }
+          : d
+      ),
+    }));
+  };
+
+  const updateDraftDemand = (
+    demandId: string,
+    lines: DemandLine[],
+    submitNow = false
+  ) => {
+    const cleanLines = lines.filter((l) => l.demandedQty > 0);
+    if (cleanLines.length === 0) return;
+    setState((prev) => ({
+      ...prev,
+      demands: prev.demands.map((d) =>
+        d.id === demandId && d.status === 'Draft'
+          ? {
+              ...d,
+              lines: cleanLines,
+              status: submitNow ? 'Requested' : 'Draft',
+            }
+          : d
+      ),
+      auditLogs: appendAudit(
+        prev,
+        submitNow ? 'Draft Submitted' : 'Draft Updated',
+        `Updated draft ${demandId} (${cleanLines.length} lines)`
+      ),
+    }));
+  };
+
+  const deleteDemand = (demandId: string) => {
+    setState((prev) => ({
+      ...prev,
+      demands: prev.demands.filter(
+        (d) => !(d.id === demandId && d.status === 'Draft')
+      ),
+    }));
+  };
+
+  const approveDemand = (
+    demandId: string,
+    approvedQtys: Record<string, number>,
+    note?: string,
+    supplySourceId?: string
+  ) => {
+    if (state.role !== 'Manager' && state.role !== 'Admin') return;
+    setState((prev) => {
+      const target = prev.demands.find((d) => d.id === demandId);
+      return {
+        ...prev,
+        demands: prev.demands.map((d) =>
+          d.id === demandId
+            ? {
+                ...d,
+                status: 'Approved',
+                supplySourceId: supplySourceId || d.supplySourceId,
+                managerNote: note,
+                lines: d.lines.map((l) => ({
+                  ...l,
+                  approvedQty:
+                    approvedQtys[l.ingredientId] !== undefined
+                      ? approvedQtys[l.ingredientId]
+                      : l.demandedQty,
+                })),
+              }
+            : d
+        ),
+        auditLogs: target
+          ? appendAudit(
+              prev,
+              'Demand Approved',
+              `${target.demandNo} approved & routed to ${supplySourceId || target.supplySourceId} by ${prev.role}`
+            )
+          : prev.auditLogs,
+      };
+    });
+  };
+
+  const rejectDemand = (demandId: string, reason: string) => {
+    if (state.role === 'Counter') return;
+    setState((prev) => {
+      const target = prev.demands.find((d) => d.id === demandId);
+      return {
+        ...prev,
+        demands: prev.demands.map((d) =>
+          d.id === demandId ? { ...d, status: 'Rejected', rejectReason: reason } : d
+        ),
+        auditLogs: target
+          ? appendAudit(prev, 'Demand Rejected', `${target.demandNo} rejected: ${reason}`)
+          : prev.auditLogs,
+      };
+    });
+  };
+
+  const dispatchDemand = (
+    demandId: string,
+    dispatchLines: {
+      ingredientId: string;
+      dispatchedQty: number;
+      batchNo: string;
+      expiryDate: string;
+    }[]
+  ) => {
+    if (state.role === 'Counter') return;
+    setState((prev) => {
+      const target = prev.demands.find((d) => d.id === demandId);
+      if (!target) return prev;
+
+      const isInternalSource = prev.locations.some(
+        (loc) => loc.id === target.supplySourceId
+      );
+      let nextBatches = prev.batches;
+      let outLedger: LedgerEntry[] = [];
+
+      if (isInternalSource) {
+        const req = new Map<string, number>();
+        for (const dl of dispatchLines) {
+          if (dl.dispatchedQty > 0) {
+            req.set(dl.ingredientId, (req.get(dl.ingredientId) ?? 0) + dl.dispatchedQty);
+          }
+        }
+        const ded = deductIngredientsFEFO(
+          prev.batches,
+          req,
+          target.demandNo,
+          prev.role,
+          target.supplySourceId
+        );
+        nextBatches = ded.updatedBatches;
+        outLedger = ded.newLedgerEntries.map((l) => ({
+          ...l,
+          type: 'transfer_out' as const,
+          locationId: target.supplySourceId,
+          note: `Dispatched to ${target.fromLocationId}`,
+        }));
+      }
+
+      return {
+        ...prev,
+        batches: nextBatches,
+        ledger: [...outLedger, ...prev.ledger],
+        demands: prev.demands.map((d) =>
+          d.id === demandId
+            ? {
+                ...d,
+                status: 'Dispatched',
+                lines: d.lines.map((l) => {
+                  const dl = dispatchLines.find(
+                    (x) => x.ingredientId === l.ingredientId
+                  );
+                  return dl
+                    ? {
+                        ...l,
+                        dispatchedQty: dl.dispatchedQty,
+                        batchNo: dl.batchNo,
+                        expiryDate: dl.expiryDate,
+                      }
+                    : l;
+                }),
+              }
+            : d
+        ),
+        auditLogs: appendAudit(
+          prev,
+          'Demand Dispatched',
+          `${target.demandNo} dispatched from ${target.supplySourceId} → ${target.fromLocationId}`
+        ),
+      };
+    });
+  };
+
+  const receiveDemand = (
+    demandId: string,
+    receivedQtys: Record<string, number>
+  ) => {
+    const target = state.demands.find((d) => d.id === demandId);
+    if (!target || target.status !== 'Dispatched') return;
+
+    const now = new Date().toISOString();
+    const newBatches: StockBatch[] = [];
+    const newLedgerEntries: LedgerEntry[] = [];
+    let hasVariance = false;
+
+    const updatedLines = target.lines.map((l) => {
+      const recQty =
+        receivedQtys[l.ingredientId] !== undefined
+          ? receivedQtys[l.ingredientId]
+          : l.dispatchedQty ?? 0;
+
+      if (recQty !== (l.dispatchedQty ?? 0)) {
+        hasVariance = true;
+      }
+
+      if (recQty > 0) {
+        const batchId = `b-dem-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
+        const batchNo = l.batchNo || `${target.demandNo}`;
+        const exp =
+          l.expiryDate ||
+          new Date(Date.now() + 14 * 86400000).toISOString().slice(0, 10);
+
+        newBatches.push({
+          id: batchId,
+          ingredientId: l.ingredientId,
+          locationId: target.fromLocationId || 'counter-a',
+          batchNo,
+          expiryDate: exp,
+          qtyInitial: recQty,
+          qtyRemaining: recQty,
+          receivedAt: now,
+        });
+
+        newLedgerEntries.push({
+          id: `led-dem-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+          timestamp: now,
+          type: 'received',
+          ingredientId: l.ingredientId,
+          locationId: target.fromLocationId || 'counter-a',
+          batchId,
+          batchNo,
+          qtyDelta: recQty,
+          reference: target.demandNo,
+          note:
+            recQty !== (l.dispatchedQty ?? 0)
+              ? `Transit variance: dispatched ${l.dispatchedQty}, received ${recQty}`
+              : undefined,
+          actorRole: state.role,
+        });
+      }
+
+      return { ...l, receivedQty: recQty };
+    });
+
+    setState((prev) => ({
+      ...prev,
+      demands: prev.demands.map((d) =>
+        d.id === demandId
+          ? { ...d, status: hasVariance ? 'Received' : 'Closed', lines: updatedLines }
+          : d
+      ),
+      batches: [...prev.batches, ...newBatches],
+      ledger: [...newLedgerEntries, ...prev.ledger],
+      auditLogs: appendAudit(
+        prev,
+        'Demand Received',
+        `${target.demandNo} received by ${prev.role}${
+          hasVariance ? ' (VARIANCE FLAGGED)' : ' (Closed)'
+        }`
+      ),
+    }));
+  };
+
+  const closeDemand = (demandId: string) => {
+    if (state.role === 'Counter') return;
+    setState((prev) => ({
+      ...prev,
+      demands: prev.demands.map((d) =>
+        d.id === demandId ? { ...d, status: 'Closed' } : d
+      ),
+    }));
+  };
+
+  const setActiveCounterId = (activeCounterId: string) => {
+    setState((prev) => ({ ...prev, activeCounterId }));
+  };
+
+  const addCounterLocation = (name: string) => {
+    if (!name.trim()) return;
+    const id = `counter-${Date.now().toString(36)}`;
+    setState((prev) => ({
+      ...prev,
+      locations: [...prev.locations, { id, name: name.trim(), type: 'Counter' }],
+      auditLogs: appendAudit(prev, 'Counter Added', `Added new counter: ${name.trim()}`),
+    }));
+  };
+
+  const addVendor = (name: string, phone: string, category: string) => {
+    if (!name.trim()) return;
+    const id = `vendor-${Date.now().toString(36)}`;
+    setState((prev) => ({
+      ...prev,
+      vendors: [...prev.vendors, { id, name: name.trim(), phone: phone.trim(), category }],
+      auditLogs: appendAudit(prev, 'Vendor Added', `Listed vendor: ${name.trim()}`),
+    }));
+  };
+
+  const addExpense = (exp: Omit<ExpenseEntry, 'id' | 'timestamp' | 'actorRole'>) => {
+    const entry: ExpenseEntry = {
+      ...exp,
+      id: `exp-${Date.now()}`,
+      timestamp: new Date().toISOString(),
+      actorRole: state.role,
+    };
+    setState((prev) => ({
+      ...prev,
+      expenses: [entry, ...prev.expenses],
+      auditLogs: appendAudit(
+        prev,
+        'Expense Recorded',
+        `${entry.title} ₹${entry.amount} (${entry.paidBy}${entry.purchaseBillNo ? `, Bill ${entry.purchaseBillNo}` : ''})`
+      ),
+    }));
+  };
+
+  // Simultaneous charge-off from Source Counter & stock-in to Target Counter
+  const approveCounterTransfer = (
+    fromLocationId: string,
+    toLocationId: string,
+    ingredientId: string,
+    qty: number
+  ) => {
+    if (qty <= 0 || fromLocationId === toLocationId) return;
+    const now = new Date().toISOString();
+    const ref = `TRF-${Date.now().toString().slice(-4)}`;
+    const req = new Map<string, number>([[ingredientId, qty]]);
+    const ded = deductIngredientsFEFO(state.batches, req, ref, state.role, fromLocationId);
+    const outEntries = ded.newLedgerEntries.map((l) => ({
+      ...l,
+      type: 'transfer_out' as const,
+      locationId: fromLocationId,
+      note: `Transferred to ${toLocationId}`,
+    }));
+    const newBatch: StockBatch = {
+      id: `b-trf-${Date.now()}`,
+      ingredientId,
+      locationId: toLocationId,
+      batchNo: ref,
+      expiryDate: new Date(Date.now() + 14 * 86400000).toISOString().slice(0, 10),
+      qtyInitial: qty,
+      qtyRemaining: qty,
+      receivedAt: now,
+    };
+    const inEntry: LedgerEntry = {
+      id: `led-tin-${Date.now()}`,
+      timestamp: now,
+      type: 'transfer_in',
+      ingredientId,
+      locationId: toLocationId,
+      batchId: newBatch.id,
+      batchNo: ref,
+      qtyDelta: qty,
+      reference: ref,
+      note: `Received from ${fromLocationId}`,
+      actorRole: state.role,
+    };
+    setState((prev) => ({
+      ...prev,
+      batches: [...ded.updatedBatches, newBatch],
+      ledger: [inEntry, ...outEntries, ...prev.ledger],
+      auditLogs: appendAudit(
+        prev,
+        'Counter Stock Transfer',
+        `${ref}: ${qty} units charged off ${fromLocationId} & stocked in ${toLocationId}`
+      ),
+    }));
+  };
+
+  const closeShift = (countedCash: number) => {
+    setState((prev) => ({
+      ...prev,
+      shift: {
+        ...prev.shift,
+        isOpen: false,
+        closedAt: new Date().toISOString(),
+        countedCash,
+      },
+      auditLogs: appendAudit(
+        prev,
+        'Shift Closed',
+        `Counted cash ₹${countedCash} recorded at shift close`
+      ),
+    }));
+  };
+
+  const reopenShift = (openingCash: number) => {
+    setState((prev) => ({
+      ...prev,
+      shift: {
+        isOpen: true,
+        openedAt: new Date().toISOString(),
+        openingCash,
+      },
+      auditLogs: appendAudit(prev, 'Shift Opened', `New shift opened with float ₹${openingCash}`),
+    }));
+  };
+
+  const updateAppSettings = (settings: AppSettings) => {
+    setState((prev) => ({
+      ...prev,
+      appSettings: settings,
+      auditLogs: appendAudit(
+        prev,
+        'App Settings Updated',
+        `Updated UPI ID (${settings.upiId}) & store details`
+      ),
+    }));
+  };
+
+  const updateStaffUsers = (users: StaffUser[]) => {
+    setState((prev) => ({
+      ...prev,
+      staffUsers: users,
+      auditLogs: appendAudit(
+        prev,
+        'Staff Users Updated',
+        `Updated ${users.length} staff login account(s)`
+      ),
+    }));
+  };
+
+  const resetDemoData = () => {
+    localStorage.removeItem(STORAGE_KEY);
+    clearCart();
+    fetch('/api/reset', { method: 'POST' })
+      .then((r) => r.json())
+      .then((data) => {
+        if (data?.state) {
+          skipNextSync.current = true;
+          setState((prev) => ({ ...prev, ...data.state }));
+        }
+      })
+      .catch(() => {
+        setState(loadInitialState());
+      });
+  };
+
+  const verifyManagerPin = (pin: string) => pin === CART_SETTINGS.managerPin;
+
+  const placeOnlineOrder = (input: {
+    source: OnlineSource;
+    customerName: string;
+    customerPhone: string;
+    customerEmail?: string;
+    deliveryAddress: string;
+    geotagUrl?: string;
+    paidSignal?: string;
+    items: { menuItemId: string; qty: number }[];
+  }): OnlineOrder => {
+    const prefix =
+      input.source === 'Website'
+        ? 'WEB'
+        : input.source === 'Swiggy'
+        ? 'SWG'
+        : 'ZMT';
+    const orderNo = `${prefix}-${401 + state.onlineOrders.length}`;
+
+    let subtotal = 0;
+    let totalGst = 0;
+    const orderItems = input.items
+      .filter((i) => i.qty > 0)
+      .map((i) => {
+        const menu = state.menuItems.find((m) => m.id === i.menuItemId)!;
+        const line = menu.price * i.qty;
+        subtotal += line;
+        totalGst += (line * menu.gstRate) / 100;
+        return {
+          menuItemId: menu.id,
+          name: menu.name,
+          qty: i.qty,
+          price: menu.price,
+        };
+      });
+
+    const totalAmount = Number((subtotal + totalGst).toFixed(2));
+    const paidSignal =
+      input.paidSignal ||
+      (input.source === 'Website'
+        ? 'Razorpay Webhook Paid'
+        : `Prepaid (${input.source})`);
+
+    const created: OnlineOrder = {
+      id: `onl-${Date.now()}`,
+      orderNo,
+      counterId: state.activeCounterId,
+      source: input.source,
+      createdAt: new Date().toISOString(),
+      customerName: input.customerName.trim() || 'Guest',
+      customerPhone: input.customerPhone.replace(/\D/g, ''),
+      customerEmail: input.customerEmail?.trim() || undefined,
+      deliveryAddress: input.deliveryAddress.trim() || 'Self-Pickup / Local',
+      geotagUrl: input.geotagUrl,
+      items: orderItems,
+      totalAmount,
+      paidSignal,
+      status: 'New',
+    };
+
+    setState((prev) => ({
+      ...prev,
+      onlineOrders: [created, ...prev.onlineOrders],
+      auditLogs: appendAudit(
+        prev,
+        'Online Order Received',
+        `${orderNo} from ${input.source} (₹${totalAmount} — ${paidSignal})`
+      ),
+    }));
+    fetch('/api/online-orders', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(created),
+    }).catch(() => {});
+    return created;
+  };
+
+  const confirmOnlineOrderPayment = (
+    orderId: string,
+    method: 'Cash' | 'UPI' = 'Cash'
+  ) => {
+    lastLocalMutationAt.current = Date.now();
+    const paidSignal = `Paid at Counter (${method})`;
+    setState((prev) => {
+      const target = prev.onlineOrders.find((o) => o.id === orderId);
+      return {
+        ...prev,
+        onlineOrders: prev.onlineOrders.map((o) =>
+          o.id === orderId ? { ...o, paidSignal } : o
+        ),
+        auditLogs: target
+          ? appendAudit(
+              prev,
+              'Online Payment Confirmed',
+              `${target.orderNo} payment confirmed via ${method}`
+            )
+          : prev.auditLogs,
+      };
+    });
+    fetch(`/api/online-orders/${encodeURIComponent(orderId)}`, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ paidSignal }),
+    }).catch(() => {});
+  };
+
+  const acceptOnlineOrder = (orderId: string) => {
+    const order = state.onlineOrders.find((o) => o.id === orderId);
+    if (!order || order.status !== 'New') return;
+
+    lastLocalMutationAt.current = Date.now();
+    const billNo = `INV-${1001 + state.bills.length}`;
+    let subtotal = 0;
+    let totalGst = 0;
+    const billItems = order.items.map((oi) => {
+      const menu = state.menuItems.find((m) => m.id === oi.menuItemId);
+      const gstRate = menu?.gstRate ?? 5;
+      const lineTotal = oi.price * oi.qty;
+      subtotal += lineTotal;
+      totalGst += (lineTotal * gstRate) / 100;
+      return {
+        menuItemId: oi.menuItemId,
+        name: oi.name,
+        qty: oi.qty,
+        unitPrice: oi.price,
+        modifiers: [],
+        gstRate,
+        hsnCode: menu?.hsnCode ?? '21069099',
+        lineTotal,
+      };
+    });
+
+    const cgstAmount = Number((totalGst / 2).toFixed(2));
+    const sgstAmount = Number((totalGst / 2).toFixed(2));
+    const grandTotal = Number((subtotal + cgstAmount + sgstAmount).toFixed(2));
+
+    const cleanOrderPhone = (order.customerPhone || '').replace(/\D/g, '');
+    const isGuestOrder =
+      cleanOrderPhone.length < 10 ||
+      cleanOrderPhone === '9800000000' ||
+      /^(guest|online customer)$/i.test((order.customerName || '').trim());
+
+    const bill: Bill = {
+      id: `bill-${Date.now()}`,
+      billNo,
+      counterId: state.activeCounterId,
+      createdAt: new Date().toISOString(),
+      cashierRole: state.role,
+      items: billItems,
+      subtotal: Number(subtotal.toFixed(2)),
+      discountPct: 0,
+      discountAmount: 0,
+      cgstAmount,
+      sgstAmount,
+      grandTotal,
+      payments: [{ mode: order.source, amount: grandTotal, reference: order.orderNo }],
+      customerName: isGuestOrder ? 'Guest' : order.customerName,
+      customerPhone: isGuestOrder ? undefined : order.customerPhone,
+      pointsEarned: isGuestOrder ? 0 : Math.floor(grandTotal / 100),
+      status: 'Paid',
+      synced: true,
+    };
+
+    const requirements = expandCartToRecipeTotals(
+      order.items.map((i) => ({
+        menuItemId: i.menuItemId,
+        qty: i.qty,
+        modifierIds: [],
+      })),
+      state.menuItems,
+      state.modifiers
+    );
+    const dedResult = deductIngredientsFEFO(
+      state.batches,
+      requirements,
+      billNo,
+      state.role
+    );
+
+    setState((prev) => ({
+      ...prev,
+      onlineOrders: prev.onlineOrders.map((o) =>
+        o.id === orderId ? { ...o, status: 'Accepted', billNo } : o
+      ),
+      bills: [bill, ...prev.bills],
+      batches: dedResult.updatedBatches,
+      ledger: [...dedResult.newLedgerEntries, ...prev.ledger],
+      auditLogs: appendAudit(
+        prev,
+        'Online Order Accepted',
+        `${order.orderNo} (${order.source}) accepted → ${billNo} & recipe stock deducted`
+      ),
+    }));
+    fetch(`/api/online-orders/${encodeURIComponent(orderId)}`, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ status: 'Accepted', billNo }),
+    }).catch(() => {});
+  };
+
+  const advanceOnlineOrder = (
+    orderId: string,
+    nextStatus: OnlineOrderStatus
+  ) => {
+    lastLocalMutationAt.current = Date.now();
+    const servedAt = nextStatus === 'Delivered' ? new Date().toISOString() : undefined;
+    setState((prev) => ({
+      ...prev,
+      onlineOrders: prev.onlineOrders.map((o) =>
+        o.id === orderId
+          ? { ...o, status: nextStatus, ...(servedAt ? { servedAt } : {}) }
+          : o
+      ),
+    }));
+    fetch(`/api/online-orders/${encodeURIComponent(orderId)}`, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ status: nextStatus, ...(servedAt ? { servedAt } : {}) }),
+    }).catch(() => {});
+  };
+
+  const rejectOnlineOrder = (orderId: string) => {
+    lastLocalMutationAt.current = Date.now();
+    setState((prev) => {
+      const target = prev.onlineOrders.find((o) => o.id === orderId);
+      return {
+        ...prev,
+        onlineOrders: prev.onlineOrders.map((o) =>
+          o.id === orderId ? { ...o, status: 'Rejected' } : o
+        ),
+        auditLogs: target
+          ? appendAudit(prev, 'Online Order Rejected', `${target.orderNo} rejected`)
+          : prev.auditLogs,
+      };
+    });
+    fetch(`/api/online-orders/${encodeURIComponent(orderId)}`, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ status: 'Rejected' }),
+    }).catch(() => {});
+  };
+
+  const toggleBroadcastMember = (phone: string) => {
+    setState((prev) => ({
+      ...prev,
+      customers: prev.customers.map((c) =>
+        c.phone === phone ? { ...c, inBroadcastGroup: !c.inBroadcastGroup } : c
+      ),
+    }));
+  };
+
+  const addCustomer = (
+    name: string,
+    phone: string,
+    inBroadcastGroup: boolean,
+    email?: string,
+    address?: string
+  ) => {
+    const clean = phone.replace(/\D/g, '');
+    if (clean.length < 10) return;
+    setState((prev) => {
+      const existing = prev.customers.find((c) => c.phone === clean);
+      if (existing) {
+        return {
+          ...prev,
+          customers: prev.customers.map((c) =>
+            c.phone === clean
+              ? {
+                  ...c,
+                  name: name.trim() || c.name,
+                  email: email?.trim() || c.email,
+                  address: address?.trim() || c.address,
+                  inBroadcastGroup,
+                }
+              : c
+          ),
+        };
+      }
+      return {
+        ...prev,
+        customers: [
+          {
+            phone: clean,
+            name: name.trim() || 'Guest Customer',
+            email: email?.trim() || undefined,
+            address: address?.trim() || undefined,
+            points: 0,
+            visitCount: 0,
+            totalSpent: 0,
+            lastVisitAt: new Date().toISOString(),
+            inBroadcastGroup,
+          },
+          ...prev.customers,
+        ],
+      };
+    });
+  };
+
+  return (
+    <PosContext.Provider
+      value={{
+        ...state,
+        dbConnected,
+        cart,
+        discountPct,
+        customerName,
+        customerPhone,
+        redeemPoints,
+        loginStaff,
+        logoutStaff,
+        setRole,
+        setIsOffline,
+        syncOfflineBills,
+        addToCart,
+        updateCartQty,
+        toggleCartModifier,
+        updateCartNote,
+        removeCartLine,
+        clearCart,
+        setDiscountPct,
+        setCustomerName,
+        setCustomerPhone,
+        setRedeemPoints,
+        toggleBroadcastMember,
+        addCustomer,
+        placeOnlineOrder,
+        confirmOnlineOrderPayment,
+        acceptOnlineOrder,
+        advanceOnlineOrder,
+        rejectOnlineOrder,
+        holdCurrentBill,
+        recallHeldBill,
+        deleteHeldBill,
+        confirmBill,
+        voidBill,
+        proposeOrAddMenuItem,
+        approveMenuItem,
+        updateMenuRecipe,
+        addIngredient,
+        createDemand,
+        submitDemand,
+        updateDraftDemand,
+        deleteDemand,
+        approveDemand,
+        rejectDemand,
+        dispatchDemand,
+        receiveDemand,
+        closeDemand,
+        setActiveCounterId,
+        addCounterLocation,
+        addVendor,
+        addExpense,
+        approveCounterTransfer,
+        receiveStockBatch,
+        logWastage,
+        moveExpiredBatchToWastage,
+        setPhysicalCount,
+        closeShift,
+        reopenShift,
+        updateAppSettings,
+        updateStaffUsers,
+        resetDemoData,
+        verifyManagerPin,
+      }}
+    >
+      {children}
+    </PosContext.Provider>
+  );
+};
+
+export function usePos(): PosContextValue {
+  const ctx = useContext(PosContext);
+  if (!ctx) throw new Error('usePos must be used within PosProvider');
+  return ctx;
+}

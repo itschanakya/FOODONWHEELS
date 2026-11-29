@@ -1,0 +1,142 @@
+import React, { useEffect, useState } from 'react';
+import { AppSettingsScreen } from './components/AppSettingsModal';
+import { BillingScreen } from './components/BillingScreen';
+import { BillsScreen } from './components/BillsScreen';
+import { CustomerMobilePortal } from './components/CustomerMobilePortal';
+import { CustomersScreen } from './components/CustomersScreen';
+import { DayEndReportScreen } from './components/DayEndReportScreen';
+import { DemandScreen } from './components/DemandScreen';
+import { LoginScreen } from './components/LoginScreen';
+import { OnlineOrdersScreen } from './components/OnlineOrdersScreen';
+import { RecipesScreen } from './components/RecipesScreen';
+import { StockScreen } from './components/StockScreen';
+import { BottomFooter, TopBar } from './components/TopBar';
+import { PosProvider, usePos } from './store/PosContext';
+import type { ScreenTab } from './types';
+
+const PosShell: React.FC = () => {
+  const { isAuthenticated, role } = usePos();
+  const [activeTab, setActiveTab] = useState<ScreenTab>('billing');
+  const [toast, setToast] = useState<string | null>(null);
+  const [showPortalFromLogin, setShowPortalFromLogin] = useState(false);
+
+  // Manager does not use Billing; default to Online Orders when Manager signs in
+  useEffect(() => {
+    if (isAuthenticated && role === 'Manager' && activeTab === 'billing') {
+      setActiveTab('online');
+    } else if (isAuthenticated && role === 'Warehouse' && activeTab === 'billing') {
+      setActiveTab('demand');
+    }
+  }, [isAuthenticated, role, activeTab]);
+
+  const showToast = (msg: string) => {
+    setToast(msg);
+  };
+
+  useEffect(() => {
+    if (!toast) return;
+    const t = setTimeout(() => setToast(null), 3200);
+    return () => clearTimeout(t);
+  }, [toast]);
+
+  // Global F1-F5 screen shortcuts
+  useEffect(() => {
+    const handler = (e: KeyboardEvent) => {
+      if (e.key === 'F1') {
+        e.preventDefault();
+        setActiveTab('billing');
+      } else if (e.key === 'F2') {
+        e.preventDefault();
+        setActiveTab('bills');
+      } else if (e.key === 'F3') {
+        e.preventDefault();
+        setActiveTab('demand');
+      } else if (e.key === 'F4') {
+        e.preventDefault();
+        setActiveTab('stock');
+      } else if (e.key === 'F5') {
+        e.preventDefault();
+        setActiveTab('reports');
+      } else if (e.key === 'F6') {
+        e.preventDefault();
+        setActiveTab('recipes');
+      } else if (e.key === 'F7') {
+        e.preventDefault();
+        setActiveTab('customers');
+      } else if (e.altKey && (e.key === 'o' || e.key === 'O')) {
+        e.preventDefault();
+        setActiveTab('online');
+      }
+    };
+    window.addEventListener('keydown', handler);
+    return () => window.removeEventListener('keydown', handler);
+  }, []);
+
+  if (!isAuthenticated) {
+    return (
+      <>
+        <LoginScreen
+          onOpenCustomerPortal={() => setShowPortalFromLogin(true)}
+        />
+        {showPortalFromLogin && (
+          <CustomerMobilePortal
+            onClose={() => setShowPortalFromLogin(false)}
+            onOrderPlaced={() => setShowPortalFromLogin(false)}
+          />
+        )}
+      </>
+    );
+  }
+
+  return (
+    <div className={`app-shell ${activeTab === 'billing' ? 'pos-locked' : ''}`}>
+      <TopBar
+        activeTab={activeTab}
+        setActiveTab={setActiveTab}
+        onShowToast={showToast}
+      />
+
+      <main className="main-content">
+        {activeTab === 'billing' && <BillingScreen onShowToast={showToast} />}
+        {activeTab === 'online' && <OnlineOrdersScreen onShowToast={showToast} />}
+        {activeTab === 'bills' && <BillsScreen onShowToast={showToast} />}
+        {activeTab === 'demand' && <DemandScreen onShowToast={showToast} />}
+        {activeTab === 'stock' && <StockScreen onShowToast={showToast} />}
+        {activeTab === 'reports' && (
+          <DayEndReportScreen onShowToast={showToast} />
+        )}
+        {activeTab === 'recipes' && <RecipesScreen onShowToast={showToast} />}
+        {activeTab === 'customers' && <CustomersScreen onShowToast={showToast} />}
+        {activeTab === 'settings' && (role === 'Manager' || role === 'Admin') && (
+          <AppSettingsScreen onShowToast={showToast} />
+        )}
+      </main>
+
+      {toast && <div className="toast no-print">{toast}</div>}
+      <BottomFooter setActiveTab={setActiveTab} onShowToast={showToast} />
+    </div>
+  );
+};
+
+export function App() {
+  const isPortalOnly =
+    typeof window !== 'undefined' &&
+    new URLSearchParams(window.location.search).get('portal') === '1';
+
+  return (
+    <PosProvider>
+      {isPortalOnly ? (
+        <CustomerMobilePortal
+          standalone
+          onOrderPlaced={() => {
+            // Standalone customer portal handles its own live tracker
+          }}
+        />
+      ) : (
+        <PosShell />
+      )}
+    </PosProvider>
+  );
+}
+
+export default App;

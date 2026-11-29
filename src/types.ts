@@ -1,0 +1,292 @@
+export type Role = 'Counter' | 'Warehouse' | 'Manager' | 'Admin';
+
+export interface StaffUser {
+  userId: string;
+  password: string;
+  role: Role;
+  displayName: string;
+  counterId?: string;
+}
+
+export type ScreenTab = 'billing' | 'online' | 'bills' | 'demand' | 'stock' | 'reports' | 'recipes' | 'customers' | 'settings';
+
+export type Unit = 'pcs' | 'g' | 'ml';
+
+export type PaymentMode = 'Cash' | 'UPI' | 'Card' | 'Swiggy' | 'Zomato' | 'Website';
+
+export interface PaymentSplit {
+  mode: PaymentMode;
+  amount: number;
+  reference?: string;
+}
+
+export interface Ingredient {
+  id: string;
+  name: string;
+  unit: Unit;
+  reorderLevel: number;
+  costPerUnit: number; // INR per base unit
+  category: 'Frozen' | 'Bakery' | 'Dairy' | 'Sauces' | 'Veggies' | 'Groceries' | 'Beverages' | 'Packaging';
+}
+
+export interface StockBatch {
+  id: string;
+  ingredientId: string;
+  locationId: string; // e.g. 'counter-a', 'counter-b', 'main-store', 'warehouse'
+  batchNo: string;
+  expiryDate: string; // YYYY-MM-DD
+  qtyInitial: number;
+  qtyRemaining: number;
+  receivedAt: string;
+}
+
+export type LedgerType =
+  | 'opening'
+  | 'received'
+  | 'sold'
+  | 'wastage'
+  | 'void_reversal'
+  | 'transfer_out'
+  | 'transfer_in';
+
+export interface LedgerEntry {
+  id: string;
+  timestamp: string;
+  type: LedgerType;
+  ingredientId: string;
+  locationId?: string;
+  batchId?: string;
+  batchNo?: string;
+  qtyDelta: number; // positive for opening/received/reversal, negative for sold/wastage
+  reference: string; // e.g., Bill #INV-1001 or Wastage #W-01
+  note?: string;
+  actorRole: Role;
+}
+
+export interface RecipeLine {
+  ingredientId: string;
+  qty: number; // in ingredient's base unit
+}
+
+export interface ModifierOption {
+  id: string;
+  name: string;
+  price: number;
+  recipe: RecipeLine[];
+}
+
+export type ApprovalStatus = 'Live' | 'Pending approval';
+
+export interface MenuItem {
+  id: string;
+  name: string;
+  category: 'Burgers' | 'Fries & Sides' | 'Wraps' | 'Paninis' | 'Sandwiches' | 'Momos' | 'Biryani' | 'Beverages' | 'Combos';
+  price: number;
+  gstRate: number; // e.g. 5 for 5% GST (2.5% CGST + 2.5% SGST)
+  hsnCode: string;
+  status: ApprovalStatus;
+  proposedBy?: Role;
+  recipe: RecipeLine[];
+  availableModifiers: string[]; // modifier IDs
+  isVeg: boolean;
+  image?: string;
+  tag?: "Today's Special" | 'Offer';
+  offerText?: string;
+  color?: string;
+}
+
+export interface CartItem {
+  lineId: string;
+  menuItemId: string;
+  qty: number;
+  modifierIds: string[];
+  note?: string;
+}
+
+export interface HeldBill {
+  id: string;
+  label: string;
+  createdAt: string;
+  items: CartItem[];
+  discountPct: number;
+  customerName?: string;
+  customerPhone?: string;
+}
+
+export interface Bill {
+  id: string;
+  billNo: string;
+  counterId?: string;
+  createdAt: string;
+  cashierRole: Role;
+  items: {
+    menuItemId: string;
+    name: string;
+    qty: number;
+    unitPrice: number;
+    modifiers: { id: string; name: string; price: number }[];
+    gstRate: number;
+    hsnCode: string;
+    lineTotal: number;
+    note?: string;
+  }[];
+  subtotal: number;
+  discountPct: number;
+  discountAmount: number;
+  cgstAmount: number;
+  sgstAmount: number;
+  grandTotal: number;
+  payments: PaymentSplit[];
+  customerName?: string;
+  customerPhone?: string;
+  pointsEarned?: number;
+  pointsRedeemed?: number;
+  status: 'Paid' | 'Voided';
+  voidReason?: string;
+  synced: boolean; // false when created while offline
+}
+
+export interface WastageLog {
+  id: string;
+  timestamp: string;
+  ingredientId: string;
+  batchId?: string;
+  batchNo?: string;
+  qty: number;
+  reason: 'Expired' | 'Damaged' | 'Freezer Thaw' | 'Spillage' | 'Quality Reject';
+  note?: string;
+  actorRole: Role;
+}
+
+export interface AuditLog {
+  id: string;
+  timestamp: string;
+  actorRole: Role;
+  action: string;
+  details: string;
+}
+
+export type DemandStatus =
+  | 'Draft'
+  | 'Requested'
+  | 'Approved'
+  | 'Rejected'
+  | 'Dispatched'
+  | 'Received'
+  | 'Closed';
+
+export interface DemandLine {
+  ingredientId: string;
+  ingredientName: string;
+  unit: Unit;
+  demandedQty: number;
+  approvedQty?: number;
+  dispatchedQty?: number;
+  receivedQty?: number;
+  batchNo?: string;
+  expiryDate?: string;
+  note?: string;
+}
+
+export interface DemandOrder {
+  id: string;
+  demandNo: string;
+  createdAt: string;
+  createdBy: Role;
+  fromLocationId: string; // requesting counter, e.g. 'counter-a'
+  supplySourceId: string; // 'main-store' | 'warehouse' | 'counter-b' | 'vendor-...'
+  status: DemandStatus;
+  lines: DemandLine[];
+  managerNote?: string;
+  rejectReason?: string;
+}
+
+export interface StoreLocation {
+  id: string;
+  name: string;
+  type: 'Counter' | 'MainStore' | 'Warehouse';
+}
+
+export interface Vendor {
+  id: string;
+  name: string;
+  phone: string;
+  category: string;
+}
+
+export interface ExpenseEntry {
+  id: string;
+  timestamp: string;
+  counterId: string;
+  title: string;
+  amount: number;
+  purchaseBillNo?: string;
+  billImage?: string;
+  paidBy: 'Cash Drawer' | 'Self Paid';
+  note?: string;
+  actorRole: Role;
+}
+
+export type OnlineSource = 'Website' | 'Swiggy' | 'Zomato';
+
+export type OnlineOrderStatus =
+  | 'New'
+  | 'Accepted'
+  | 'Preparing'
+  | 'Ready'
+  | 'Dispatched'
+  | 'Delivered'
+  | 'Rejected';
+
+export interface OnlineOrder {
+  id: string;
+  orderNo: string;
+  counterId?: string;
+  source: OnlineSource;
+  createdAt: string;
+  customerName: string;
+  customerPhone: string;
+  customerEmail?: string;
+  deliveryAddress: string;
+  geotagUrl?: string;
+  items: { menuItemId: string; name: string; qty: number; price: number }[];
+  totalAmount: number;
+  paidSignal: string; // e.g. 'Razorpay Webhook Paid' | 'Aggregator Prepaid'
+  status: OnlineOrderStatus;
+  billNo?: string; // linked Bill once accepted & stock deducted
+  servedAt?: string; // ISO timestamp when marked Delivered / Served
+}
+
+export interface CustomerProfile {
+  phone: string;
+  name: string;
+  email?: string;
+  address?: string;
+  points: number;
+  visitCount: number;
+  totalSpent: number;
+  lastVisitAt: string;
+  inBroadcastGroup: boolean;
+}
+
+export interface AppSettings {
+  cartName: string;
+  address: string;
+  gstin: string;
+  fssai: string;
+  upiId: string;
+  payeeName: string;
+  maxCounterDiscountPct: number;
+  ownerName?: string;
+  ownerEmail?: string;
+  autoReportTime?: string; // e.g. '08:00'
+  autoReportEnabled?: boolean;
+}
+
+export interface ShiftState {
+  isOpen: boolean;
+  openedAt: string;
+  openingCash: number;
+  closedAt?: string;
+  countedCash?: number;
+}

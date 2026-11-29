@@ -1,0 +1,1075 @@
+import React, { useEffect, useMemo, useRef, useState } from 'react';
+import {
+  AlertCircle,
+  Check,
+  Clock,
+  CreditCard,
+  Info,
+  Lock,
+  Minus,
+  MoreHorizontal,
+  Pause,
+  Play,
+  Plus,
+  Search,
+  ShoppingBag,
+  SlidersHorizontal,
+  Smartphone,
+  Trash2,
+  User,
+  Utensils,
+  X,
+} from 'lucide-react';
+import { CART_SETTINGS } from '../data/seed';
+import { usePos } from '../store/PosContext';
+import type { Bill, MenuItem, PaymentSplit } from '../types';
+import { formatCurrency, getUsableStock } from '../utils/inventory';
+import { PaymentModal } from './PaymentModal';
+import { ReceiptModal } from './ReceiptModal';
+
+interface BillingScreenProps {
+  onShowToast: (msg: string) => void;
+}
+
+type CategoryFilter = 'All' | "Today's Special" | 'Offers' | MenuItem['category'];
+type OrderType = 'Takeout' | 'Dine-In' | 'Delivery';
+
+const CATEGORIES: { label: CategoryFilter; tint: string }[] = [
+  { label: 'All', tint: '#e0f2fe' },
+  { label: "Today's Special", tint: '#fef3c7' },
+  { label: 'Offers', tint: '#ffe4e6' },
+  { label: 'Burgers', tint: '#ede9fe' },
+  { label: 'Fries & Sides', tint: '#dcfce7' },
+  { label: 'Wraps', tint: '#e0e7ff' },
+  { label: 'Paninis', tint: '#fce7f3' },
+  { label: 'Sandwiches', tint: '#f3e8ff' },
+  { label: 'Momos', tint: '#ffedd5' },
+  { label: 'Biryani', tint: '#fef9c3' },
+  { label: 'Beverages', tint: '#cffafe' },
+  { label: 'Combos', tint: '#f1f5f9' },
+];
+
+export const BillingScreen: React.FC<BillingScreenProps> = ({ onShowToast }) => {
+  const {
+    role,
+    activeCounterId,
+    menuItems,
+    modifiers,
+    ingredients,
+    batches,
+    cart,
+    discountPct,
+    customerName,
+    customerPhone,
+    redeemPoints,
+    customers,
+    heldBills,
+    addToCart,
+    updateCartQty,
+    toggleCartModifier,
+    updateCartNote,
+    clearCart,
+    setDiscountPct,
+    setCustomerName,
+    setCustomerPhone,
+    setRedeemPoints,
+    holdCurrentBill,
+    recallHeldBill,
+    deleteHeldBill,
+    confirmBill,
+    verifyManagerPin,
+  } = usePos();
+
+  const [selectedCategory, setSelectedCategory] = useState<CategoryFilter>('All');
+  const [search, setSearch] = useState('');
+  const [orderType, setOrderType] = useState<OrderType>('Takeout');
+  const [showCustomerBar, setShowCustomerBar] = useState(false);
+  const [showDiscountBar, setShowDiscountBar] = useState(false);
+  const [showPayModal, setShowPayModal] = useState(false);
+  const [showHoldDrawer, setShowHoldDrawer] = useState(false);
+  const [customizingLineId, setCustomizingLineId] = useState<string | null>(null);
+  const [customTab, setCustomTab] = useState<'customization' | 'details'>('customization');
+  const [pinModalOpen, setPinModalOpen] = useState(false);
+  const [pendingDiscount, setPendingDiscount] = useState<number>(0);
+  const [pinInput, setPinInput] = useState('');
+  const [pinError, setPinError] = useState('');
+  const [lastReceipt, setLastReceipt] = useState<{
+    bill: Bill;
+    shortfalls: { name: string; missingQty: number; unit: string }[];
+  } | null>(null);
+
+  const searchRef = useRef<HTMLInputElement>(null);
+
+  const liveItems = useMemo(
+    () => menuItems.filter((m) => m.status === 'Live'),
+    [menuItems]
+  );
+
+  const filteredItems = useMemo(() => {
+    return liveItems.filter((item) => {
+      const catOk =
+        selectedCategory === 'All' ||
+        (selectedCategory === "Today's Special" && item.tag === "Today's Special") ||
+        (selectedCategory === 'Offers' && item.tag === 'Offer') ||
+        item.category === selectedCategory;
+      const searchOk = item.name.toLowerCase().includes(search.toLowerCase());
+      return catOk && searchOk;
+    });
+  }, [liveItems, selectedCategory, search]);
+
+  // Calculate live bill totals
+  const totals = useMemo(() => {
+    let subtotal = 0;
+    const enriched = cart.map((c) => {
+      const menu = menuItems.find((m) => m.id === c.menuItemId)!;
+      const mods = c.modifierIds
+        .map((id) => modifiers.find((m) => m.id === id))
+        .filter((m): m is NonNullable<typeof m> => Boolean(m));
+      const unitWithMods =
+        menu.price + mods.reduce((s, m) => s + m.price, 0);
+      const lineTotal = unitWithMods * c.qty;
+      subtotal += lineTotal;
+      return { cartItem: c, menu, mods, unitWithMods, lineTotal };
+    });
+
+    const discountAmount = Number(((subtotal * discountPct) / 100).toFixed(2));
+    const factor = subtotal > 0 ? (subtotal - discountAmount) / subtotal : 1;
+    let totalGst = 0;
+    for (const row of enriched) {
+      totalGst += (row.lineTotal * factor * row.menu.gstRate) / 100;
+    }
+    const cgst = Number((totalGst / 2).toFixed(2));
+    const sgst = Number((totalGst / 2).toFixed(2));
+    const beforePts = subtotal - discountAmount + cgst + sgst;
+    const ptsApplied = Math.max(0, Math.min(redeemPoints, Math.floor(beforePts)));
+    const grandTotal = Number(Math.max(0, beforePts - ptsApplied).toFixed(2));
+    const totalQty = cart.reduce((s, c) => s + c.qty, 0);
+
+    return { enriched, subtotal, discountAmount, cgst, sgst, ptsApplied, grandTotal, totalQty };
+  }, [cart, menuItems, modifiers, discountPct, redeemPoints]);
+
+  const customizingRow = useMemo(
+    () => totals.enriched.find((r) => r.cartItem.lineId === customizingLineId) ?? null,
+    [totals.enriched, customizingLineId]
+  );
+
+  const cleanPhone = customerPhone.replace(/\D/g, '');
+  const matchedCustomer = useMemo(
+    () =>
+      cleanPhone.length >= 10
+        ? customers.find((c) => c.phone === cleanPhone)
+        : undefined,
+    [customers, cleanPhone]
+  );
+
+  const nameSuggestions = useMemo(() => {
+    const q = customerName.trim().toLowerCase();
+    if (matchedCustomer || q.length < 2) return [];
+    return customers
+      .filter((c) => c.name.toLowerCase().includes(q))
+      .slice(0, 3);
+  }, [customers, customerName, matchedCustomer]);
+
+  // Check how many portions of a menu item can be made from current usable stock
+  const getMaxServings = (item: MenuItem): number => {
+    if (item.recipe.length === 0) return 99;
+    let min = Infinity;
+    for (const line of item.recipe) {
+      const avail = getUsableStock(batches, line.ingredientId, activeCounterId);
+      min = Math.min(min, Math.floor(avail / line.qty));
+    }
+    return min === Infinity ? 0 : min;
+  };
+
+  const handleConfirmPayment = (payments: PaymentSplit[]) => {
+    const result = confirmBill(payments);
+    setShowPayModal(false);
+    setCustomizingLineId(null);
+    const mappedShortfalls = result.shortfalls.map((s) => {
+      const ing = ingredients.find((i) => i.id === s.ingredientId);
+      return {
+        name: ing?.name ?? s.ingredientId,
+        missingQty: s.missingQty,
+        unit: ing?.unit ?? '',
+      };
+    });
+    setLastReceipt({ bill: result.bill, shortfalls: mappedShortfalls });
+    onShowToast(
+      `Bill ${result.bill.billNo} confirmed — recipe ingredients deducted (FEFO)`
+    );
+  };
+
+  // Keyboard shortcuts: F4 Cash, F5 Card, F6 UPI, F8 Hold, F9 Recall, F10 Split/QR, Esc Close, Alt+1..9 Quick-add
+  useEffect(() => {
+    const handler = (e: KeyboardEvent) => {
+      const anyModalOpen =
+        showPayModal || showHoldDrawer || pinModalOpen || Boolean(lastReceipt) || Boolean(customizingLineId);
+
+      if (e.key === 'F4' && !anyModalOpen && cart.length > 0) {
+        e.preventDefault();
+        handleConfirmPayment([{ mode: 'Cash', amount: totals.grandTotal }]);
+      } else if (e.key === 'F5' && !anyModalOpen && cart.length > 0) {
+        e.preventDefault();
+        handleConfirmPayment([{ mode: 'Card', amount: totals.grandTotal, reference: 'Card' }]);
+      } else if (e.key === 'F6' && !anyModalOpen && cart.length > 0) {
+        e.preventDefault();
+        handleConfirmPayment([{ mode: 'UPI', amount: totals.grandTotal, reference: 'UPI' }]);
+      } else if (e.key === 'F8') {
+        e.preventDefault();
+        if (cart.length > 0) {
+          holdCurrentBill();
+          onShowToast('Bill placed on Hold (F9 to recall)');
+        }
+      } else if (e.key === 'F9') {
+        e.preventDefault();
+        setShowHoldDrawer((v) => !v);
+      } else if (e.key === 'F10') {
+        e.preventDefault();
+        if (cart.length > 0) setShowPayModal(true);
+      } else if (e.key === 'Escape') {
+        if (customizingLineId) setCustomizingLineId(null);
+        else if (showPayModal) setShowPayModal(false);
+        else if (showHoldDrawer) setShowHoldDrawer(false);
+        else if (pinModalOpen) setPinModalOpen(false);
+        else if (lastReceipt) setLastReceipt(null);
+      } else if (e.altKey && e.key >= '1' && e.key <= '9') {
+        e.preventDefault();
+        const idx = parseInt(e.key, 10) - 1;
+        const target = liveItems[idx];
+        if (target) {
+          addToCart(target.id);
+        }
+      }
+    };
+    window.addEventListener('keydown', handler);
+    return () => window.removeEventListener('keydown', handler);
+  });
+
+  const handleDiscountChange = (nextPct: number) => {
+    const clamped = Math.max(0, Math.min(50, nextPct));
+    if (
+      role === 'Counter' &&
+      clamped > CART_SETTINGS.maxCounterDiscountPct
+    ) {
+      setPendingDiscount(clamped);
+      setPinInput('');
+      setPinError('');
+      setPinModalOpen(true);
+    } else {
+      setDiscountPct(clamped);
+    }
+  };
+
+  const openItemCustomization = (lineId: string) => {
+    setCustomTab('customization');
+    setCustomizingLineId(lineId);
+  };
+
+  return (
+    <div className="pos-zoho-grid">
+      {/* Left Vertical Category Rail */}
+      <nav className="pos-cat-rail" aria-label="Menu categories">
+        {CATEGORIES.map(({ label, tint }) => {
+          const active = selectedCategory === label;
+          return (
+            <button
+              key={label}
+              type="button"
+              className={`cat-rail-card ${active ? 'active' : ''}`}
+              style={{ '--cat-tint': tint } as React.CSSProperties}
+              onClick={() => setSelectedCategory(label)}
+            >
+              <span className="cat-rail-label">{label}</span>
+            </button>
+          );
+        })}
+      </nav>
+
+      {/* Center Menu Catalog */}
+      <section className="pos-catalog">
+        <div className="catalog-toolbar-zoho">
+          <div className="search-box zoho-search">
+            <Search size={16} />
+            <input
+              ref={searchRef}
+              type="text"
+              placeholder="Search by items... (Alt+1..9 for quick add)"
+              value={search}
+              onChange={(e) => setSearch(e.target.value)}
+            />
+            {search && (
+              <button
+                type="button"
+                className="icon-btn"
+                onClick={() => setSearch('')}
+                aria-label="Clear search"
+              >
+                <X size={14} />
+              </button>
+            )}
+          </div>
+          <span className="catalog-count-pill">
+            {filteredItems.length} items
+          </span>
+        </div>
+
+        <div className="menu-tiles">
+          {filteredItems.map((item) => {
+            const maxServings = getMaxServings(item);
+            const isLow = maxServings > 0 && maxServings <= 5;
+            const isOut = maxServings <= 0;
+            const inCartQty = cart
+              .filter((c) => c.menuItemId === item.id)
+              .reduce((s, c) => s + c.qty, 0);
+
+            return (
+              <button
+                key={item.id}
+                type="button"
+                className={`menu-tile ${isOut ? 'tile-warn' : ''} ${
+                  inCartQty > 0 ? 'tile-in-cart' : ''
+                }`}
+                onClick={() => {
+                  const res = addToCart(item.id);
+                  if (!res.ok && res.error) onShowToast(res.error);
+                }}
+              >
+                <div className="tile-photo-wrap">
+                  {item.image ? (
+                    <img
+                      src={item.image}
+                      alt={item.name}
+                      className="tile-photo"
+                      loading="lazy"
+                      onError={(e) => {
+                        (e.currentTarget as HTMLImageElement).style.display = 'none';
+                      }}
+                    />
+                  ) : null}
+                  {inCartQty > 0 && (
+                    <span className="tile-qty-badge">{inCartQty}</span>
+                  )}
+                  {item.tag && (
+                    <span
+                      className={`tile-promo-tag ${
+                        item.tag === "Today's Special" ? 'special' : 'offer'
+                      }`}
+                    >
+                      {item.tag === "Today's Special"
+                        ? item.offerText || 'Best Seller'
+                        : item.offerText || 'Offer'}
+                    </span>
+                  )}
+                </div>
+                <div className="tile-body">
+                  <div className="tile-title-row">
+                    <span
+                      className={`fssai-mark ${item.isVeg ? 'veg' : 'nonveg'}`}
+                      title={item.isVeg ? 'Veg' : 'Non-Veg'}
+                    />
+                    <div className="tile-name">{item.name}</div>
+                  </div>
+                  <div className="tile-bottom">
+                    <span className="tile-price">{formatCurrency(item.price)}</span>
+                    <span className={`tile-stock ${isOut ? 'out' : isLow ? 'low' : 'ok'}`}>
+                      {isOut ? 'Out of stock' : `In-Stock: ${maxServings}`}
+                    </span>
+                  </div>
+                </div>
+              </button>
+            );
+          })}
+        </div>
+      </section>
+
+      {/* Right Live Bill Panel */}
+      <aside className="pos-bill zoho-bill">
+        {/* Zoho-style Top Action Strip */}
+        <div className="zoho-bill-topbar">
+          <div className="order-type-select-wrap">
+            <ShoppingBag size={15} className="order-type-icon" />
+            <select
+              className="order-type-select"
+              value={orderType}
+              onChange={(e) => setOrderType(e.target.value as OrderType)}
+              aria-label="Order Type"
+            >
+              <option value="Takeout">Takeout</option>
+              <option value="Dine-In">Dine-In</option>
+              <option value="Delivery">Delivery</option>
+            </select>
+          </div>
+
+          <div className="zoho-topbar-actions">
+            <button
+              type="button"
+              className="zoho-top-action-btn"
+              disabled={cart.length === 0}
+              onClick={() => {
+                holdCurrentBill();
+                onShowToast('Bill held (F9 to recall)');
+              }}
+              title="Hold current bill (F8)"
+            >
+              <Pause size={16} />
+              <span>Hold</span>
+            </button>
+
+            <button
+              type="button"
+              className="zoho-top-action-btn"
+              onClick={() => setShowHoldDrawer(true)}
+              title="Recall held bill (F9)"
+            >
+              <Clock size={16} />
+              <span>Recall ({heldBills.length})</span>
+            </button>
+
+            <button
+              type="button"
+              className={`zoho-top-action-btn ${
+                showCustomerBar || customerPhone || customerName ? 'active' : ''
+              }`}
+              onClick={() => setShowCustomerBar((v) => !v)}
+              title="Customer & Loyalty"
+            >
+              <User size={16} />
+              <span>{matchedCustomer ? matchedCustomer.name.split(' ')[0] : 'Customer'}</span>
+            </button>
+
+            <button
+              type="button"
+              className="zoho-top-action-btn danger"
+              disabled={cart.length === 0}
+              onClick={() => {
+                clearCart();
+                setCustomizingLineId(null);
+              }}
+              title="Clear cart"
+            >
+              <Trash2 size={16} />
+              <span>Clear</span>
+            </button>
+          </div>
+        </div>
+
+        {/* Collapsible Customer & Loyalty Bar */}
+        {(showCustomerBar || matchedCustomer) && (
+          <div className="bill-customer-top">
+            <div className="bill-customer-inputs">
+              <label className="mini-field">
+                <span>Mobile / WhatsApp</span>
+                <input
+                  type="tel"
+                  className="input input-sm"
+                  placeholder="10-digit mobile"
+                  value={customerPhone}
+                  onChange={(e) => {
+                    const val = e.target.value;
+                    setCustomerPhone(val);
+                    setRedeemPoints(0);
+                    const clean = val.replace(/\D/g, '');
+                    const found = customers.find((c) => c.phone === clean);
+                    if (found) {
+                      setCustomerName(found.name);
+                    }
+                  }}
+                />
+              </label>
+              <label className="mini-field">
+                <span>Customer Name</span>
+                <input
+                  type="text"
+                  className="input input-sm"
+                  placeholder="Customer name"
+                  value={customerName}
+                  onChange={(e) => setCustomerName(e.target.value)}
+                />
+              </label>
+            </div>
+
+            {nameSuggestions.length > 0 && (
+              <div className="cust-suggest-row">
+                {nameSuggestions.map((c) => (
+                  <button
+                    key={c.phone}
+                    type="button"
+                    className="cust-suggest-chip"
+                    onClick={() => {
+                      setCustomerName(c.name);
+                      setCustomerPhone(c.phone);
+                      setRedeemPoints(0);
+                      onShowToast(`Recognized ${c.name} (${c.points} pts)`);
+                    }}
+                  >
+                    ✓ {c.name} • {c.phone} ({c.points} pts)
+                  </button>
+                ))}
+              </div>
+            )}
+
+            {matchedCustomer && (
+              <div className="loyalty-bar">
+                <span>
+                  ✓ <strong>{matchedCustomer.name}</strong> •{' '}
+                  {matchedCustomer.visitCount} visits •{' '}
+                  <strong>{matchedCustomer.points} pts</strong>
+                </span>
+                {matchedCustomer.points > 0 && (
+                  <button
+                    type="button"
+                    className={`btn btn-sm ${
+                      redeemPoints > 0 ? 'btn-success' : 'btn-secondary'
+                    }`}
+                    onClick={() =>
+                      setRedeemPoints(
+                        redeemPoints > 0 ? 0 : matchedCustomer.points
+                      )
+                    }
+                  >
+                    {redeemPoints > 0
+                      ? `Redeemed -₹${totals.ptsApplied}`
+                      : `Redeem ${matchedCustomer.points} pts`}
+                  </button>
+                )}
+              </div>
+            )}
+          </div>
+        )}
+
+        {/* Cart Line Items */}
+        <div className="zoho-bill-lines">
+          {totals.enriched.length === 0 ? (
+            <div className="empty-bill">
+              <Utensils size={28} style={{ opacity: 0.35, marginBottom: 8 }} />
+              <p>Tap any menu item or press Alt+1…9 to start billing.</p>
+              <p className="muted">
+                Tap a cart item anytime to add modifiers or kitchen notes.
+              </p>
+            </div>
+          ) : (
+            totals.enriched.map(({ cartItem, menu, mods, lineTotal }) => {
+              const isSelected = customizingLineId === cartItem.lineId;
+              return (
+                <div
+                  key={cartItem.lineId}
+                  className={`zoho-cart-row ${isSelected ? 'selected' : ''}`}
+                  onClick={() => openItemCustomization(cartItem.lineId)}
+                >
+                  <div className="zoho-cart-info">
+                    <div className="zoho-cart-title">
+                      <span
+                        className={`fssai-mark ${menu.isVeg ? 'veg' : 'nonveg'}`}
+                      />
+                      <span>{menu.name}</span>
+                    </div>
+                    {mods.map((m) => (
+                      <div key={m.id} className="zoho-cart-addon">
+                        + {m.name} ({formatCurrency(m.price)})
+                      </div>
+                    ))}
+                    {cartItem.note && (
+                      <div className="zoho-cart-note">Note: {cartItem.note}</div>
+                    )}
+                    {mods.length === 0 && !cartItem.note && menu.availableModifiers.length > 0 && (
+                      <div className="zoho-cart-hint">
+                        <SlidersHorizontal size={11} /> Tap to customize
+                      </div>
+                    )}
+                  </div>
+
+                  <div
+                    className="zoho-qty-stepper"
+                    onClick={(e) => e.stopPropagation()}
+                  >
+                    <button
+                      type="button"
+                      onClick={() => updateCartQty(cartItem.lineId, -1)}
+                      aria-label="Decrease"
+                    >
+                      <Minus size={13} />
+                    </button>
+                    <span>{cartItem.qty}</span>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const res = updateCartQty(cartItem.lineId, 1);
+                        if (!res.ok && res.error) onShowToast(res.error);
+                      }}
+                      aria-label="Increase"
+                    >
+                      <Plus size={13} />
+                    </button>
+                  </div>
+
+                  <div className="zoho-cart-amt">
+                    {formatCurrency(lineTotal)}
+                  </div>
+                </div>
+              );
+            })
+          )}
+        </div>
+
+        {/* Zoho-style Summary & Quick-Pay Footer */}
+        <div className="zoho-bill-footer">
+          <div className="zoho-footer-toggles">
+            <button
+              type="button"
+              className={`zoho-mini-toggle ${showDiscountBar || discountPct > 0 ? 'active' : ''}`}
+              onClick={() => setShowDiscountBar((v) => !v)}
+            >
+              {role === 'Counter' && <Lock size={11} />}
+              Discount {discountPct > 0 ? `(${discountPct}%)` : ''}
+            </button>
+            <span className="muted" style={{ fontSize: 12 }}>
+              Subtotal {formatCurrency(totals.subtotal)} • GST {formatCurrency(totals.cgst + totals.sgst)}
+            </span>
+          </div>
+
+          {showDiscountBar && (
+            <div className="bill-discount-bar" style={{ paddingBottom: 4 }}>
+              <span className="mini-field-inline">
+                Discount %{' '}
+                {role === 'Counter' && (
+                  <Lock size={11} className="inline-icon" />
+                )}
+              </span>
+              <div className="disc-row" style={{ flex: 1 }}>
+                {[0, 5, 10, 15].map((pct) => (
+                  <button
+                    key={pct}
+                    type="button"
+                    className={`disc-btn ${discountPct === pct ? 'active' : ''}`}
+                    onClick={() => handleDiscountChange(pct)}
+                  >
+                    {pct}%
+                  </button>
+                ))}
+              </div>
+            </div>
+          )}
+
+          {(totals.discountAmount > 0 || totals.ptsApplied > 0) && (
+            <div className="zoho-deductions">
+              {totals.discountAmount > 0 && (
+                <span className="text-amber">
+                  Discount ({discountPct}%): -{formatCurrency(totals.discountAmount)}
+                </span>
+              )}
+              {totals.ptsApplied > 0 && (
+                <span className="text-green">
+                  Points: -{formatCurrency(totals.ptsApplied)}
+                </span>
+              )}
+            </div>
+          )}
+
+          <div className="zoho-total-row">
+            <div className="zoho-total-label">
+              <strong>Total</strong>
+              <span className="muted">(Items: {totals.totalQty})</span>
+            </div>
+            <div className="zoho-total-amount">
+              {formatCurrency(totals.grandTotal)}
+            </div>
+          </div>
+
+          <button
+            type="button"
+            className="zoho-pay-primary"
+            disabled={cart.length === 0}
+            onClick={() =>
+              handleConfirmPayment([{ mode: 'Cash', amount: totals.grandTotal }])
+            }
+          >
+            Cash <span className="zoho-kbd">[F4]</span>
+          </button>
+
+          <div className="zoho-pay-secondary-row">
+            <button
+              type="button"
+              className="zoho-pay-secondary"
+              disabled={cart.length === 0}
+              onClick={() =>
+                handleConfirmPayment([
+                  { mode: 'Card', amount: totals.grandTotal, reference: 'Card' },
+                ])
+              }
+            >
+              <CreditCard size={14} />
+              <span>Card [F5]</span>
+            </button>
+            <button
+              type="button"
+              className="zoho-pay-secondary"
+              disabled={cart.length === 0}
+              onClick={() =>
+                handleConfirmPayment([
+                  { mode: 'UPI', amount: totals.grandTotal, reference: 'UPI' },
+                ])
+              }
+            >
+              <Smartphone size={14} />
+              <span>UPI [F6]</span>
+            </button>
+            <button
+              type="button"
+              className="zoho-pay-secondary"
+              disabled={cart.length === 0}
+              onClick={() => setShowPayModal(true)}
+            >
+              <MoreHorizontal size={14} />
+              <span>Split / QR [F10]</span>
+            </button>
+          </div>
+        </div>
+      </aside>
+
+      {/* Zoho-style Item Customization Modal */}
+      {customizingRow && (
+        <div
+          className="modal-backdrop"
+          onClick={() => setCustomizingLineId(null)}
+        >
+          <div
+            className="modal-card zoho-custom-modal"
+            onClick={(e) => e.stopPropagation()}
+          >
+            {/* Modal Header */}
+            <div className="zoho-custom-header">
+              <div className="zoho-custom-item-meta">
+                {customizingRow.menu.image && (
+                  <img
+                    src={customizingRow.menu.image}
+                    alt={customizingRow.menu.name}
+                    className="zoho-custom-thumb"
+                  />
+                )}
+                <div>
+                  <h3 className="zoho-custom-title">{customizingRow.menu.name}</h3>
+                  <div className="zoho-custom-sub">
+                    <span
+                      className={`fssai-mark ${
+                        customizingRow.menu.isVeg ? 'veg' : 'nonveg'
+                      }`}
+                    />
+                    <span>{formatCurrency(customizingRow.menu.price)}</span>
+                    <span>•</span>
+                    <span>
+                      In-Stock:{' '}
+                      <strong style={{ color: '#059669' }}>
+                        {getMaxServings(customizingRow.menu)} pcs
+                      </strong>
+                    </span>
+                  </div>
+                </div>
+              </div>
+
+              <div className="zoho-qty-stepper lg">
+                <button
+                  type="button"
+                  onClick={() => {
+                    const nextQty = customizingRow.cartItem.qty - 1;
+                    updateCartQty(customizingRow.cartItem.lineId, -1);
+                    if (nextQty <= 0) setCustomizingLineId(null);
+                  }}
+                  aria-label="Decrease quantity"
+                >
+                  <Minus size={15} />
+                </button>
+                <span>{customizingRow.cartItem.qty}</span>
+                <button
+                  type="button"
+                  onClick={() => {
+                    const res = updateCartQty(customizingRow.cartItem.lineId, 1);
+                    if (!res.ok && res.error) onShowToast(res.error);
+                  }}
+                  aria-label="Increase quantity"
+                >
+                  <Plus size={15} />
+                </button>
+              </div>
+            </div>
+
+            {/* Modal Tabs */}
+            <div className="zoho-custom-tabs">
+              <button
+                type="button"
+                className={`zoho-custom-tab ${
+                  customTab === 'customization' ? 'active' : ''
+                }`}
+                onClick={() => setCustomTab('customization')}
+              >
+                <SlidersHorizontal size={14} />
+                <span>Customization</span>
+              </button>
+              <button
+                type="button"
+                className={`zoho-custom-tab ${
+                  customTab === 'details' ? 'active' : ''
+                }`}
+                onClick={() => setCustomTab('details')}
+              >
+                <Info size={14} />
+                <span>Details</span>
+              </button>
+            </div>
+
+            {/* Modal Body */}
+            <div className="zoho-custom-body">
+              {customTab === 'customization' ? (
+                <>
+                  {customizingRow.menu.availableModifiers.length > 0 && (
+                    <div className="zoho-mod-section">
+                      <div className="zoho-mod-heading">
+                        <strong>Add-ons & Extras</strong>
+                        <span className="muted">Optional</span>
+                      </div>
+                      <div className="zoho-mod-grid">
+                        {customizingRow.menu.availableModifiers.map((modId) => {
+                          const mod = modifiers.find((m) => m.id === modId);
+                          if (!mod) return null;
+                          const active =
+                            customizingRow.cartItem.modifierIds.includes(modId);
+                          return (
+                            <button
+                              key={modId}
+                              type="button"
+                              className={`zoho-mod-card ${active ? 'active' : ''}`}
+                              onClick={() => {
+                                const res = toggleCartModifier(
+                                  customizingRow.cartItem.lineId,
+                                  modId
+                                );
+                                if (!res.ok && res.error) onShowToast(res.error);
+                              }}
+                            >
+                              <div className="zoho-mod-name">
+                                <span
+                                  className={`fssai-mark ${
+                                    customizingRow.menu.isVeg ? 'veg' : 'nonveg'
+                                  }`}
+                                />
+                                <span>{mod.name}</span>
+                              </div>
+                              <div className="zoho-mod-price">
+                                + {formatCurrency(mod.price)}
+                              </div>
+                              {active && (
+                                <span className="zoho-mod-check">
+                                  <Check size={11} strokeWidth={3} />
+                                </span>
+                              )}
+                            </button>
+                          );
+                        })}
+                      </div>
+                    </div>
+                  )}
+
+                  <div className="zoho-mod-section">
+                    <div className="zoho-mod-heading">
+                      <strong>Kitchen Note</strong>
+                      <span className="muted">Optional</span>
+                    </div>
+                    <div style={{ display: 'flex', gap: 8 }}>
+                      <input
+                        type="text"
+                        className="input"
+                        placeholder="e.g. Less spicy, extra crispy, no onion..."
+                        value={customizingRow.cartItem.note || ''}
+                        onChange={(e) =>
+                          updateCartNote(
+                            customizingRow.cartItem.lineId,
+                            e.target.value
+                          )
+                        }
+                      />
+                      {customizingRow.cartItem.note && (
+                        <button
+                          type="button"
+                          className="btn btn-ghost btn-sm"
+                          onClick={() =>
+                            updateCartNote(customizingRow.cartItem.lineId, '')
+                          }
+                        >
+                          Clear
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                </>
+              ) : (
+                <div className="zoho-details-grid">
+                  <div>
+                    <span className="muted">Category</span>
+                    <strong>{customizingRow.menu.category}</strong>
+                  </div>
+                  <div>
+                    <span className="muted">HSN Code</span>
+                    <strong>{customizingRow.menu.hsnCode}</strong>
+                  </div>
+                  <div>
+                    <span className="muted">GST Rate</span>
+                    <strong>{customizingRow.menu.gstRate}%</strong>
+                  </div>
+                  <div>
+                    <span className="muted">Line Total</span>
+                    <strong>{formatCurrency(customizingRow.lineTotal)}</strong>
+                  </div>
+                </div>
+              )}
+            </div>
+
+            {/* Modal Footer */}
+            <div className="zoho-custom-footer">
+              <button
+                type="button"
+                className="zoho-remove-btn"
+                onClick={() => {
+                  updateCartQty(
+                    customizingRow.cartItem.lineId,
+                    -customizingRow.cartItem.qty
+                  );
+                  setCustomizingLineId(null);
+                }}
+              >
+                <Trash2 size={14} />
+                <span>Remove from cart</span>
+              </button>
+
+              <button
+                type="button"
+                className="zoho-done-btn"
+                onClick={() => setCustomizingLineId(null)}
+              >
+                Done
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Payment Modal (Split / UPI QR / Cash Tendered) */}
+      {showPayModal && (
+        <PaymentModal
+          grandTotal={totals.grandTotal}
+          onConfirm={handleConfirmPayment}
+          onClose={() => setShowPayModal(false)}
+        />
+      )}
+
+      {/* Receipt Modal */}
+      {lastReceipt && (
+        <ReceiptModal
+          bill={lastReceipt.bill}
+          shortfalls={lastReceipt.shortfalls}
+          onClose={() => setLastReceipt(null)}
+        />
+      )}
+
+      {/* Manager PIN Modal for Discount > 10% */}
+      {pinModalOpen && (
+        <div className="modal-backdrop" onClick={() => setPinModalOpen(false)}>
+          <div className="modal-card pin-modal" onClick={(e) => e.stopPropagation()}>
+            <div className="modal-header">
+              <h3>Manager Approval Required</h3>
+            </div>
+            <p className="muted">
+              Counter limit is {CART_SETTINGS.maxCounterDiscountPct}%. Enter Manager PIN
+              (demo: <code>1234</code>) to apply {pendingDiscount}% discount.
+            </p>
+            <input
+              type="password"
+              className="input"
+              placeholder="Enter Manager PIN"
+              value={pinInput}
+              onChange={(e) => setPinInput(e.target.value)}
+              autoFocus
+            />
+            {pinError && (
+              <div className="error-text">
+                <AlertCircle size={14} /> {pinError}
+              </div>
+            )}
+            <div className="modal-actions">
+              <button
+                className="btn btn-ghost"
+                onClick={() => setPinModalOpen(false)}
+              >
+                Cancel
+              </button>
+              <button
+                className="btn btn-primary"
+                onClick={() => {
+                  if (verifyManagerPin(pinInput)) {
+                    setDiscountPct(pendingDiscount);
+                    setPinModalOpen(false);
+                    onShowToast(`Manager approved ${pendingDiscount}% discount`);
+                  } else {
+                    setPinError('Invalid PIN (try 1234)');
+                  }
+                }}
+              >
+                Approve Discount
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Held Bills Drawer */}
+      {showHoldDrawer && (
+        <div className="modal-backdrop" onClick={() => setShowHoldDrawer(false)}>
+          <div className="modal-card" onClick={(e) => e.stopPropagation()}>
+            <div className="modal-header">
+              <h3>Held Bills ({heldBills.length})</h3>
+              <button
+                className="icon-btn"
+                onClick={() => setShowHoldDrawer(false)}
+              >
+                ✕
+              </button>
+            </div>
+            {heldBills.length === 0 ? (
+              <p className="muted">No bills currently on hold.</p>
+            ) : (
+              <div className="stack-sm">
+                {heldBills.map((h) => (
+                  <div key={h.id} className="held-row">
+                    <div>
+                      <strong>{h.label}</strong>
+                      <div className="muted">
+                        {h.items.reduce((s, i) => s + i.qty, 0)} items •{' '}
+                        {new Date(h.createdAt).toLocaleTimeString('en-IN')}
+                      </div>
+                    </div>
+                    <div className="row-actions">
+                      <button
+                        className="btn btn-primary btn-sm"
+                        onClick={() => {
+                          recallHeldBill(h.id);
+                          setShowHoldDrawer(false);
+                          onShowToast(`Recalled ${h.label}`);
+                        }}
+                      >
+                        <Play size={14} /> Recall
+                      </button>
+                      <button
+                        className="icon-btn danger"
+                        onClick={() => deleteHeldBill(h.id)}
+                      >
+                        <Trash2 size={14} />
+                      </button>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+        </div>
+      )}
+    </div>
+  );
+};

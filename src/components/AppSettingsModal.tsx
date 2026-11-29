@@ -1,0 +1,958 @@
+import React, { useEffect, useState } from 'react';
+import QRCode from 'qrcode';
+import {
+  CreditCard,
+  Download,
+  Eye,
+  EyeOff,
+  Globe,
+  Mail,
+  Plus,
+  Printer,
+  Save,
+  Settings,
+  ShieldCheck,
+  Sliders,
+  Store,
+  Trash2,
+  Truck,
+} from 'lucide-react';
+import { usePos } from '../store/PosContext';
+import type { AppSettings, Role, StaffUser, WastageLog } from '../types';
+import { formatCurrency, formatDate } from '../utils/inventory';
+
+interface AppSettingsScreenProps {
+  onShowToast: (msg: string) => void;
+}
+
+const WASTAGE_REASONS: WastageLog['reason'][] = [
+  'Damaged',
+  'Expired',
+  'Freezer Thaw',
+  'Spillage',
+  'Quality Reject',
+];
+
+type SettingsSection =
+  | 'payment'
+  | 'store'
+  | 'owner'
+  | 'counters'
+  | 'wastage'
+  | 'pos'
+  | 'users'
+  | 'printer'
+  | 'integrations';
+
+export const AppSettingsScreen: React.FC<AppSettingsScreenProps> = ({
+  onShowToast,
+}) => {
+  const {
+    role,
+    appSettings,
+    updateAppSettings,
+    staffUsers,
+    updateStaffUsers,
+    locations,
+    vendors,
+    ingredients,
+    batches,
+    wastageLogs,
+    logWastage,
+    addCounterLocation,
+    addVendor,
+  } = usePos();
+  const [showWastageModal, setShowWastageModal] = useState(false);
+  const [wstIngId, setWstIngId] = useState(ingredients[0]?.id || '');
+  const [wstBatchId, setWstBatchId] = useState('');
+  const [wstQty, setWstQty] = useState('1');
+  const [wstReason, setWstReason] = useState<WastageLog['reason']>('Damaged');
+  const [wstNote, setWstNote] = useState('');
+  const [editableUsers, setEditableUsers] = useState<StaffUser[]>(() => [
+    ...(staffUsers || []),
+  ]);
+  const [usersDirty, setUsersDirty] = useState(false);
+  const [showPasswords, setShowPasswords] = useState<Record<number, boolean>>({});
+  const [newCounterName, setNewCounterName] = useState('');
+  const [newVendorName, setNewVendorName] = useState('');
+  const [newVendorPhone, setNewVendorPhone] = useState('');
+  const [newVendorCat, setNewVendorCat] = useState('Frozen');
+  const [section, setSection] = useState<SettingsSection>('payment');
+  const [form, setForm] = useState<AppSettings>({ ...appSettings });
+  const [dirty, setDirty] = useState(false);
+  const [upiQrUrl, setUpiQrUrl] = useState('');
+
+  useEffect(() => {
+    if (!dirty) {
+      setForm({ ...appSettings });
+    }
+  }, [appSettings, dirty]);
+
+  useEffect(() => {
+    if (!usersDirty && Array.isArray(staffUsers)) {
+      setEditableUsers([...staffUsers]);
+    }
+  }, [staffUsers, usersDirty]);
+
+  const updateField = <K extends keyof AppSettings>(
+    key: K,
+    value: AppSettings[K]
+  ) => {
+    setDirty(true);
+    setForm((prev) => ({ ...prev, [key]: value }));
+  };
+
+  const upiUri = `upi://pay?pa=${encodeURIComponent(
+    form.upiId.trim() || 'foodonwheels@okicici'
+  )}&pn=${encodeURIComponent(form.payeeName.trim() || 'Food on Wheels')}&cu=INR`;
+
+  useEffect(() => {
+    QRCode.toDataURL(upiUri, {
+      width: 240,
+      margin: 2,
+      color: { dark: '#0f172a', light: '#ffffff' },
+    })
+      .then((url) => setUpiQrUrl(url))
+      .catch(() => setUpiQrUrl(''));
+  }, [upiUri]);
+
+  const handleSave = (e: React.FormEvent) => {
+    e.preventDefault();
+    updateAppSettings({
+      ...form,
+      upiId: form.upiId.trim(),
+      payeeName: form.payeeName.trim(),
+      cartName: form.cartName.trim(),
+      address: form.address.trim(),
+      gstin: form.gstin.trim(),
+      fssai: form.fssai.trim(),
+    });
+    setDirty(false);
+    onShowToast(`Saved settings (UPI: ${form.upiId})`);
+  };
+
+  const navItems: {
+    id: SettingsSection;
+    label: string;
+    desc: string;
+    icon: React.ReactNode;
+  }[] = [
+    {
+      id: 'payment',
+      label: 'Payment Details & UPI',
+      desc: 'UPI ID, Payee Name & QR',
+      icon: <CreditCard size={17} />,
+    },
+    {
+      id: 'store',
+      label: 'Store, GST & FSSAI',
+      desc: 'Cart name, address & tax IDs',
+      icon: <Store size={17} />,
+    },
+    {
+      id: 'owner',
+      label: 'Owner & 08:00 AM Report',
+      desc: 'Owner email & daily auto-PDF',
+      icon: <Mail size={17} />,
+    },
+    {
+      id: 'counters',
+      label: 'Counters & Vendors (N)',
+      desc: 'Add counters, warehouse & vendors',
+      icon: <Truck size={17} />,
+    },
+    {
+      id: 'wastage',
+      label: 'Wastage & Damage',
+      desc: 'Log & audit stock wastage',
+      icon: <Trash2 size={17} />,
+    },
+    {
+      id: 'pos',
+      label: 'POS & Discount Rules',
+      desc: 'Counter limits & approvals',
+      icon: <Sliders size={17} />,
+    },
+    {
+      id: 'users',
+      label: 'Users & Roles',
+      desc: 'Counter, Manager & Admin',
+      icon: <ShieldCheck size={17} />,
+    },
+    {
+      id: 'printer',
+      label: 'Thermal Printer',
+      desc: '80mm ESC/POS layout',
+      icon: <Printer size={17} />,
+    },
+    {
+      id: 'integrations',
+      label: 'Online & WhatsApp',
+      desc: 'Website, Swiggy, Zomato',
+      icon: <Globe size={17} />,
+    },
+  ];
+
+  return (
+    <div className="settings-layout">
+      {/* Left Sidebar: App Manager */}
+      <aside className="settings-sidebar card">
+        <div className="settings-sidebar-head">
+          <Settings size={18} className="text-primary" />
+          <div>
+            <h3>App Manager</h3>
+            <span className="muted">Food on Wheels Settings</span>
+          </div>
+        </div>
+
+        <div className="settings-nav-list">
+          {navItems.map((item) => (
+            <button
+              key={item.id}
+              type="button"
+              className={`settings-nav-item ${
+                section === item.id ? 'active' : ''
+              }`}
+              onClick={() => setSection(item.id)}
+            >
+              <span className="settings-nav-icon">{item.icon}</span>
+              <div>
+                <div className="settings-nav-title">{item.label}</div>
+                <div className="settings-nav-desc">{item.desc}</div>
+              </div>
+            </button>
+          ))}
+        </div>
+      </aside>
+
+      {/* Right Main Content */}
+      <section className="settings-main">
+        <form onSubmit={handleSave} className="stack-md">
+          {section === 'payment' && (
+            <div className="grid-2-uneven">
+              <div className="card pad-md stack-md">
+                <div>
+                  <h3 style={{ margin: 0 }}>Payment Details &amp; UPI Setup</h3>
+                  <p className="muted" style={{ margin: '4px 0 0' }}>
+                    Used for Counter Dynamic UPI QR, PhonePe/GPay Customer Portal links, and settlements.
+                  </p>
+                </div>
+
+                <label className="field">
+                  <span>Merchant UPI ID (VPA) *</span>
+                  <input
+                    className="input"
+                    value={form.upiId}
+                    onChange={(e) => updateField('upiId', e.target.value)}
+                    placeholder="e.g. yourname@okicici or 9876543210@ybl"
+                    required
+                  />
+                </label>
+
+                <label className="field">
+                  <span>Payee / Business Name *</span>
+                  <input
+                    className="input"
+                    value={form.payeeName}
+                    onChange={(e) => updateField('payeeName', e.target.value)}
+                    placeholder="e.g. Food on Wheels"
+                    required
+                  />
+                </label>
+
+                <div className="info-banner">
+                  <strong>Supported Apps:</strong> PhonePe, Google Pay (GPay),
+                  Paytm, BHIM UPI. Customers scanning your QR or tapping Pay on
+                  the Mobile Portal will pay directly to{' '}
+                  <strong>{form.upiId || 'your UPI ID'}</strong>.
+                </div>
+              </div>
+
+              <div className="card pad-md qr-portal-box" style={{ justifyContent: 'center' }}>
+                <h3 style={{ margin: 0 }}>Merchant UPI QR Code</h3>
+                <div className="muted">Scan to pay {form.payeeName}</div>
+                {upiQrUrl && (
+                  <img
+                    src={upiQrUrl}
+                    alt="Merchant UPI Payment QR"
+                    style={{
+                      width: 210,
+                      height: 210,
+                      borderRadius: 10,
+                      border: '1px solid var(--border)',
+                    }}
+                  />
+                )}
+                <div style={{ fontWeight: 700, fontSize: 14 }}>{form.upiId}</div>
+                {upiQrUrl && (
+                  <a
+                    href={upiQrUrl}
+                    download="food-on-wheels-upi-qr.png"
+                    className="btn btn-primary btn-sm"
+                  >
+                    <Download size={14} /> Download UPI QR PNG
+                  </a>
+                )}
+              </div>
+            </div>
+          )}
+
+          {section === 'store' && (
+            <div className="card pad-md stack-md">
+              <div>
+                <h3 style={{ margin: 0 }}>Store, GST &amp; FSSAI Details</h3>
+                <p className="muted" style={{ margin: '4px 0 0' }}>
+                  Printed on every 80mm thermal receipt and shown on the Customer Portal.
+                </p>
+              </div>
+              <div className="grid-2">
+                <label className="field">
+                  <span>Cart / Store Name</span>
+                  <input
+                    className="input"
+                    value={form.cartName}
+                    onChange={(e) => updateField('cartName', e.target.value)}
+                  />
+                </label>
+                <label className="field">
+                  <span>Store Address</span>
+                  <input
+                    className="input"
+                    value={form.address}
+                    onChange={(e) => updateField('address', e.target.value)}
+                  />
+                </label>
+              </div>
+              <div className="grid-2">
+                <label className="field">
+                  <span>GSTIN</span>
+                  <input
+                    className="input"
+                    value={form.gstin}
+                    onChange={(e) => updateField('gstin', e.target.value)}
+                  />
+                </label>
+                <label className="field">
+                  <span>FSSAI License No</span>
+                  <input
+                    className="input"
+                    value={form.fssai}
+                    onChange={(e) => updateField('fssai', e.target.value)}
+                  />
+                </label>
+              </div>
+            </div>
+          )}
+
+          {section === 'owner' && (
+            <div className="card pad-md stack-md">
+              <div>
+                <h3 style={{ margin: 0 }}>Owner Details &amp; 08:00 AM Daily Summary</h3>
+                <p className="muted" style={{ margin: '4px 0 0' }}>
+                  Every morning at 08:00 hrs, the previous day&apos;s Total Summary (Sales, Expenses, Profit, Stock Balance &amp; GST) is emailed here.
+                </p>
+              </div>
+              <div className="grid-2">
+                <label className="field">
+                  <span>Owner Name</span>
+                  <input
+                    className="input"
+                    value={form.ownerName || ''}
+                    onChange={(e) => updateField('ownerName', e.target.value)}
+                    placeholder="e.g. Owner Name"
+                  />
+                </label>
+                <label className="field">
+                  <span>Owner Email Address *</span>
+                  <input
+                    type="email"
+                    className="input"
+                    value={form.ownerEmail || ''}
+                    onChange={(e) => updateField('ownerEmail', e.target.value)}
+                    placeholder="owner@foodonwheels.in"
+                  />
+                </label>
+              </div>
+              <div className="grid-2">
+                <label className="field">
+                  <span>Auto-Send Time</span>
+                  <input
+                    type="time"
+                    className="input"
+                    value={form.autoReportTime || '08:00'}
+                    onChange={(e) =>
+                      updateField('autoReportTime', e.target.value)
+                    }
+                  />
+                </label>
+                <label className="row-actions" style={{ alignSelf: 'end', paddingBottom: 8 }}>
+                  <input
+                    type="checkbox"
+                    checked={form.autoReportEnabled ?? true}
+                    onChange={(e) =>
+                      updateField('autoReportEnabled', e.target.checked)
+                    }
+                  />
+                  <span>Automatically send Daily Summary at 08:00 hrs</span>
+                </label>
+              </div>
+            </div>
+          )}
+
+          {section === 'counters' && (
+            <div className="stack-md">
+              <div className="card pad-md stack-md">
+                <h3 style={{ margin: 0 }}>Counters &amp; Facilities ({locations.length})</h3>
+                <div className="row-actions">
+                  <input
+                    className="input"
+                    placeholder="New Counter Name (e.g. Counter C - HSR)"
+                    value={newCounterName}
+                    onChange={(e) => setNewCounterName(e.target.value)}
+                  />
+                  <button
+                    type="button"
+                    className="btn btn-primary btn-sm"
+                    onClick={() => {
+                      if (!newCounterName.trim()) return;
+                      addCounterLocation(newCounterName);
+                      onShowToast(`Added counter ${newCounterName}`);
+                      setNewCounterName('');
+                    }}
+                  >
+                    <Plus size={14} /> Add Counter
+                  </button>
+                </div>
+                <table className="data-table compact">
+                  <thead>
+                    <tr>
+                      <th>ID</th>
+                      <th>Name</th>
+                      <th>Type</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {locations.map((l) => (
+                      <tr key={l.id}>
+                        <td className="muted">{l.id}</td>
+                        <td><strong>{l.name}</strong></td>
+                        <td><span className="pill pill-blue">{l.type}</span></td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+
+              <div className="card pad-md stack-md">
+                <h3 style={{ margin: 0 }}>Listed Vendors ({vendors.length})</h3>
+                <div className="grid-3">
+                  <input
+                    className="input"
+                    placeholder="Vendor Name"
+                    value={newVendorName}
+                    onChange={(e) => setNewVendorName(e.target.value)}
+                  />
+                  <input
+                    className="input"
+                    placeholder="Phone"
+                    value={newVendorPhone}
+                    onChange={(e) => setNewVendorPhone(e.target.value)}
+                  />
+                  <div className="row-actions">
+                    <input
+                      className="input"
+                      placeholder="Category"
+                      value={newVendorCat}
+                      onChange={(e) => setNewVendorCat(e.target.value)}
+                    />
+                    <button
+                      type="button"
+                      className="btn btn-primary btn-sm"
+                      onClick={() => {
+                        if (!newVendorName.trim()) return;
+                        addVendor(newVendorName, newVendorPhone, newVendorCat);
+                        onShowToast(`Added vendor ${newVendorName}`);
+                        setNewVendorName('');
+                        setNewVendorPhone('');
+                      }}
+                    >
+                      <Plus size={14} /> Add
+                    </button>
+                  </div>
+                </div>
+                <table className="data-table compact">
+                  <thead>
+                    <tr>
+                      <th>Vendor</th>
+                      <th>Phone</th>
+                      <th>Category</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {vendors.map((v) => (
+                      <tr key={v.id}>
+                        <td><strong>{v.name}</strong></td>
+                        <td>{v.phone}</td>
+                        <td><span className="pill pill-slate">{v.category}</span></td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          )}
+
+          {section === 'pos' && (
+            <div className="card pad-md stack-md">
+              <div>
+                <h3 style={{ margin: 0 }}>POS &amp; Discount Rules</h3>
+                <p className="muted" style={{ margin: '4px 0 0' }}>
+                  Control counter discount limits requiring Manager PIN approval.
+                </p>
+              </div>
+              <label className="field" style={{ maxWidth: 280 }}>
+                <span>Max Counter Discount % (without Manager PIN)</span>
+                <input
+                  type="number"
+                  className="input"
+                  value={form.maxCounterDiscountPct}
+                  onChange={(e) =>
+                    updateField(
+                      'maxCounterDiscountPct',
+                      parseFloat(e.target.value) || 10
+                    )
+                  }
+                />
+              </label>
+            </div>
+          )}
+
+          {section === 'users' && (
+            <div className="card pad-md stack-md">
+              <div className="row-actions" style={{ justifyContent: 'space-between', flexWrap: 'wrap' }}>
+                <div>
+                  <h3 style={{ margin: 0 }}>Staff Users &amp; Roles</h3>
+                  <p className="muted" style={{ margin: '4px 0 0' }}>
+                    Edit User IDs, Passwords, Roles, and Counter assignments. Changes save directly to SQLite.
+                  </p>
+                </div>
+                <div className="row-actions">
+                  <button
+                    type="button"
+                    className="btn btn-secondary btn-sm"
+                    onClick={() => {
+                      setUsersDirty(true);
+                      setEditableUsers((prev) => [
+                        ...prev,
+                        {
+                          userId: `staff${prev.length + 1}`,
+                          displayName: 'New Staff',
+                          role: 'Counter',
+                          counterId: 'counter-a',
+                          password: '123',
+                        },
+                      ]);
+                    }}
+                  >
+                    <Plus size={14} /> Add User
+                  </button>
+                  <button
+                    type="button"
+                    className="btn btn-primary btn-sm"
+                    onClick={() => {
+                      const cleaned = editableUsers
+                        .map((u) => ({
+                          ...u,
+                          userId: u.userId.trim().toLowerCase(),
+                          displayName: u.displayName.trim() || u.userId.trim(),
+                          counterId: u.role === 'Counter' ? u.counterId || 'counter-a' : undefined,
+                        }))
+                        .filter((u) => u.userId && u.password);
+                      if (cleaned.length === 0) {
+                        onShowToast('At least one valid user with ID and password is required.');
+                        return;
+                      }
+                      updateStaffUsers(cleaned);
+                      setUsersDirty(false);
+                      onShowToast(`Saved ${cleaned.length} staff user accounts.`);
+                    }}
+                  >
+                    <Save size={14} /> Save Users &amp; Passwords
+                  </button>
+                </div>
+              </div>
+
+              <table className="data-table compact">
+                <thead>
+                  <tr>
+                    <th>User ID</th>
+                    <th>Display Name</th>
+                    <th>Role</th>
+                    <th>Assigned Counter</th>
+                    <th>Password</th>
+                    <th align="right">Remove</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {editableUsers.map((u, idx) => (
+                    <tr key={idx}>
+                      <td>
+                        <input
+                          className="input input-sm"
+                          style={{ minWidth: 100 }}
+                          value={u.userId}
+                          onChange={(e) => {
+                            setUsersDirty(true);
+                            const val = e.target.value;
+                            setEditableUsers((prev) =>
+                              prev.map((x, i) => (i === idx ? { ...x, userId: val } : x))
+                            );
+                          }}
+                        />
+                      </td>
+                      <td>
+                        <input
+                          className="input input-sm"
+                          style={{ minWidth: 140 }}
+                          value={u.displayName}
+                          onChange={(e) => {
+                            setUsersDirty(true);
+                            const val = e.target.value;
+                            setEditableUsers((prev) =>
+                              prev.map((x, i) => (i === idx ? { ...x, displayName: val } : x))
+                            );
+                          }}
+                        />
+                      </td>
+                      <td>
+                        <select
+                          className="input input-sm"
+                          value={u.role}
+                          onChange={(e) => {
+                            setUsersDirty(true);
+                            const nextRole = e.target.value as Role;
+                            setEditableUsers((prev) =>
+                              prev.map((x, i) =>
+                                i === idx
+                                  ? {
+                                      ...x,
+                                      role: nextRole,
+                                      counterId: nextRole === 'Counter' ? x.counterId || 'counter-a' : undefined,
+                                    }
+                                  : x
+                              )
+                            );
+                          }}
+                        >
+                          <option value="Counter">Counter</option>
+                          <option value="Warehouse">Warehouse</option>
+                          <option value="Manager">Manager</option>
+                          <option value="Admin">Admin</option>
+                        </select>
+                      </td>
+                      <td>
+                        {u.role === 'Counter' ? (
+                          <select
+                            className="input input-sm"
+                            value={u.counterId || 'counter-a'}
+                            onChange={(e) => {
+                              setUsersDirty(true);
+                              const val = e.target.value;
+                              setEditableUsers((prev) =>
+                                prev.map((x, i) => (i === idx ? { ...x, counterId: val } : x))
+                              );
+                            }}
+                          >
+                            {locations
+                              .filter((l) => l.type === 'Counter')
+                              .map((c) => (
+                                <option key={c.id} value={c.id}>
+                                  {c.name}
+                                </option>
+                              ))}
+                          </select>
+                        ) : (
+                          <span className="muted">All</span>
+                        )}
+                      </td>
+                      <td>
+                        <div className="row-actions">
+                          <input
+                            type={showPasswords[idx] ? 'text' : 'password'}
+                            className="input input-sm"
+                            style={{ width: 110 }}
+                            value={u.password}
+                            onChange={(e) => {
+                              setUsersDirty(true);
+                              const val = e.target.value;
+                              setEditableUsers((prev) =>
+                                prev.map((x, i) => (i === idx ? { ...x, password: val } : x))
+                              );
+                            }}
+                          />
+                          <button
+                            type="button"
+                            className="icon-btn"
+                            onClick={() =>
+                              setShowPasswords((prev) => ({ ...prev, [idx]: !prev[idx] }))
+                            }
+                            title={showPasswords[idx] ? 'Hide password' : 'Show password'}
+                          >
+                            {showPasswords[idx] ? <EyeOff size={13} /> : <Eye size={13} />}
+                          </button>
+                        </div>
+                      </td>
+                      <td align="right">
+                        <button
+                          type="button"
+                          className="icon-btn danger"
+                          disabled={editableUsers.length <= 1}
+                          onClick={() => {
+                            setUsersDirty(true);
+                            setEditableUsers((prev) => prev.filter((_, i) => i !== idx));
+                          }}
+                          title="Delete user"
+                        >
+                          <Trash2 size={13} />
+                        </button>
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
+
+          {section === 'printer' && (
+            <div className="card pad-md stack-md">
+              <h3 style={{ margin: 0 }}>80mm Thermal Printer</h3>
+              <p className="muted">
+                Configured for 80mm thermal paper (e.g., ZKP8008) with automatic CGST/SGST slab breakdown, serial numbers, and receipt-only print CSS.
+              </p>
+            </div>
+          )}
+
+          {section === 'integrations' && (
+            <div className="card pad-md stack-md">
+              <h3 style={{ margin: 0 }}>Online Channels &amp; WhatsApp</h3>
+              <p className="muted">
+                Customer Mobile Portal (`/?portal=1`) is active on your Wi-Fi network. Swiggy/Zomato partner APIs and Razorpay live webhooks can be connected here in production.
+              </p>
+            </div>
+          )}
+
+          {section === 'wastage' && (() => {
+            const totalWastageValue = wastageLogs.reduce((sum, w) => {
+              const ing = ingredients.find((i) => i.id === w.ingredientId);
+              return sum + (ing ? ing.costPerUnit * w.qty : 0);
+            }, 0);
+            const selectedWstIng = ingredients.find((i) => i.id === wstIngId);
+            const wstLossValue = selectedWstIng
+              ? (parseFloat(wstQty) || 0) * selectedWstIng.costPerUnit
+              : 0;
+            const wstBatches = batches.filter(
+              (b) => b.ingredientId === wstIngId && b.qtyRemaining > 0
+            );
+
+            return (
+              <div className="stack-md">
+                <div className="card pad-md row-actions" style={{ justifyContent: 'space-between' }}>
+                  <div>
+                    <h3 style={{ margin: 0 }}>Wastage &amp; Damage Log ({wastageLogs.length})</h3>
+                    <div className="muted" style={{ marginTop: 2 }}>
+                      Total Loss: <strong className="text-red">{formatCurrency(totalWastageValue)}</strong>
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    className="btn btn-danger"
+                    onClick={() => {
+                      setWstIngId(ingredients[0]?.id || '');
+                      setWstBatchId('');
+                      setWstQty('1');
+                      setWstReason('Damaged');
+                      setWstNote('');
+                      setShowWastageModal(true);
+                    }}
+                  >
+                    <Trash2 size={15} /> Log Wastage
+                  </button>
+                </div>
+
+                <div className="card table-card">
+                  {wastageLogs.length === 0 ? (
+                    <p className="muted pad-md">No wastage logged yet today.</p>
+                  ) : (
+                    <table className="data-table">
+                      <thead>
+                        <tr>
+                          <th>Time</th>
+                          <th>Ingredient</th>
+                          <th>Qty</th>
+                          <th align="right">Loss Value</th>
+                          <th>Reason</th>
+                          <th>Batch / Note</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {wastageLogs.map((w) => {
+                          const ing = ingredients.find((i) => i.id === w.ingredientId);
+                          const loss = ing ? ing.costPerUnit * w.qty : 0;
+                          return (
+                            <tr key={w.id}>
+                              <td>{new Date(w.timestamp).toLocaleTimeString('en-IN')}</td>
+                              <td><strong>{ing?.name ?? w.ingredientId}</strong></td>
+                              <td className="text-red font-bold">-{w.qty} {ing?.unit}</td>
+                              <td align="right">{formatCurrency(loss)}</td>
+                              <td><span className="pill pill-amber">{w.reason}</span></td>
+                              <td className="muted">
+                                {w.batchNo ? `Batch ${w.batchNo}` : ''} {w.note || ''}
+                              </td>
+                            </tr>
+                          );
+                        })}
+                      </tbody>
+                    </table>
+                  )}
+                </div>
+
+                {showWastageModal && (
+                  <div className="modal-backdrop" onClick={() => setShowWastageModal(false)}>
+                    <div className="modal-card" onClick={(e) => e.stopPropagation()}>
+                      <div className="modal-header">
+                        <h3>Log Wastage / Damage</h3>
+                      </div>
+                      <div className="stack-md">
+                        <label className="field">
+                          <span>Ingredient</span>
+                          <select
+                            className="input"
+                            value={wstIngId}
+                            onChange={(e) => {
+                              setWstIngId(e.target.value);
+                              setWstBatchId('');
+                            }}
+                          >
+                            {ingredients.map((i) => (
+                              <option key={i.id} value={i.id}>
+                                {i.name} ({i.unit})
+                              </option>
+                            ))}
+                          </select>
+                        </label>
+                        <div className="grid-2">
+                          <label className="field">
+                            <span>Quantity ({selectedWstIng?.unit})</span>
+                            <input
+                              type="number"
+                              className="input"
+                              value={wstQty}
+                              onChange={(e) => setWstQty(e.target.value)}
+                            />
+                          </label>
+                          <label className="field">
+                            <span>Batch (optional — FEFO if blank)</span>
+                            <select
+                              className="input"
+                              value={wstBatchId}
+                              onChange={(e) => setWstBatchId(e.target.value)}
+                            >
+                              <option value="">Auto (FEFO)</option>
+                              {wstBatches.map((b) => (
+                                <option key={b.id} value={b.id}>
+                                  {b.batchNo} ({b.qtyRemaining} {selectedWstIng?.unit}, exp {formatDate(b.expiryDate)})
+                                </option>
+                              ))}
+                            </select>
+                          </label>
+                        </div>
+                        <div className="field">
+                          <span>Reason</span>
+                          <div className="category-pills">
+                            {WASTAGE_REASONS.map((r) => (
+                              <button
+                                key={r}
+                                type="button"
+                                className={`cat-pill ${wstReason === r ? 'active' : ''}`}
+                                onClick={() => setWstReason(r)}
+                              >
+                                {r}
+                              </button>
+                            ))}
+                          </div>
+                        </div>
+                        <label className="field">
+                          <span>Note (optional)</span>
+                          <input
+                            className="input"
+                            value={wstNote}
+                            onChange={(e) => setWstNote(e.target.value)}
+                            placeholder="e.g. Torn bun pack / Freezer door left open"
+                          />
+                        </label>
+                        <div className="warning-banner">
+                          Estimated Wastage Loss: <strong>{formatCurrency(wstLossValue)}</strong>
+                        </div>
+                      </div>
+                      <div className="modal-actions">
+                        <button
+                          type="button"
+                          className="btn btn-ghost"
+                          onClick={() => setShowWastageModal(false)}
+                        >
+                          Cancel
+                        </button>
+                        <button
+                          type="button"
+                          className="btn btn-danger"
+                          onClick={() => {
+                            const qty = parseFloat(wstQty);
+                            if (!wstIngId || !(qty > 0)) return;
+                            logWastage(
+                              wstIngId,
+                              qty,
+                              wstReason,
+                              wstBatchId || undefined,
+                              wstNote.trim() || undefined
+                            );
+                            onShowToast(`Logged wastage: ${qty} (${wstReason})`);
+                            setShowWastageModal(false);
+                            setWstNote('');
+                          }}
+                        >
+                          Deduct as Wastage
+                        </button>
+                      </div>
+                    </div>
+                  </div>
+                )}
+              </div>
+            );
+          })()}
+
+          {/* Save Bar */}
+          {(section === 'payment' || section === 'store' || section === 'owner' || section === 'pos') && (
+            <div className="card pad-md row-actions" style={{ justifyContent: 'space-between' }}>
+              {role === 'Counter' ? (
+                <span className="muted">
+                  Sign in as <strong>Manager</strong> or <strong>Admin</strong> to save changes.
+                </span>
+              ) : (
+                <span className="muted">
+                  Changes sync immediately to SQLite &amp; all POS screens.
+                </span>
+              )}
+              <button
+                type="submit"
+                className="btn btn-primary"
+                disabled={role === 'Counter'}
+              >
+                <Save size={16} /> Save Settings
+              </button>
+            </div>
+          )}
+        </form>
+      </section>
+    </div>
+  );
+};
