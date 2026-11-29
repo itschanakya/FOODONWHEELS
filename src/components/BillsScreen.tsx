@@ -205,9 +205,6 @@ export const BillsScreen: React.FC<BillsScreenProps> = ({ onShowToast }) => {
     });
   }, [expenses, isCounterRole, activeCounterId, counterSlicer, period]);
 
-  const cashDrawerExpenses = filteredExpenses
-    .filter((e) => e.paidBy === 'Cash Drawer')
-    .reduce((s, e) => s + e.amount, 0);
   const totalExpenses = filteredExpenses.reduce((s, e) => s + e.amount, 0);
 
   const totalGst = useMemo(
@@ -263,7 +260,7 @@ export const BillsScreen: React.FC<BillsScreenProps> = ({ onShowToast }) => {
       .reduce((s, e) => s + e.amount, 0);
   }, [expenses, isCounterRole, activeCounterId, counterSlicer, shiftOpenedMs]);
 
-  const shiftDeposits = useMemo(() => {
+  const allDeposits = useMemo(() => {
     const list = shift.deposits || [];
     if (isCounterRole) {
       return list.filter((d) => (d.counterId || 'counter-a') === activeCounterId);
@@ -273,6 +270,14 @@ export const BillsScreen: React.FC<BillsScreenProps> = ({ onShowToast }) => {
     }
     return list;
   }, [shift.deposits, isCounterRole, activeCounterId, counterSlicer]);
+
+  const shiftDeposits = useMemo(
+    () =>
+      allDeposits.filter(
+        (d) => new Date(d.timestamp).getTime() >= shiftOpenedMs
+      ),
+    [allDeposits, shiftOpenedMs]
+  );
 
   const totalDeposits = shiftDeposits.reduce((s, d) => s + d.amount, 0);
 
@@ -899,19 +904,29 @@ export const BillsScreen: React.FC<BillsScreenProps> = ({ onShowToast }) => {
                 </form>
               )}
 
-              {shiftDeposits.length > 0 && (
+              {allDeposits.length > 0 && (
                 <div className="stack-sm" style={{ borderTop: '1px dashed var(--border)', paddingTop: 8 }}>
-                  {shiftDeposits.map((d) => (
-                    <div key={d.id} className="split-stat" style={{ fontSize: 12 }}>
-                      <span>
-                        <span className={`pill ${d.to === 'Bank' ? 'pill-blue' : 'pill-amber'}`}>
-                          To {d.to}
-                        </span>
-                        {d.note ? <span className="muted"> • {d.note}</span> : null}
-                      </span>
-                      <strong className="text-red">-{formatCurrency(d.amount)}</strong>
-                    </div>
-                  ))}
+                  <div className="muted" style={{ fontSize: 11.5, fontWeight: 700 }}>
+                    Cash Deposit History ({allDeposits.length})
+                  </div>
+                  <div className="stack-sm" style={{ maxHeight: 160, overflowY: 'auto' }}>
+                    {allDeposits.map((d) => (
+                      <div key={d.id} className="split-stat" style={{ fontSize: 12, alignItems: 'center' }}>
+                        <div>
+                          <div>
+                            <span className={`pill ${d.to === 'Bank' ? 'pill-blue' : 'pill-amber'}`}>
+                              To {d.to}
+                            </span>
+                            {d.note ? <span className="muted"> • {d.note}</span> : null}
+                          </div>
+                          <div className="muted" style={{ fontSize: 10.5, marginTop: 2 }}>
+                            {formatDateTime(d.timestamp)}
+                          </div>
+                        </div>
+                        <strong className="text-red">-{formatCurrency(d.amount)}</strong>
+                      </div>
+                    ))}
+                  </div>
                 </div>
               )}
               {shift.isOpen ? (

@@ -1504,7 +1504,7 @@ export const PosProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         isOpen: true,
         openedAt: new Date().toISOString(),
         openingCash,
-        deposits: [],
+        deposits: prev.shift.deposits || [],
       },
       auditLogs: appendAudit(prev, 'Shift Opened', `New shift opened with float ₹${openingCash}`),
     }));
