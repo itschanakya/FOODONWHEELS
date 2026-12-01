@@ -53,6 +53,7 @@ export const BillingScreen: React.FC<BillingScreenProps> = ({ onShowToast }) => 
     role,
     activeCounterId,
     appSettings,
+    locations,
     menuItems,
     modifiers,
     ingredients,
@@ -64,6 +65,9 @@ export const BillingScreen: React.FC<BillingScreenProps> = ({ onShowToast }) => 
     redeemPoints,
     customers,
     heldBills,
+    onlineOrders,
+    activeOnlineOrderId,
+    setActiveOnlineOrderId,
     addToCart,
     updateCartQty,
     toggleCartModifier,
@@ -82,8 +86,21 @@ export const BillingScreen: React.FC<BillingScreenProps> = ({ onShowToast }) => 
 
   const [selectedCategory, setSelectedCategory] = useState<CategoryFilter>('All');
   const [search, setSearch] = useState('');
-  const [orderType, setOrderType] = useState<OrderType>('Takeout');
+  const linkedOnlineOrder = useMemo(
+    () =>
+      activeOnlineOrderId
+        ? onlineOrders.find((o) => o.id === activeOnlineOrderId)
+        : undefined,
+    [activeOnlineOrderId, onlineOrders]
+  );
+  const [orderType, setOrderType] = useState<OrderType>(() =>
+    linkedOnlineOrder &&
+    !/at cart|takeaway|self-pickup/i.test(linkedOnlineOrder.deliveryAddress || '')
+      ? 'Delivery'
+      : 'Takeout'
+  );
   const [showCustomerBar, setShowCustomerBar] = useState(false);
+  const [custPadTarget, setCustPadTarget] = useState<'phone' | 'name' | null>(null);
   const [showDiscountBar, setShowDiscountBar] = useState(false);
   const [showPayModal, setShowPayModal] = useState(false);
   const [payModalMode, setPayModalMode] = useState<'Cash' | 'UPI' | 'Card' | 'Split'>('Cash');
@@ -106,8 +123,20 @@ export const BillingScreen: React.FC<BillingScreenProps> = ({ onShowToast }) => 
     [menuItems]
   );
 
+  // Check how many portions of a menu item can be made from current usable stock
+  const getMaxServings = (item: MenuItem): number => {
+    if (item.recipe.length === 0) return 99;
+    let min = Infinity;
+    for (const line of item.recipe) {
+      const avail = getUsableStock(batches, line.ingredientId, activeCounterId);
+      min = Math.min(min, Math.floor(avail / line.qty));
+    }
+    return min === Infinity ? 0 : min;
+  };
+
   const filteredItems = useMemo(() => {
     return liveItems.filter((item) => {
+      if (getMaxServings(item) <= 0) return false;
       const catOk =
         selectedCategory === 'All' ||
         (selectedCategory === "Today's Special" && item.tag === "Today's Special") ||
@@ -116,7 +145,7 @@ export const BillingScreen: React.FC<BillingScreenProps> = ({ onShowToast }) => 
       const searchOk = item.name.toLowerCase().includes(search.toLowerCase());
       return catOk && searchOk;
     });
-  }, [liveItems, selectedCategory, search]);
+  }, [liveItems, selectedCategory, search, batches, activeCounterId]);
 
   // Calculate live bill totals
   const totals = useMemo(() => {
@@ -171,22 +200,16 @@ export const BillingScreen: React.FC<BillingScreenProps> = ({ onShowToast }) => 
       .slice(0, 3);
   }, [customers, customerName, matchedCustomer]);
 
-  // Check how many portions of a menu item can be made from current usable stock
-  const getMaxServings = (item: MenuItem): number => {
-    if (item.recipe.length === 0) return 99;
-    let min = Infinity;
-    for (const line of item.recipe) {
-      const avail = getUsableStock(batches, line.ingredientId, activeCounterId);
-      min = Math.min(min, Math.floor(avail / line.qty));
-    }
-    return min === Infinity ? 0 : min;
-  };
+  const activeCounterName =
+    locations.find((l) => l.id === activeCounterId)?.name ?? 'Counter A';
 
   // Broadcast live cart to 2nd Customer Display screen
   useEffect(() => {
     if (showPayModal) return;
     const msg = {
       type: 'cart' as const,
+      counterId: activeCounterId,
+      counterName: activeCounterName,
       storeName: appSettings.cartName,
       upiId: appSettings.upiId,
       payeeName: appSettings.payeeName,
@@ -217,13 +240,15 @@ export const BillingScreen: React.FC<BillingScreenProps> = ({ onShowToast }) => 
     orderType,
     showPayModal,
     payModalMode,
+    activeCounterId,
+    activeCounterName,
     appSettings.cartName,
     appSettings.upiId,
     appSettings.payeeName,
   ]);
 
   const openCustomerDisplay = () => {
-    const url = `${window.location.origin}/?customer-display=1`;
+    const url = `${window.location.origin}/?customer-display=1&cart=${encodeURIComponent(activeCounterId)}`;
     window.open(url, 'fow_customer_display', 'popup,width=680,height=680');
   };
 
@@ -233,6 +258,8 @@ export const BillingScreen: React.FC<BillingScreenProps> = ({ onShowToast }) => 
     setCustomizingLineId(null);
     const paidMsg = {
       type: 'paid' as const,
+      counterId: activeCounterId,
+      counterName: activeCounterName,
       storeName: appSettings.cartName,
       storeAddress: appSettings.address,
       gstin: appSettings.gstin,
@@ -553,6 +580,35 @@ export const BillingScreen: React.FC<BillingScreenProps> = ({ onShowToast }) => 
           </div>
         </div>
 
+        {linkedOnlineOrder && (
+          <div
+            style={{
+              background: '#eff6ff',
+              borderBottom: '1px solid #bfdbfe',
+              padding: '6px 12px',
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'space-between',
+              gap: 8,
+              fontSize: 12,
+              color: '#1e3a8a',
+            }}
+          >
+            <span>
+              <strong>Online Order {linkedOnlineOrder.orderNo}</strong> •{' '}
+              {linkedOnlineOrder.customerName} (Auto-Ready on payment)
+            </span>
+            <button
+              type="button"
+              className="btn btn-ghost btn-sm"
+              style={{ padding: '2px 6px', fontSize: 11 }}
+              onClick={() => setActiveOnlineOrderId(null)}
+            >
+              Unlink
+            </button>
+          </div>
+        )}
+
         {/* Collapsible Customer & Loyalty Bar */}
         {(showCustomerBar || matchedCustomer) && (
           <div className="bill-customer-top">
@@ -561,9 +617,12 @@ export const BillingScreen: React.FC<BillingScreenProps> = ({ onShowToast }) => 
                 <span>Mobile / WhatsApp</span>
                 <input
                   type="tel"
+                  inputMode="numeric"
                   className="input input-sm"
                   placeholder="10-digit mobile"
                   value={customerPhone}
+                  onFocus={() => setCustPadTarget('phone')}
+                  onClick={() => setCustPadTarget('phone')}
                   onChange={(e) => {
                     const val = e.target.value;
                     setCustomerPhone(val);
@@ -583,10 +642,162 @@ export const BillingScreen: React.FC<BillingScreenProps> = ({ onShowToast }) => 
                   className="input input-sm"
                   placeholder="Customer name"
                   value={customerName}
+                  onFocus={() => setCustPadTarget('name')}
+                  onClick={() => setCustPadTarget('name')}
                   onChange={(e) => setCustomerName(e.target.value)}
                 />
               </label>
             </div>
+
+            {custPadTarget === 'phone' && (
+              <div style={{ marginTop: 8, background: '#f8fafc', border: '1px solid #e2e8f0', borderRadius: 10, padding: 8 }}>
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 6 }}>
+                  <span style={{ fontSize: 11, fontWeight: 700, color: '#475569' }}>
+                    Tap Mobile Number
+                  </span>
+                  <div className="row-actions" style={{ gap: 6 }}>
+                    <button
+                      type="button"
+                      className="btn btn-secondary btn-sm"
+                      style={{ padding: '2px 8px', fontSize: 11 }}
+                      onClick={() => setCustPadTarget('name')}
+                    >
+                      Name Keyboard
+                    </button>
+                    <button
+                      type="button"
+                      className="btn btn-primary btn-sm"
+                      style={{ padding: '2px 8px', fontSize: 11 }}
+                      onClick={() => setCustPadTarget(null)}
+                    >
+                      Done
+                    </button>
+                  </div>
+                </div>
+                <div className="pos-keypad" style={{ gap: 6 }}>
+                  {['1', '2', '3', '4', '5', '6', '7', '8', '9', 'C', '0', 'BACK'].map((key) => (
+                    <button
+                      key={key}
+                      type="button"
+                      className={`pos-keypad-btn ${key === 'C' || key === 'BACK' ? 'action' : ''}`}
+                      style={{ height: 38, fontSize: key === 'C' ? 12 : 18 }}
+                      onClick={() => {
+                        const nextVal =
+                          key === 'C'
+                            ? ''
+                            : key === 'BACK'
+                              ? customerPhone.slice(0, -1)
+                              : customerPhone.replace(/\D/g, '').length < 10
+                                ? customerPhone + key
+                                : customerPhone;
+                        setCustomerPhone(nextVal);
+                        setRedeemPoints(0);
+                        const clean = nextVal.replace(/\D/g, '');
+                        const found = customers.find((c) => c.phone === clean);
+                        if (found) setCustomerName(found.name);
+                      }}
+                    >
+                      {key === 'BACK' ? '⌫' : key === 'C' ? 'Clear' : key}
+                    </button>
+                  ))}
+                </div>
+              </div>
+            )}
+
+            {custPadTarget === 'name' && (
+              <div style={{ marginTop: 8, background: '#f8fafc', border: '1px solid #e2e8f0', borderRadius: 10, padding: 8 }}>
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 6 }}>
+                  <span style={{ fontSize: 11, fontWeight: 700, color: '#475569' }}>
+                    Tap Customer Name
+                  </span>
+                  <div className="row-actions" style={{ gap: 6 }}>
+                    <button
+                      type="button"
+                      className="btn btn-secondary btn-sm"
+                      style={{ padding: '2px 8px', fontSize: 11 }}
+                      onClick={() => setCustPadTarget('phone')}
+                    >
+                      123 Mobile
+                    </button>
+                    <button
+                      type="button"
+                      className="btn btn-primary btn-sm"
+                      style={{ padding: '2px 8px', fontSize: 11 }}
+                      onClick={() => setCustPadTarget(null)}
+                    >
+                      Done
+                    </button>
+                  </div>
+                </div>
+                <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
+                  {[
+                    ['Q', 'W', 'E', 'R', 'T', 'Y', 'U', 'I', 'O', 'P'],
+                    ['A', 'S', 'D', 'F', 'G', 'H', 'J', 'K', 'L'],
+                    ['Z', 'X', 'C', 'V', 'B', 'N', 'M', '⌫'],
+                  ].map((row, rIdx) => (
+                    <div key={rIdx} style={{ display: 'flex', gap: 4, justifyContent: 'center' }}>
+                      {row.map((ch) => (
+                        <button
+                          key={ch}
+                          type="button"
+                          className="pos-keypad-btn"
+                          style={{
+                            flex: 1,
+                            height: 34,
+                            fontSize: 13,
+                            fontWeight: 700,
+                            borderRadius: 6,
+                          }}
+                          onClick={() => {
+                            if (ch === '⌫') {
+                              setCustomerName(customerName.slice(0, -1));
+                            } else {
+                              const shouldUpper =
+                                customerName.length === 0 || customerName.endsWith(' ');
+                              setCustomerName(
+                                customerName + (shouldUpper ? ch : ch.toLowerCase())
+                              );
+                            }
+                          }}
+                        >
+                          {ch}
+                        </button>
+                      ))}
+                    </div>
+                  ))}
+                  <div style={{ display: 'flex', gap: 6, marginTop: 2 }}>
+                    <button
+                      type="button"
+                      className="pos-keypad-btn action"
+                      style={{ width: 64, height: 34, fontSize: 12, borderRadius: 6 }}
+                      onClick={() => setCustomerName('')}
+                    >
+                      Clear
+                    </button>
+                    <button
+                      type="button"
+                      className="pos-keypad-btn"
+                      style={{ flex: 1, height: 34, fontSize: 12, borderRadius: 6 }}
+                      onClick={() => {
+                        if (customerName && !customerName.endsWith(' ')) {
+                          setCustomerName(`${customerName} `);
+                        }
+                      }}
+                    >
+                      Space
+                    </button>
+                    <button
+                      type="button"
+                      className="btn btn-primary btn-sm"
+                      style={{ width: 70, height: 34, justifyContent: 'center' }}
+                      onClick={() => setCustPadTarget(null)}
+                    >
+                      Done
+                    </button>
+                  </div>
+                </div>
+              </div>
+            )}
 
             {nameSuggestions.length > 0 && (
               <div className="cust-suggest-row">
@@ -648,21 +859,50 @@ export const BillingScreen: React.FC<BillingScreenProps> = ({ onShowToast }) => 
               </p>
             </div>
           ) : (
-            totals.enriched.map(({ cartItem, menu, mods, lineTotal }) => {
-              const isSelected = customizingLineId === cartItem.lineId;
-              return (
-                <div
-                  key={cartItem.lineId}
-                  className={`zoho-cart-row ${isSelected ? 'selected' : ''}`}
-                  onClick={() => openItemCustomization(cartItem.lineId)}
-                >
-                  <div className="zoho-cart-info">
-                    <div className="zoho-cart-title">
-                      <span
-                        className={`fssai-mark ${menu.isVeg ? 'veg' : 'nonveg'}`}
-                      />
-                      <span>{menu.name}</span>
-                    </div>
+            <>
+              <div
+                style={{
+                  display: 'grid',
+                  gridTemplateColumns: 'minmax(0, 1fr) 84px 76px',
+                  alignItems: 'center',
+                  gap: 10,
+                  padding: '6px 14px',
+                  fontSize: 11,
+                  fontWeight: 500,
+                  color: 'var(--muted)',
+                  borderBottom: '1px solid var(--border)',
+                  background: 'var(--surface-2)',
+                }}
+              >
+                <span># &nbsp;Item</span>
+                <span style={{ textAlign: 'center' }}>Qty</span>
+                <span style={{ textAlign: 'right' }}>Amt</span>
+              </div>
+              {totals.enriched.map(({ cartItem, menu, mods, lineTotal }, idx) => {
+                const isSelected = customizingLineId === cartItem.lineId;
+                return (
+                  <div
+                    key={cartItem.lineId}
+                    className={`zoho-cart-row ${isSelected ? 'selected' : ''}`}
+                    onClick={() => openItemCustomization(cartItem.lineId)}
+                  >
+                    <div className="zoho-cart-info">
+                      <div className="zoho-cart-title">
+                        <span
+                          style={{
+                            fontSize: 12,
+                            color: 'var(--muted)',
+                            minWidth: 18,
+                            fontWeight: 500,
+                          }}
+                        >
+                          {idx + 1}.
+                        </span>
+                        <span
+                          className={`fssai-mark ${menu.isVeg ? 'veg' : 'nonveg'}`}
+                        />
+                        <span>{menu.name}</span>
+                      </div>
                     {mods.map((m) => (
                       <div key={m.id} className="zoho-cart-addon">
                         + {m.name} ({formatCurrency(m.price)})
@@ -706,8 +946,9 @@ export const BillingScreen: React.FC<BillingScreenProps> = ({ onShowToast }) => 
                     {formatCurrency(lineTotal)}
                   </div>
                 </div>
-              );
-            })
+                );
+              })}
+            </>
           )}
         </div>
 
@@ -1081,6 +1322,8 @@ export const BillingScreen: React.FC<BillingScreenProps> = ({ onShowToast }) => 
         <PaymentModal
           grandTotal={totals.grandTotal}
           initialMode={payModalMode}
+          counterId={activeCounterId}
+          counterName={activeCounterName}
           customerName={customerName.trim() || undefined}
           customerPhone={customerPhone.trim() || undefined}
           orderType={orderType}

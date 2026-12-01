@@ -1,19 +1,12 @@
 import React, { useMemo, useRef, useState } from 'react';
 import {
-  Clock,
-  Delete,
   Eye,
   EyeOff,
-  Lock,
   LogIn,
   MapPin,
   Minus,
   Plus,
-  ShieldCheck,
   ShoppingBag,
-  Sparkles,
-  Star,
-  User,
   UserPlus,
 } from 'lucide-react';
 import { BrandLogo } from './BrandLogo';
@@ -34,7 +27,7 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({
 }) => {
   const { loginStaff, menuItems, staffUsers } = usePos();
 
-  const [userId, setUserId] = useState('counter');
+  const [userId, setUserId] = useState('');
   const [password, setPassword] = useState('');
   const [showPin, setShowPin] = useState(false);
   const [error, setError] = useState('');
@@ -154,11 +147,16 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({
       <header className="site-nav">
         <div className="site-nav-inner">
           <div className="brand">
-            <BrandLogo height={38} />
+            <BrandLogo height={44} />
             <div>
-              <div className="brand-title">Food on Wheels</div>
-              <div className="brand-sub">
-                Indiranagar, Bengaluru • FSSAI {CART_SETTINGS.fssai}
+              <div
+                className="brand-title"
+                style={{ fontSize: 22, fontWeight: 800, letterSpacing: '0.02em', lineHeight: 1.15 }}
+              >
+                FOOD ON WHEELS
+              </div>
+              <div className="brand-sub" style={{ fontSize: 12 }}>
+                Freshly Fried &amp; Served Hot
               </div>
             </div>
           </div>
@@ -200,26 +198,7 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({
       <section className="site-hero">
         <div className="site-hero-inner">
           <div className="site-hero-text">
-            <div className="site-hero-badge">
-              <Sparkles size={13} /> Freshly Fried &amp; Served Hot • Cart #01
-            </div>
             <h1>Crispy Burgers, Loaded Fries &amp; Thick Shakes on Wheels</h1>
-            <p>
-              Order online for quick self-pickup or local Indiranagar delivery.
-              Pay seamlessly via PhonePe, GPay, or Paytm and earn loyalty points
-              on every order.
-            </p>
-            <div className="site-hero-stats">
-              <span>
-                <Star size={14} fill="#f59e0b" color="#f59e0b" /> 4.8 Rating
-              </span>
-              <span>
-                <Clock size={14} /> 15 Mins Prep
-              </span>
-              <span>
-                <ShieldCheck size={14} /> 100% Hygienic &amp; FSSAI Certified
-              </span>
-            </div>
             <div className="row-actions" style={{ marginTop: 18 }}>
               <button
                 className="btn btn-primary btn-lg"
@@ -231,6 +210,60 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({
                 Explore Menu ({liveMenu.length})
               </a>
             </div>
+
+            {/* Slow-Motion Floating Specials & Full Menu Strips (Left of Login Box) */}
+            {(specials.length > 0 || liveMenu.length > 0) && (
+              <div style={{ marginTop: 18 }}>
+                <div
+                  className="row-actions"
+                  style={{ justifyContent: 'space-between', marginBottom: 6 }}
+                >
+                  <span style={{ fontSize: 13, fontWeight: 700, color: '#e2e8f0' }}>
+                    Today&apos;s Specials &amp; Combos
+                  </span>
+                  <button
+                    type="button"
+                    className="btn btn-ghost btn-sm"
+                    style={{ color: '#7dd3fc' }}
+                    onClick={onOpenCustomerPortal}
+                  >
+                    Order Now &rarr;
+                  </button>
+                </div>
+                <div className="site-marquee-wrap" style={{ color: 'var(--text)' }}>
+                  <div className="site-marquee-track specials">
+                    {(specials.length > 0 ? specials : liveMenu).map((item) =>
+                      renderMenuCard(item, 'hero-sp-a', 115, true)
+                    )}
+                    {(specials.length > 0 ? specials : liveMenu).map((item) =>
+                      renderMenuCard(item, 'hero-sp-b', 115, true)
+                    )}
+                  </div>
+                </div>
+              </div>
+            )}
+
+            {liveMenu.length > 0 && (
+              <div id="menu-showcase" style={{ marginTop: 12 }}>
+                <div
+                  className="row-actions"
+                  style={{ justifyContent: 'space-between', marginBottom: 6 }}
+                >
+                  <span style={{ fontSize: 13, fontWeight: 700, color: '#e2e8f0' }}>
+                    Full Cart Menu ({liveMenu.length})
+                  </span>
+                  <span style={{ fontSize: 11.5, color: '#94a3b8' }}>
+                    Click any item to order online
+                  </span>
+                </div>
+                <div className="site-marquee-wrap" style={{ color: 'var(--text)' }}>
+                  <div className="site-marquee-track menu">
+                    {liveMenu.map((item) => renderMenuCard(item, 'hero-mn-a', 110, false))}
+                    {liveMenu.map((item) => renderMenuCard(item, 'hero-mn-b', 110, false))}
+                  </div>
+                </div>
+              </div>
+            )}
           </div>
 
           <div
@@ -239,31 +272,31 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({
             className="site-hero-login-card"
           >
             <div className="site-hero-login-head">
-              <BrandLogo height={30} />
+              <div className="fow-badge-square">FOW</div>
               <div>
-                <h3>Staff POS Login</h3>
-                <p className="muted">Counter, Warehouse, Manager &amp; Admin</p>
+                <h3>Staff sign in</h3>
+                <p>Counter, warehouse, manager &amp; admin</p>
               </div>
             </div>
 
-            <form onSubmit={handleSubmit} className="stack-sm">
-              <label className="field">
-                <span>User ID</span>
-                <div className="search-box">
-                  <User size={15} />
-                  <input
-                    type="text"
-                    value={userId}
-                    onChange={(e) => setUserId(e.target.value)}
-                    placeholder="counter / manager / admin"
-                  />
-                </div>
+            <form onSubmit={handleSubmit} className="stack-sm" style={{ gap: 12 }}>
+              <label className="field" style={{ gap: 5 }}>
+                <span style={{ fontSize: 12.5, fontWeight: 700, color: '#1f2937' }}>User ID</span>
+                <input
+                  type="text"
+                  className="login-pill-input"
+                  value={userId}
+                  onChange={(e) => {
+                    setUserId(e.target.value);
+                    setError('');
+                  }}
+                  placeholder="Enter your user ID"
+                />
               </label>
 
-              <label className="field">
-                <span>Numeric PIN</span>
-                <div className="search-box">
-                  <Lock size={15} />
+              <label className="field" style={{ gap: 5 }}>
+                <span style={{ fontSize: 12.5, fontWeight: 700, color: '#1f2937' }}>Numeric PIN</span>
+                <div className="login-pin-wrap">
                   <input
                     ref={pinInputRef}
                     type={showPin ? 'text' : 'password'}
@@ -274,12 +307,21 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({
                       setPassword(e.target.value.replace(/\D/g, '').slice(0, 12));
                       setError('');
                     }}
-                    placeholder="Tap keypad or type PIN"
-                    className="pos-pin-input"
+                    placeholder="••••••"
+                    className="login-pill-input"
+                    style={{ paddingRight: 40, letterSpacing: showPin ? '0.06em' : '0.2em' }}
                   />
                   <button
                     type="button"
                     className="icon-btn"
+                    style={{
+                      position: 'absolute',
+                      right: 8,
+                      top: '50%',
+                      transform: 'translateY(-50%)',
+                      border: 'none',
+                      background: 'transparent',
+                    }}
                     onClick={() => setShowPin((prev) => !prev)}
                     title={showPin ? 'Hide PIN' : 'Show PIN'}
                     aria-label={showPin ? 'Hide PIN' : 'Show PIN'}
@@ -289,7 +331,7 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({
                 </div>
               </label>
 
-              <div className="pos-keypad" role="group" aria-label="POS Numeric Keypad">
+              <div className="pos-keypad" style={{ gap: 8 }} role="group" aria-label="POS Numeric Keypad">
                 {['1', '2', '3', '4', '5', '6', '7', '8', '9', 'C', '0', 'BACK'].map(
                   (key) => (
                     <button
@@ -307,7 +349,7 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({
                             : `Digit ${key}`
                       }
                     >
-                      {key === 'BACK' ? <Delete size={17} /> : key === 'C' ? 'Clear' : key}
+                      {key === 'BACK' ? 'Del' : key === 'C' ? 'Clear' : key}
                     </button>
                   )
                 )}
@@ -315,73 +357,44 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({
 
               {error && <div className="error-text">{error}</div>}
 
-              <button type="submit" className="btn btn-primary btn-lg">
-                <LogIn size={16} /> Sign In
+              <button
+                type="submit"
+                className={`login-submit-pill ${userId.trim() && password.trim() ? 'ready' : ''}`}
+              >
+                Sign in
               </button>
             </form>
 
-            <div className="demo-creds-box">
-              <div className="bom-title">Quick Demo Credentials</div>
-              <div className="demo-cred-btns">
-                {(staffUsers && staffUsers.length > 0
-                  ? staffUsers
-                  : Object.entries(STAFF_CREDENTIALS).map(([uid, info]) => ({
-                      userId: uid,
-                      ...info,
-                    }))
-                ).map((info) => (
-                  <button
-                    key={info.userId}
-                    type="button"
-                    className="btn btn-secondary btn-sm"
-                    onClick={() => {
-                      setUserId(info.userId);
-                      setPassword(info.password);
-                      setError('');
-                    }}
-                  >
-                    {info.counterId ? info.displayName.split(' (')[0] : info.role} ({info.userId} / {info.password})
-                  </button>
-                ))}
+            <div className="login-demo-roles">
+              <div className="login-demo-roles-title">Quick demo roles</div>
+              <div className="login-demo-roles-list">
+                {(['Counter', 'Warehouse', 'Manager', 'Admin'] as const).map((r) => {
+                  const list =
+                    staffUsers && staffUsers.length > 0
+                      ? staffUsers
+                      : Object.entries(STAFF_CREDENTIALS).map(([uid, info]) => ({
+                          userId: uid,
+                          ...info,
+                        }));
+                  const match = list.find((u) => u.role === r);
+                  if (!match) return null;
+                  return (
+                    <button
+                      key={r}
+                      type="button"
+                      className="login-role-pill"
+                      onClick={() => {
+                        setUserId(match.userId.toUpperCase());
+                        setPassword(match.password);
+                        setError('');
+                      }}
+                    >
+                      {r}
+                    </button>
+                  );
+                })}
               </div>
             </div>
-          </div>
-        </div>
-      </section>
-
-      {/* Specials & Offers Strip (Moving Left to Right) */}
-      {specials.length > 0 && (
-        <section className="site-section">
-          <div className="site-section-head">
-            <h2>Today&apos;s Specials &amp; Combos</h2>
-            <button
-              className="btn btn-ghost btn-sm"
-              onClick={onOpenCustomerPortal}
-            >
-              Order Now &rarr;
-            </button>
-          </div>
-          <div className="site-marquee-wrap">
-            <div className="site-marquee-track specials">
-              {specials.map((item) => renderMenuCard(item, 'sp-a', 150, true))}
-              {specials.map((item) => renderMenuCard(item, 'sp-b', 150, true))}
-            </div>
-          </div>
-        </section>
-      )}
-
-      {/* Full Menu Showcase (Moving Left to Right) */}
-      <section className="site-section" id="menu-showcase">
-        <div className="site-section-head">
-          <h2>Full Cart Menu</h2>
-          <span className="muted">
-            Click any item to register &amp; place an online order
-          </span>
-        </div>
-        <div className="site-marquee-wrap">
-          <div className="site-marquee-track menu">
-            {liveMenu.map((item) => renderMenuCard(item, 'mn-a', 140, false))}
-            {liveMenu.map((item) => renderMenuCard(item, 'mn-b', 140, false))}
           </div>
         </div>
       </section>
@@ -406,12 +419,11 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({
 
       {/* Footer */}
       <footer className="site-footer">
-        <div>
-          <strong>{CART_SETTINGS.cartName}</strong> • {CART_SETTINGS.address}
-        </div>
-        <div>
-          GSTIN: {CART_SETTINGS.gstin} • FSSAI: {CART_SETTINGS.fssai}
-        </div>
+        <span>
+          <strong>FOOD ON WHEELS</strong> &bull; GSTIN: {CART_SETTINGS.gstin} &bull; FSSAI:{' '}
+          {CART_SETTINGS.fssai} &bull; &copy; {new Date().getFullYear()} PRAVEEN KUMAR &bull; All
+          Rights Reserved.
+        </span>
       </footer>
     </div>
   );

@@ -7,6 +7,7 @@ import {
   ChevronRight,
   MapPin,
   Plus,
+  Receipt,
   Search,
   Truck,
   X,
@@ -17,6 +18,7 @@ import { formatCurrency } from '../utils/inventory';
 
 interface OnlineOrdersScreenProps {
   onShowToast: (msg: string) => void;
+  onOpenBilling?: () => void;
 }
 
 const NEXT_STAGE: Partial<
@@ -41,6 +43,7 @@ function formatDuration(ms: number): string {
 
 export const OnlineOrdersScreen: React.FC<OnlineOrdersScreenProps> = ({
   onShowToast,
+  onOpenBilling,
 }) => {
   const [nowMs, setNowMs] = useState(() => Date.now());
   const frozenAtRef = React.useRef<Record<string, number>>({});
@@ -52,12 +55,13 @@ export const OnlineOrdersScreen: React.FC<OnlineOrdersScreenProps> = ({
   const {
     role,
     activeCounterId,
+    allowedCounterIds,
     locations,
     bills,
     menuItems,
     onlineOrders,
     placeOnlineOrder,
-    confirmOnlineOrderPayment,
+    loadOnlineOrderToBilling,
     acceptOnlineOrder,
     advanceOnlineOrder,
     rejectOnlineOrder,
@@ -119,8 +123,12 @@ export const OnlineOrdersScreen: React.FC<OnlineOrdersScreenProps> = ({
     () =>
       isCounterRole
         ? onlineOrders.filter((o) => (o.counterId || 'counter-a') === activeCounterId)
-        : onlineOrders,
-    [onlineOrders, isCounterRole, activeCounterId]
+        : allowedCounterIds
+          ? onlineOrders.filter((o) =>
+              allowedCounterIds.includes(o.counterId || 'counter-a')
+            )
+          : onlineOrders,
+    [onlineOrders, isCounterRole, activeCounterId, allowedCounterIds]
   );
 
   const filteredOrders = useMemo(() => {
@@ -230,6 +238,7 @@ export const OnlineOrdersScreen: React.FC<OnlineOrdersScreenProps> = ({
       customerName: simName,
       customerPhone: simPhone,
       deliveryAddress: simAddr,
+      paidSignal: simSource === 'Website' ? 'Pending (Pay at Counter)' : undefined,
       items: valid,
     });
     onShowToast(
@@ -462,7 +471,7 @@ export const OnlineOrdersScreen: React.FC<OnlineOrdersScreenProps> = ({
                             </div>
                           </div>
 
-                          {role !== 'Manager' && (o.status === 'New' || nextStep) && (
+                          {role !== 'Manager' && (o.status === 'New' || nextStep || (isUnpaid && !o.billNo)) && (
                             <div
                               className="kanban-action-bar"
                               onClick={(e) => e.stopPropagation()}
@@ -479,52 +488,35 @@ export const OnlineOrdersScreen: React.FC<OnlineOrdersScreenProps> = ({
                                   >
                                     <X size={13} />
                                   </button>
-                                  {isUnpaid ? (
-                                    <>
-                                      <button
-                                        className="btn btn-secondary btn-sm"
-                                        style={{
-                                          flex: 1,
-                                          background: '#fef3c7',
-                                          color: '#92400e',
-                                          borderColor: '#f59e0b',
-                                        }}
-                                        onClick={() => {
-                                          confirmOnlineOrderPayment(o.id, 'Cash');
-                                          onShowToast(`${o.orderNo} Cash payment confirmed! Now click Accept.`);
-                                        }}
-                                      >
-                                        Confirm Cash ✓
-                                      </button>
-                                      <button
-                                        className="btn btn-secondary btn-sm"
-                                        style={{
-                                          flex: 1,
-                                          background: '#ede9fe',
-                                          color: '#5b21b6',
-                                          borderColor: '#8b5cf6',
-                                        }}
-                                        onClick={() => {
-                                          confirmOnlineOrderPayment(o.id, 'UPI');
-                                          onShowToast(`${o.orderNo} UPI payment confirmed! Now click Accept.`);
-                                        }}
-                                      >
-                                        Confirm UPI ✓
-                                      </button>
-                                    </>
-                                  ) : (
-                                    <button
-                                      className="btn btn-success btn-sm"
-                                      style={{ flex: 1 }}
-                                      onClick={() => {
-                                        acceptOnlineOrder(o.id);
-                                        onShowToast(`${o.orderNo} accepted! Moved to Preparing.`);
-                                      }}
-                                    >
-                                      <Check size={13} /> Accept &rarr;
-                                    </button>
-                                  )}
+                                  <button
+                                    className="btn btn-success btn-sm"
+                                    style={{ flex: 1 }}
+                                    onClick={() => {
+                                      acceptOnlineOrder(o.id);
+                                      onShowToast(`${o.orderNo} accepted! Moved to Preparing.`);
+                                    }}
+                                  >
+                                    <Check size={13} /> Accept &rarr;
+                                  </button>
                                 </>
+                              )}
+                              {isUnpaid && !o.billNo && (
+                                <button
+                                  className="btn btn-secondary btn-sm"
+                                  style={{
+                                    flex: 1,
+                                    background: '#eff6ff',
+                                    color: '#1d4ed8',
+                                    borderColor: '#93c5fd',
+                                    fontWeight: 700,
+                                  }}
+                                  onClick={() => {
+                                    loadOnlineOrderToBilling(o.id);
+                                    onOpenBilling?.();
+                                  }}
+                                >
+                                  <Receipt size={13} /> Bill in POS &rarr;
+                                </button>
                               )}
                               {nextStep && (
                                 <button
@@ -706,51 +698,9 @@ export const OnlineOrdersScreen: React.FC<OnlineOrdersScreenProps> = ({
                       </td>
                       <td onClick={(e) => e.stopPropagation()}>
                         {isUnpaid ? (
-                          <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
-                            <span className="pill pill-amber" style={{ alignSelf: 'flex-start' }}>
-                              ⏳ Pay at Counter
-                            </span>
-                            {role !== 'Manager' && o.status === 'New' && (
-                              <div className="row-actions" style={{ gap: 4 }}>
-                                <button
-                                  className="btn btn-secondary btn-sm"
-                                  style={{
-                                    background: '#fef3c7',
-                                    color: '#92400e',
-                                    borderColor: '#f59e0b',
-                                    padding: '2px 7px',
-                                    fontSize: 11,
-                                  }}
-                                  onClick={() => {
-                                    confirmOnlineOrderPayment(o.id, 'Cash');
-                                    onShowToast(
-                                      `${o.orderNo} Cash payment confirmed! Now click Accept.`
-                                    );
-                                  }}
-                                >
-                                  Cash ✓
-                                </button>
-                                <button
-                                  className="btn btn-secondary btn-sm"
-                                  style={{
-                                    background: '#ede9fe',
-                                    color: '#5b21b6',
-                                    borderColor: '#8b5cf6',
-                                    padding: '2px 7px',
-                                    fontSize: 11,
-                                  }}
-                                  onClick={() => {
-                                    confirmOnlineOrderPayment(o.id, 'UPI');
-                                    onShowToast(
-                                      `${o.orderNo} UPI payment confirmed! Now click Accept.`
-                                    );
-                                  }}
-                                >
-                                  UPI ✓
-                                </button>
-                              </div>
-                            )}
-                          </div>
+                          <span className="pill pill-amber">
+                            ⏳ Pay at Counter
+                          </span>
                         ) : (
                           <span className="pill pill-green">
                             ✓ {o.paidSignal}
@@ -788,20 +738,35 @@ export const OnlineOrdersScreen: React.FC<OnlineOrdersScreenProps> = ({
                                 >
                                   <X size={13} />
                                 </button>
-                                {!isUnpaid && (
-                                  <button
-                                    className="btn btn-success btn-sm"
-                                    onClick={() => {
-                                      acceptOnlineOrder(o.id);
-                                      onShowToast(
-                                        `${o.orderNo} accepted! Moved to Accepted.`
-                                      );
-                                    }}
-                                  >
-                                    <Check size={13} /> Accept &rarr;
-                                  </button>
-                                )}
+                                <button
+                                  className="btn btn-success btn-sm"
+                                  onClick={() => {
+                                    acceptOnlineOrder(o.id);
+                                    onShowToast(
+                                      `${o.orderNo} accepted! Moved to Preparing.`
+                                    );
+                                  }}
+                                >
+                                  <Check size={13} /> Accept &rarr;
+                                </button>
                               </>
+                            )}
+                            {isUnpaid && !o.billNo && (
+                              <button
+                                className="btn btn-secondary btn-sm"
+                                style={{
+                                  background: '#eff6ff',
+                                  color: '#1d4ed8',
+                                  borderColor: '#93c5fd',
+                                  fontWeight: 700,
+                                }}
+                                onClick={() => {
+                                  loadOnlineOrderToBilling(o.id);
+                                  onOpenBilling?.();
+                                }}
+                              >
+                                <Receipt size={13} /> Bill in POS &rarr;
+                              </button>
                             )}
                             {nextStep && (
                               <button
@@ -945,7 +910,9 @@ export const OnlineOrdersScreen: React.FC<OnlineOrdersScreenProps> = ({
           >
             All Counters ({onlineOrders.length})
           </button>
-          {counterLocations.map((c) => {
+          {counterLocations
+            .filter((c) => !allowedCounterIds || allowedCounterIds.includes(c.id))
+            .map((c) => {
             const cOrders = onlineOrders.filter(
               (o) =>
                 (o.counterId || 'counter-a') === c.id &&
@@ -1004,7 +971,9 @@ export const OnlineOrdersScreen: React.FC<OnlineOrdersScreenProps> = ({
                 </div>
               </button>
 
-              {counterLocations.map((c) => {
+              {counterLocations
+            .filter((c) => !allowedCounterIds || allowedCounterIds.includes(c.id))
+            .map((c) => {
                 const cAll = onlineOrders.filter(
                   (o) => (o.counterId || 'counter-a') === c.id
                 );

@@ -57,8 +57,14 @@ export const CustomerMobilePortal: React.FC<CustomerMobilePortalProps> = ({
     addCustomer,
   } = usePos();
 
+  const dedicatedCartId =
+    typeof window !== 'undefined'
+      ? new URLSearchParams(window.location.search).get('cart')?.trim() || ''
+      : '';
+  const targetCounterId = dedicatedCartId || activeCounterId;
+
   const activeCounterName =
-    locations.find((l) => l.id === activeCounterId)?.name ?? 'Counter A';
+    locations.find((l) => l.id === targetCounterId)?.name ?? 'Counter A';
   const trimmedCounterName = activeCounterName.split(' (')[0];
 
   const savedProfile = (() => {
@@ -291,6 +297,7 @@ export const CustomerMobilePortal: React.FC<CustomerMobilePortalProps> = ({
     if (cartLines.length === 0) return;
     const created = placeOnlineOrder({
       source: 'Website',
+      counterId: targetCounterId,
       customerName: custName,
       customerPhone: custPhone,
       customerEmail: custEmail,

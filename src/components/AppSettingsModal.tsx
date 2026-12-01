@@ -7,6 +7,8 @@ import {
   EyeOff,
   Globe,
   Mail,
+  MapPin,
+  Pencil,
   Plus,
   Printer,
   Save,
@@ -38,9 +40,9 @@ type SettingsSection =
   | 'store'
   | 'owner'
   | 'counters'
+  | 'vendors'
   | 'wastage'
   | 'pos'
-  | 'users'
   | 'printer'
   | 'integrations';
 
@@ -49,6 +51,8 @@ export const AppSettingsScreen: React.FC<AppSettingsScreenProps> = ({
 }) => {
   const {
     role,
+    loggedInDisplayName,
+    allowedCounterIds,
     appSettings,
     updateAppSettings,
     staffUsers,
@@ -60,6 +64,8 @@ export const AppSettingsScreen: React.FC<AppSettingsScreenProps> = ({
     wastageLogs,
     logWastage,
     addCounterLocation,
+    updateCounterLocation,
+    deleteCounterLocation,
     addVendor,
   } = usePos();
   const [showWastageModal, setShowWastageModal] = useState(false);
@@ -72,8 +78,16 @@ export const AppSettingsScreen: React.FC<AppSettingsScreenProps> = ({
     ...(staffUsers || []),
   ]);
   const [usersDirty, setUsersDirty] = useState(false);
+  const [editingUserIdx, setEditingUserIdx] = useState<number | null>(null);
   const [showPasswords, setShowPasswords] = useState<Record<number, boolean>>({});
   const [newCounterName, setNewCounterName] = useState('');
+  const [newCounterAddress, setNewCounterAddress] = useState('');
+  const [newCounterGeotag, setNewCounterGeotag] = useState('');
+  const [selectedCounterId, setSelectedCounterId] = useState<string | null>(null);
+  const [editingCounterId, setEditingCounterId] = useState<string | null>(null);
+  const [editCounterName, setEditCounterName] = useState('');
+  const [editCounterAddress, setEditCounterAddress] = useState('');
+  const [editCounterGeotag, setEditCounterGeotag] = useState('');
   const [newVendorName, setNewVendorName] = useState('');
   const [newVendorPhone, setNewVendorPhone] = useState('');
   const [newVendorCat, setNewVendorCat] = useState('Frozen');
@@ -157,8 +171,14 @@ export const AppSettingsScreen: React.FC<AppSettingsScreenProps> = ({
     },
     {
       id: 'counters',
-      label: 'Counters & Vendors (N)',
-      desc: 'Add counters, warehouse & vendors',
+      label: 'Counters, Users & Roles',
+      desc: 'Counters, Managers, Staff & Shifts',
+      icon: <ShieldCheck size={17} />,
+    },
+    {
+      id: 'vendors',
+      label: 'Vendors',
+      desc: 'Listed suppliers & categories',
       icon: <Truck size={17} />,
     },
     {
@@ -172,12 +192,6 @@ export const AppSettingsScreen: React.FC<AppSettingsScreenProps> = ({
       label: 'POS & Discount Rules',
       desc: 'Counter limits & approvals',
       icon: <Sliders size={17} />,
-    },
-    {
-      id: 'users',
-      label: 'Users & Roles',
-      desc: 'Counter, Manager & Admin',
-      icon: <ShieldCheck size={17} />,
     },
     {
       id: 'printer',
@@ -399,106 +413,967 @@ export const AppSettingsScreen: React.FC<AppSettingsScreenProps> = ({
             </div>
           )}
 
-          {section === 'counters' && (
-            <div className="stack-md">
-              <div className="card pad-md stack-md">
-                <h3 style={{ margin: 0 }}>Counters &amp; Facilities ({locations.length})</h3>
+          {section === 'counters' && (() => {
+            const isAdmin = role === 'Admin';
+            const counterLocations = locations.filter((l) => l.type === 'Counter');
+            const scopedCounters =
+              !isAdmin && allowedCounterIds
+                ? counterLocations.filter((c) => allowedCounterIds.includes(c.id))
+                : counterLocations;
+            const activeCounter =
+              scopedCounters.find((c) => c.id === selectedCounterId) ||
+              scopedCounters[0] ||
+              null;
+            const defaultCounterId = activeCounter?.id || counterLocations[0]?.id || 'counter-a';
+
+            const handleCaptureGps = (setter: (val: string) => void) => {
+              if (!navigator.geolocation) {
+                onShowToast('GPS geolocation is not supported in this browser.');
+                return;
+              }
+              navigator.geolocation.getCurrentPosition(
+                (pos) => {
+                  const tag = `${pos.coords.latitude.toFixed(6)}, ${pos.coords.longitude.toFixed(6)}`;
+                  setter(tag);
+                  onShowToast(`Captured GPS Geotag: ${tag}`);
+                },
+                () => {
+                  onShowToast('Could not capture GPS location. You can type coordinates manually.');
+                },
+                { enableHighAccuracy: true, timeout: 6000 }
+              );
+            };
+
+            const addUserWithRole = (targetRole: Role, targetCounterId?: string) => {
+              setUsersDirty(true);
+              const cid = targetCounterId || defaultCounterId;
+              if (targetRole === 'Counter') {
+                setSelectedCounterId(cid);
+              }
+              setEditingUserIdx(editableUsers.length);
+              setEditableUsers((prev) => [
+                ...prev,
+                {
+                  userId:
+                    targetRole === 'Manager'
+                      ? `MGR_${prev.length + 1}`
+                      : targetRole === 'Warehouse'
+                        ? `WH_${prev.length + 1}`
+                        : `CM_${prev.length + 1}`,
+                  displayName:
+                    targetRole === 'Manager'
+                      ? `MANAGER ${prev.length + 1}`
+                      : targetRole === 'Warehouse'
+                        ? `WAREHOUSE ${prev.length + 1}`
+                        : `COUNTER MANAGER ${prev.length + 1}`,
+                  phone: '',
+                  role: targetRole,
+                  counterId: targetRole === 'Counter' ? cid : undefined,
+                  assignedCounterIds:
+                    targetRole === 'Manager' && counterLocations[0]
+                      ? [counterLocations[0].id]
+                      : undefined,
+                  shiftName: targetRole === 'Counter' ? 'SHIFT 1 (MORNING)' : 'ALL SHIFTS',
+                  managerId:
+                    targetRole === 'Counter'
+                      ? isAdmin
+                        ? 'ADMIN'
+                        : loggedInDisplayName
+                      : 'ADMIN',
+                  password: '123',
+                },
+              ]);
+            };
+
+            const saveAllUsers = () => {
+              const cleaned = editableUsers
+                .map((u) => ({
+                  ...u,
+                  userId: u.userId.trim().toUpperCase(),
+                  displayName: (u.displayName.trim() || u.userId.trim()).toUpperCase(),
+                  phone: u.phone ? u.phone.replace(/\D/g, '').slice(0, 12) : undefined,
+                  counterId: u.role === 'Counter' ? u.counterId || defaultCounterId : undefined,
+                  assignedCounterIds:
+                    u.role === 'Manager' &&
+                    Array.isArray(u.assignedCounterIds) &&
+                    u.assignedCounterIds.length > 0
+                      ? u.assignedCounterIds
+                      : undefined,
+                  shiftName: u.shiftName ? u.shiftName.trim().toUpperCase() : undefined,
+                  managerId: u.managerId ? u.managerId.trim().toUpperCase() : undefined,
+                }))
+                .filter((u) => u.userId && u.password);
+              if (cleaned.length === 0) {
+                onShowToast('At least one valid user with ID and password is required.');
+                return;
+              }
+              updateStaffUsers(cleaned);
+              setUsersDirty(false);
+              onShowToast(`Saved ${cleaned.length} user accounts.`);
+            };
+
+            const reportingOptions = Array.from(
+              new Set([
+                'ADMIN',
+                ...editableUsers
+                  .filter((x) => x.role === 'Manager' || x.role === 'Admin')
+                  .map((x) => (x.displayName || x.userId).trim().toUpperCase())
+                  .filter(Boolean),
+                ...editableUsers
+                  .map((x) => (x.managerId || '').trim().toUpperCase())
+                  .filter(Boolean),
+              ])
+            );
+
+            const selectedCounterStaff = activeCounter
+              ? editableUsers
+                  .map((u, idx) => ({ u, idx }))
+                  .filter(
+                    ({ u }) =>
+                      u.role === 'Counter' && (u.counterId || 'counter-a') === activeCounter.id
+                  )
+              : [];
+
+            return (
+              <div className="stack-md">
+                <datalist id="shift-presets">
+                  <option value="SHIFT 1 (MORNING)" />
+                  <option value="SHIFT 2 (EVENING)" />
+                  <option value="SHIFT 3 (NIGHT)" />
+                  <option value="ALL SHIFTS" />
+                </datalist>
+
+                {/* 1. Counters List + Create Counter */}
+                <div className="card pad-md stack-md">
+                  <div className="row-actions" style={{ justifyContent: 'space-between', flexWrap: 'wrap' }}>
+                    <div>
+                      <h3 style={{ margin: 0 }}>Counters ({scopedCounters.length})</h3>
+                      <p className="muted" style={{ margin: '3px 0 0', fontSize: 12.5 }}>
+                        Add Counters with Address &amp; Geotag. Click any Counter to add or manage its Counter Managers &amp; Shifts.
+                      </p>
+                    </div>
+                  </div>
+
+                  {/* Compact Add Counter Row */}
+                  <div
+                    style={{
+                      display: 'grid',
+                      gridTemplateColumns: '1.2fr 1.5fr 1.2fr auto auto',
+                      gap: 8,
+                      alignItems: 'center',
+                    }}
+                  >
+                    <input
+                      className="input input-sm"
+                      style={{ textTransform: 'uppercase' }}
+                      placeholder="COUNTER NAME (E.G. MG ROAD)"
+                      value={newCounterName}
+                      onChange={(e) => setNewCounterName(e.target.value.toUpperCase())}
+                    />
+                    <input
+                      className="input input-sm"
+                      style={{ textTransform: 'uppercase' }}
+                      placeholder="ADDRESS (E.G. OPP. METRO GATE 2)"
+                      value={newCounterAddress}
+                      onChange={(e) => setNewCounterAddress(e.target.value.toUpperCase())}
+                    />
+                    <input
+                      className="input input-sm"
+                      placeholder="GEOTAG (LAT, LNG)"
+                      value={newCounterGeotag}
+                      onChange={(e) => setNewCounterGeotag(e.target.value)}
+                    />
+                    <button
+                      type="button"
+                      className="btn btn-secondary btn-sm"
+                      onClick={() => handleCaptureGps(setNewCounterGeotag)}
+                      title="Capture current GPS coordinates"
+                    >
+                      <MapPin size={14} /> GPS
+                    </button>
+                    <button
+                      type="button"
+                      className="btn btn-primary btn-sm"
+                      onClick={() => {
+                        if (!newCounterName.trim()) return;
+                        const newId = addCounterLocation(
+                          newCounterName,
+                          newCounterAddress,
+                          newCounterGeotag
+                        );
+                        if (newId) setSelectedCounterId(newId);
+                        onShowToast(`Added counter ${newCounterName.toUpperCase()}`);
+                        setNewCounterName('');
+                        setNewCounterAddress('');
+                        setNewCounterGeotag('');
+                      }}
+                    >
+                      <Plus size={14} /> Add Counter
+                    </button>
+                  </div>
+
+                  {/* Counters Table */}
+                  <div style={{ overflowX: 'auto' }}>
+                    <table className="data-table compact">
+                      <thead>
+                        <tr>
+                          <th>Counter Name</th>
+                          <th>Address</th>
+                          <th>Geotag</th>
+                          <th>Managers</th>
+                          <th>Created By</th>
+                          <th align="right">Actions</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {scopedCounters.map((c) => {
+                          const isSelected = activeCounter?.id === c.id;
+                          const isEditing = editingCounterId === c.id;
+                          const mgrCount = editableUsers.filter(
+                            (u) => u.role === 'Counter' && (u.counterId || 'counter-a') === c.id
+                          ).length;
+
+                          if (isEditing) {
+                            return (
+                              <tr key={c.id} style={{ background: '#eff6ff' }}>
+                                <td>
+                                  <input
+                                    className="input input-sm"
+                                    style={{ textTransform: 'uppercase', minWidth: 150 }}
+                                    value={editCounterName}
+                                    onChange={(e) => setEditCounterName(e.target.value.toUpperCase())}
+                                  />
+                                </td>
+                                <td>
+                                  <input
+                                    className="input input-sm"
+                                    style={{ textTransform: 'uppercase', minWidth: 180 }}
+                                    placeholder="ADDRESS"
+                                    value={editCounterAddress}
+                                    onChange={(e) => setEditCounterAddress(e.target.value.toUpperCase())}
+                                  />
+                                </td>
+                                <td>
+                                  <div className="row-actions" style={{ gap: 4 }}>
+                                    <input
+                                      className="input input-sm"
+                                      style={{ minWidth: 145 }}
+                                      placeholder="LAT, LNG"
+                                      value={editCounterGeotag}
+                                      onChange={(e) => setEditCounterGeotag(e.target.value)}
+                                    />
+                                    <button
+                                      type="button"
+                                      className="icon-btn"
+                                      onClick={() => handleCaptureGps(setEditCounterGeotag)}
+                                      title="Capture GPS"
+                                    >
+                                      <MapPin size={13} />
+                                    </button>
+                                  </div>
+                                </td>
+                                <td>
+                                  <span className="pill pill-amber">{mgrCount} STAFF</span>
+                                </td>
+                                <td style={{ fontSize: 12 }}>{c.createdByManager || 'SYSTEM'}</td>
+                                <td align="right" style={{ whiteSpace: 'nowrap' }}>
+                                  <div className="row-actions" style={{ justifyContent: 'flex-end', gap: 6 }}>
+                                    <button
+                                      type="button"
+                                      className="btn btn-primary btn-sm"
+                                      onClick={() => {
+                                        if (!editCounterName.trim()) return;
+                                        updateCounterLocation(
+                                          c.id,
+                                          editCounterName,
+                                          editCounterAddress,
+                                          editCounterGeotag
+                                        );
+                                        setEditingCounterId(null);
+                                        onShowToast(`Updated ${editCounterName.toUpperCase()}`);
+                                      }}
+                                    >
+                                      Save
+                                    </button>
+                                    <button
+                                      type="button"
+                                      className="btn btn-ghost btn-sm"
+                                      onClick={() => setEditingCounterId(null)}
+                                    >
+                                      Cancel
+                                    </button>
+                                  </div>
+                                </td>
+                              </tr>
+                            );
+                          }
+
+                          return (
+                            <tr
+                              key={c.id}
+                              onClick={() => setSelectedCounterId(c.id)}
+                              style={{
+                                cursor: 'pointer',
+                                background: isSelected ? '#eff6ff' : undefined,
+                              }}
+                            >
+                              <td>
+                                <div className="row-actions" style={{ gap: 8 }}>
+                                  <span
+                                    style={{
+                                      width: 8,
+                                      height: 8,
+                                      borderRadius: '50%',
+                                      background: isSelected ? '#2563eb' : '#cbd5e1',
+                                      display: 'inline-block',
+                                      flexShrink: 0,
+                                    }}
+                                  />
+                                  <div>
+                                    <strong>{c.name.toUpperCase()}</strong>
+                                  </div>
+                                </div>
+                              </td>
+                              <td style={{ fontSize: 12.5 }}>{c.address || <span className="muted">—</span>}</td>
+                              <td style={{ fontSize: 12 }} onClick={(e) => e.stopPropagation()}>
+                                {c.geotag ? (
+                                  <a
+                                    href={`https://maps.google.com/?q=${encodeURIComponent(c.geotag)}`}
+                                    target="_blank"
+                                    rel="noreferrer"
+                                    style={{ color: '#2563eb', textDecoration: 'underline' }}
+                                  >
+                                    📍 {c.geotag}
+                                  </a>
+                                ) : (
+                                  <span className="muted">—</span>
+                                )}
+                              </td>
+                              <td>
+                                <span className="pill pill-amber" style={{ whiteSpace: 'nowrap' }}>
+                                  {mgrCount} {mgrCount === 1 ? 'MANAGER' : 'MANAGERS'}
+                                </span>
+                              </td>
+                              <td style={{ fontSize: 12 }}>{c.createdByManager || <span className="muted">SYSTEM</span>}</td>
+                              <td
+                                align="right"
+                                style={{ whiteSpace: 'nowrap' }}
+                                onClick={(e) => e.stopPropagation()}
+                              >
+                                <div className="row-actions" style={{ justifyContent: 'flex-end', gap: 6 }}>
+                                  <button
+                                    type="button"
+                                    className="btn btn-secondary btn-sm"
+                                    onClick={() => addUserWithRole('Counter', c.id)}
+                                    title={`Add Counter Manager to ${c.name}`}
+                                  >
+                                    <Plus size={13} /> Add Manager
+                                  </button>
+                                  <button
+                                    type="button"
+                                    className="icon-btn"
+                                    onClick={() => {
+                                      setEditingCounterId(c.id);
+                                      setEditCounterName(c.name.toUpperCase());
+                                      setEditCounterAddress((c.address || '').toUpperCase());
+                                      setEditCounterGeotag(c.geotag || '');
+                                    }}
+                                    title="Edit counter name, address & geotag"
+                                  >
+                                    <Pencil size={13} />
+                                  </button>
+                                  <button
+                                    type="button"
+                                    className="icon-btn danger"
+                                    onClick={() => {
+                                      deleteCounterLocation(c.id);
+                                      onShowToast(`Deleted counter ${c.name}`);
+                                    }}
+                                    title="Delete counter"
+                                  >
+                                    <Trash2 size={13} />
+                                  </button>
+                                </div>
+                              </td>
+                            </tr>
+                          );
+                        })}
+                      </tbody>
+                    </table>
+                  </div>
+                </div>
+
+                {/* 2. Selected Counter -> Counter Managers & Shifts */}
+                {activeCounter && (
+                  <div className="card pad-md stack-md" style={{ borderLeft: '4px solid #2563eb' }}>
+                    <div className="row-actions" style={{ justifyContent: 'space-between', flexWrap: 'wrap' }}>
+                      <div>
+                        <h3 style={{ margin: 0 }}>
+                          {activeCounter.name.toUpperCase()} — Counter Managers &amp; Shifts ({selectedCounterStaff.length})
+                        </h3>
+                        <p className="muted" style={{ margin: '3px 0 0', fontSize: 12.5 }}>
+                          {activeCounter.address || 'No address set'}
+                          {activeCounter.geotag ? ` • 📍 ${activeCounter.geotag}` : ''}
+                        </p>
+                      </div>
+                      <div className="row-actions" style={{ gap: 8 }}>
+                        <button
+                          type="button"
+                          className="btn btn-secondary btn-sm"
+                          onClick={() => addUserWithRole('Counter', activeCounter.id)}
+                        >
+                          <Plus size={14} /> Add Counter Manager
+                        </button>
+                        <button
+                          type="button"
+                          className="btn btn-primary btn-sm"
+                          onClick={saveAllUsers}
+                        >
+                          <Save size={14} /> Save Users &amp; Passwords
+                        </button>
+                      </div>
+                    </div>
+
+                    {selectedCounterStaff.length === 0 ? (
+                      <div className="empty-state" style={{ padding: 20 }}>
+                        <p className="muted" style={{ margin: '0 0 8px' }}>
+                          No Counter Managers assigned to <strong>{activeCounter.name.toUpperCase()}</strong> yet.
+                        </p>
+                        <button
+                          type="button"
+                          className="btn btn-primary btn-sm"
+                          onClick={() => addUserWithRole('Counter', activeCounter.id)}
+                        >
+                          <Plus size={14} /> Add Counter Manager to {activeCounter.name.toUpperCase()}
+                        </button>
+                      </div>
+                    ) : (
+                      <div style={{ overflowX: 'auto' }}>
+                        <table className="data-table compact">
+                          <thead>
+                            <tr>
+                              <th>User ID</th>
+                              <th>Name</th>
+                              <th>Mobile No.</th>
+                              <th>Shift</th>
+                              <th>Numeric PIN</th>
+                              <th>Reports To</th>
+                              <th align="right">Actions</th>
+                            </tr>
+                          </thead>
+                          <tbody>
+                            {selectedCounterStaff.map(({ u, idx }) => {
+                              const isEditingRow = editingUserIdx === idx;
+                              return (
+                              <tr key={idx} style={isEditingRow ? { background: '#eff6ff' } : undefined}>
+                                <td>
+                                  {isEditingRow ? (
+                                    <input
+                                      className="input input-sm"
+                                      style={{ minWidth: 110, textTransform: 'uppercase', fontWeight: 600 }}
+                                      value={u.userId.toUpperCase()}
+                                      onChange={(e) => {
+                                        setUsersDirty(true);
+                                        const val = e.target.value.toUpperCase();
+                                        setEditableUsers((prev) =>
+                                          prev.map((x, i) => (i === idx ? { ...x, userId: val } : x))
+                                        );
+                                      }}
+                                    />
+                                  ) : (
+                                    <strong>{u.userId.toUpperCase()}</strong>
+                                  )}
+                                </td>
+                                <td>
+                                  {isEditingRow ? (
+                                    <input
+                                      className="input input-sm"
+                                      style={{ minWidth: 165, textTransform: 'uppercase' }}
+                                      placeholder="FULL NAME"
+                                      value={u.displayName.toUpperCase()}
+                                      onChange={(e) => {
+                                        setUsersDirty(true);
+                                        const val = e.target.value.toUpperCase();
+                                        setEditableUsers((prev) =>
+                                          prev.map((x, i) => (i === idx ? { ...x, displayName: val } : x))
+                                        );
+                                      }}
+                                    />
+                                  ) : (
+                                    <span>{u.displayName.toUpperCase()}</span>
+                                  )}
+                                </td>
+                                <td>
+                                  {isEditingRow ? (
+                                    <input
+                                      className="input input-sm"
+                                      style={{ minWidth: 125 }}
+                                      inputMode="numeric"
+                                      placeholder="Mobile No."
+                                      value={u.phone || ''}
+                                      onChange={(e) => {
+                                        setUsersDirty(true);
+                                        const val = e.target.value.replace(/\D/g, '').slice(0, 12);
+                                        setEditableUsers((prev) =>
+                                          prev.map((x, i) => (i === idx ? { ...x, phone: val } : x))
+                                        );
+                                      }}
+                                    />
+                                  ) : (
+                                    <span>{u.phone || <span className="muted">—</span>}</span>
+                                  )}
+                                </td>
+                                <td>
+                                  {isEditingRow ? (
+                                    <input
+                                      list="shift-presets"
+                                      className="input input-sm"
+                                      style={{ minWidth: 145, textTransform: 'uppercase' }}
+                                      placeholder="ALL SHIFTS"
+                                      value={(u.shiftName || '').toUpperCase()}
+                                      onChange={(e) => {
+                                        setUsersDirty(true);
+                                        const val = e.target.value.toUpperCase();
+                                        setEditableUsers((prev) =>
+                                          prev.map((x, i) => (i === idx ? { ...x, shiftName: val } : x))
+                                        );
+                                      }}
+                                    />
+                                  ) : (
+                                    <span className="pill pill-blue" style={{ whiteSpace: 'nowrap' }}>
+                                      {(u.shiftName || 'ALL SHIFTS').toUpperCase()}
+                                    </span>
+                                  )}
+                                </td>
+                                <td>
+                                  {isEditingRow ? (
+                                    <div className="row-actions">
+                                      <input
+                                        type={showPasswords[idx] ? 'text' : 'password'}
+                                        inputMode="numeric"
+                                        pattern="[0-9]*"
+                                        placeholder="PIN"
+                                        className="input input-sm"
+                                        style={{ width: 95 }}
+                                        value={u.password}
+                                        onChange={(e) => {
+                                          setUsersDirty(true);
+                                          const val = e.target.value.replace(/\D/g, '');
+                                          setEditableUsers((prev) =>
+                                            prev.map((x, i) => (i === idx ? { ...x, password: val } : x))
+                                          );
+                                        }}
+                                      />
+                                      <button
+                                        type="button"
+                                        className="icon-btn"
+                                        onClick={() =>
+                                          setShowPasswords((prev) => ({ ...prev, [idx]: !prev[idx] }))
+                                        }
+                                        title={showPasswords[idx] ? 'Hide PIN' : 'Show PIN'}
+                                      >
+                                        {showPasswords[idx] ? <EyeOff size={13} /> : <Eye size={13} />}
+                                      </button>
+                                    </div>
+                                  ) : (
+                                    <div className="row-actions" style={{ gap: 6 }}>
+                                      <span style={{ fontFamily: 'monospace', letterSpacing: 1 }}>
+                                        {showPasswords[idx] ? u.password : '•'.repeat(Math.max(3, u.password.length))}
+                                      </span>
+                                      <button
+                                        type="button"
+                                        className="icon-btn"
+                                        onClick={() =>
+                                          setShowPasswords((prev) => ({ ...prev, [idx]: !prev[idx] }))
+                                        }
+                                        title={showPasswords[idx] ? 'Hide PIN' : 'Show PIN'}
+                                      >
+                                        {showPasswords[idx] ? <EyeOff size={13} /> : <Eye size={13} />}
+                                      </button>
+                                    </div>
+                                  )}
+                                </td>
+                                <td style={{ whiteSpace: 'nowrap' }}>
+                                  {isEditingRow ? (
+                                    <select
+                                      className="input input-sm"
+                                      style={{ minWidth: 140 }}
+                                      value={(u.managerId || 'ADMIN').toUpperCase()}
+                                      onChange={(e) => {
+                                        setUsersDirty(true);
+                                        const val = e.target.value.toUpperCase();
+                                        setEditableUsers((prev) =>
+                                          prev.map((x, i) => (i === idx ? { ...x, managerId: val } : x))
+                                        );
+                                      }}
+                                    >
+                                      {reportingOptions.map((opt) => (
+                                        <option key={opt} value={opt}>
+                                          {opt}
+                                        </option>
+                                      ))}
+                                    </select>
+                                  ) : (
+                                    <span className="pill pill-slate">
+                                      {(u.managerId || 'ADMIN').toUpperCase()}
+                                    </span>
+                                  )}
+                                </td>
+                                <td align="right" style={{ whiteSpace: 'nowrap' }}>
+                                  <div className="row-actions" style={{ justifyContent: 'flex-end', gap: 6 }}>
+                                    {isEditingRow ? (
+                                      <>
+                                        <button
+                                          type="button"
+                                          className="btn btn-primary btn-sm"
+                                          onClick={() => {
+                                            saveAllUsers();
+                                            setEditingUserIdx(null);
+                                          }}
+                                        >
+                                          Save
+                                        </button>
+                                        <button
+                                          type="button"
+                                          className="btn btn-ghost btn-sm"
+                                          onClick={() => {
+                                            setEditableUsers([...(staffUsers || [])]);
+                                            setUsersDirty(false);
+                                            setEditingUserIdx(null);
+                                          }}
+                                        >
+                                          Cancel
+                                        </button>
+                                      </>
+                                    ) : (
+                                      <button
+                                        type="button"
+                                        className="icon-btn"
+                                        onClick={() => setEditingUserIdx(idx)}
+                                        title="Edit Counter Manager"
+                                      >
+                                        <Pencil size={13} />
+                                      </button>
+                                    )}
+                                    <button
+                                      type="button"
+                                      className="icon-btn danger"
+                                      disabled={editableUsers.length <= 1}
+                                      onClick={() => {
+                                        setUsersDirty(true);
+                                        if (editingUserIdx === idx) setEditingUserIdx(null);
+                                        setEditableUsers((prev) => prev.filter((_, i) => i !== idx));
+                                      }}
+                                      title="Delete Counter Manager"
+                                    >
+                                      <Trash2 size={13} />
+                                    </button>
+                                  </div>
+                                </td>
+                              </tr>
+                              );
+                            })}
+                          </tbody>
+                        </table>
+                      </div>
+                    )}
+                  </div>
+                )}
+
+                {/* 3. Admin Console: Managers, Warehouse & Admin Accounts */}
+                {isAdmin && (
+                  <div className="card pad-md stack-md">
+                    <div className="row-actions" style={{ justifyContent: 'space-between', flexWrap: 'wrap' }}>
+                      <div>
+                        <h3 style={{ margin: 0 }}>Managers, Warehouse &amp; Admin Accounts</h3>
+                        <p className="muted" style={{ margin: '3px 0 0', fontSize: 12.5 }}>
+                          Admin Console: Create Managers and assign specific Counter(s) to each Manager, or manage Warehouse &amp; Admin logins.
+                        </p>
+                      </div>
+                      <div className="row-actions" style={{ gap: 8, flexWrap: 'wrap' }}>
+                        <button
+                          type="button"
+                          className="btn btn-secondary btn-sm"
+                          onClick={() => addUserWithRole('Manager')}
+                        >
+                          <Plus size={14} /> Add Manager
+                        </button>
+                        <button
+                          type="button"
+                          className="btn btn-secondary btn-sm"
+                          onClick={() => addUserWithRole('Warehouse')}
+                        >
+                          <Plus size={14} /> Add Warehouse
+                        </button>
+                        <button
+                          type="button"
+                          className="btn btn-primary btn-sm"
+                          onClick={saveAllUsers}
+                        >
+                          <Save size={14} /> Save Users &amp; Passwords
+                        </button>
+                      </div>
+                    </div>
+
+                    <div style={{ overflowX: 'auto' }}>
+                      <table className="data-table compact">
+                        <thead>
+                          <tr>
+                            <th>User ID</th>
+                            <th>Name</th>
+                            <th>Mobile No.</th>
+                            <th>Role</th>
+                            <th>Assigned Counter(s)</th>
+                            <th>Numeric PIN</th>
+                            <th align="right">Remove</th>
+                          </tr>
+                        </thead>
+                        <tbody>
+                          {editableUsers.map((u, idx) => {
+                            if (u.role === 'Counter') return null;
+                            return (
+                              <tr key={idx}>
+                                <td>
+                                  <input
+                                    className="input input-sm"
+                                    style={{ minWidth: 105, textTransform: 'uppercase', fontWeight: 600 }}
+                                    value={u.userId.toUpperCase()}
+                                    onChange={(e) => {
+                                      setUsersDirty(true);
+                                      const val = e.target.value.toUpperCase();
+                                      setEditableUsers((prev) =>
+                                        prev.map((x, i) => (i === idx ? { ...x, userId: val } : x))
+                                      );
+                                    }}
+                                  />
+                                </td>
+                                <td>
+                                  <input
+                                    className="input input-sm"
+                                    style={{ minWidth: 155, textTransform: 'uppercase' }}
+                                    value={u.displayName.toUpperCase()}
+                                    onChange={(e) => {
+                                      setUsersDirty(true);
+                                      const val = e.target.value.toUpperCase();
+                                      setEditableUsers((prev) =>
+                                        prev.map((x, i) => (i === idx ? { ...x, displayName: val } : x))
+                                      );
+                                    }}
+                                  />
+                                </td>
+                                <td>
+                                  <input
+                                    className="input input-sm"
+                                    style={{ minWidth: 120 }}
+                                    inputMode="numeric"
+                                    placeholder="Mobile No."
+                                    value={u.phone || ''}
+                                    onChange={(e) => {
+                                      setUsersDirty(true);
+                                      const val = e.target.value.replace(/\D/g, '').slice(0, 12);
+                                      setEditableUsers((prev) =>
+                                        prev.map((x, i) => (i === idx ? { ...x, phone: val } : x))
+                                      );
+                                    }}
+                                  />
+                                </td>
+                                <td>
+                                  <select
+                                    className="input input-sm"
+                                    style={{ minWidth: 135 }}
+                                    value={u.role}
+                                    onChange={(e) => {
+                                      setUsersDirty(true);
+                                      const nextRole = e.target.value as Role;
+                                      setEditableUsers((prev) =>
+                                        prev.map((x, i) =>
+                                          i === idx
+                                            ? {
+                                                ...x,
+                                                role: nextRole,
+                                                counterId: nextRole === 'Counter' ? defaultCounterId : undefined,
+                                                assignedCounterIds:
+                                                  nextRole === 'Manager' ? x.assignedCounterIds : undefined,
+                                              }
+                                            : x
+                                        )
+                                      );
+                                    }}
+                                  >
+                                    <option value="Manager">MANAGER</option>
+                                    <option value="Warehouse">WAREHOUSE</option>
+                                    <option value="Admin">ADMIN</option>
+                                    <option value="Counter">COUNTER MANAGER</option>
+                                  </select>
+                                </td>
+                                <td style={{ minWidth: 200 }}>
+                                  {u.role === 'Manager' ? (
+                                    <div className="row-actions" style={{ gap: 4, flexWrap: 'wrap' }}>
+                                      <button
+                                        type="button"
+                                        className={`cat-pill ${
+                                          !u.assignedCounterIds || u.assignedCounterIds.length === 0
+                                            ? 'active'
+                                            : ''
+                                        }`}
+                                        style={{ padding: '2px 8px', fontSize: 11, whiteSpace: 'nowrap' }}
+                                        onClick={() => {
+                                          setUsersDirty(true);
+                                          setEditableUsers((prev) =>
+                                            prev.map((x, i) =>
+                                              i === idx ? { ...x, assignedCounterIds: undefined } : x
+                                            )
+                                          );
+                                        }}
+                                      >
+                                        ALL
+                                      </button>
+                                      {counterLocations.map((c) => {
+                                        const selected = (u.assignedCounterIds || []).includes(c.id);
+                                        return (
+                                          <button
+                                            key={c.id}
+                                            type="button"
+                                            className={`cat-pill ${selected ? 'active' : ''}`}
+                                            style={{ padding: '2px 8px', fontSize: 11, whiteSpace: 'nowrap' }}
+                                            onClick={() => {
+                                              setUsersDirty(true);
+                                              setEditableUsers((prev) =>
+                                                prev.map((x, i) => {
+                                                  if (i !== idx) return x;
+                                                  const cur = x.assignedCounterIds || [];
+                                                  const next = cur.includes(c.id)
+                                                    ? cur.filter((id) => id !== c.id)
+                                                    : [...cur, c.id];
+                                                  return {
+                                                    ...x,
+                                                    assignedCounterIds: next.length > 0 ? next : undefined,
+                                                  };
+                                                })
+                                              );
+                                            }}
+                                          >
+                                            {c.name.toUpperCase()}
+                                          </button>
+                                        );
+                                      })}
+                                    </div>
+                                  ) : (
+                                    <span className="muted">ALL</span>
+                                  )}
+                                </td>
+                                <td>
+                                  <div className="row-actions">
+                                    <input
+                                      type={showPasswords[idx] ? 'text' : 'password'}
+                                      inputMode="numeric"
+                                      pattern="[0-9]*"
+                                      placeholder="PIN"
+                                      className="input input-sm"
+                                      style={{ width: 90 }}
+                                      value={u.password}
+                                      onChange={(e) => {
+                                        setUsersDirty(true);
+                                        const val = e.target.value.replace(/\D/g, '');
+                                        setEditableUsers((prev) =>
+                                          prev.map((x, i) => (i === idx ? { ...x, password: val } : x))
+                                        );
+                                      }}
+                                    />
+                                    <button
+                                      type="button"
+                                      className="icon-btn"
+                                      onClick={() =>
+                                        setShowPasswords((prev) => ({ ...prev, [idx]: !prev[idx] }))
+                                      }
+                                      title={showPasswords[idx] ? 'Hide PIN' : 'Show PIN'}
+                                    >
+                                      {showPasswords[idx] ? <EyeOff size={13} /> : <Eye size={13} />}
+                                    </button>
+                                  </div>
+                                </td>
+                                <td align="right">
+                                  <button
+                                    type="button"
+                                    className="icon-btn danger"
+                                    disabled={editableUsers.length <= 1}
+                                    onClick={() => {
+                                      setUsersDirty(true);
+                                      setEditableUsers((prev) => prev.filter((_, i) => i !== idx));
+                                    }}
+                                    title="Remove user"
+                                  >
+                                    <Trash2 size={13} />
+                                  </button>
+                                </td>
+                              </tr>
+                            );
+                          })}
+                        </tbody>
+                      </table>
+                    </div>
+                  </div>
+                )}
+              </div>
+            );
+          })()}
+
+          {section === 'vendors' && (
+            <div className="card pad-md stack-md">
+              <h3 style={{ margin: 0 }}>Listed Vendors ({vendors.length})</h3>
+              <div className="grid-3">
+                <input
+                  className="input"
+                  placeholder="Vendor Name"
+                  value={newVendorName}
+                  onChange={(e) => setNewVendorName(e.target.value)}
+                />
+                <input
+                  className="input"
+                  placeholder="Phone"
+                  value={newVendorPhone}
+                  onChange={(e) => setNewVendorPhone(e.target.value)}
+                />
                 <div className="row-actions">
                   <input
                     className="input"
-                    placeholder="New Counter Name (e.g. Counter C - HSR)"
-                    value={newCounterName}
-                    onChange={(e) => setNewCounterName(e.target.value)}
+                    placeholder="Category"
+                    value={newVendorCat}
+                    onChange={(e) => setNewVendorCat(e.target.value)}
                   />
                   <button
                     type="button"
                     className="btn btn-primary btn-sm"
                     onClick={() => {
-                      if (!newCounterName.trim()) return;
-                      addCounterLocation(newCounterName);
-                      onShowToast(`Added counter ${newCounterName}`);
-                      setNewCounterName('');
+                      if (!newVendorName.trim()) return;
+                      addVendor(newVendorName, newVendorPhone, newVendorCat);
+                      onShowToast(`Added vendor ${newVendorName}`);
+                      setNewVendorName('');
+                      setNewVendorPhone('');
                     }}
                   >
-                    <Plus size={14} /> Add Counter
+                    <Plus size={14} /> Add
                   </button>
                 </div>
-                <table className="data-table compact">
-                  <thead>
-                    <tr>
-                      <th>ID</th>
-                      <th>Name</th>
-                      <th>Type</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {locations.map((l) => (
-                      <tr key={l.id}>
-                        <td className="muted">{l.id}</td>
-                        <td><strong>{l.name}</strong></td>
-                        <td><span className="pill pill-blue">{l.type}</span></td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
               </div>
-
-              <div className="card pad-md stack-md">
-                <h3 style={{ margin: 0 }}>Listed Vendors ({vendors.length})</h3>
-                <div className="grid-3">
-                  <input
-                    className="input"
-                    placeholder="Vendor Name"
-                    value={newVendorName}
-                    onChange={(e) => setNewVendorName(e.target.value)}
-                  />
-                  <input
-                    className="input"
-                    placeholder="Phone"
-                    value={newVendorPhone}
-                    onChange={(e) => setNewVendorPhone(e.target.value)}
-                  />
-                  <div className="row-actions">
-                    <input
-                      className="input"
-                      placeholder="Category"
-                      value={newVendorCat}
-                      onChange={(e) => setNewVendorCat(e.target.value)}
-                    />
-                    <button
-                      type="button"
-                      className="btn btn-primary btn-sm"
-                      onClick={() => {
-                        if (!newVendorName.trim()) return;
-                        addVendor(newVendorName, newVendorPhone, newVendorCat);
-                        onShowToast(`Added vendor ${newVendorName}`);
-                        setNewVendorName('');
-                        setNewVendorPhone('');
-                      }}
-                    >
-                      <Plus size={14} /> Add
-                    </button>
-                  </div>
-                </div>
-                <table className="data-table compact">
-                  <thead>
-                    <tr>
-                      <th>Vendor</th>
-                      <th>Phone</th>
-                      <th>Category</th>
+              <table className="data-table compact">
+                <thead>
+                  <tr>
+                    <th>Vendor</th>
+                    <th>Phone</th>
+                    <th>Category</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {vendors.map((v) => (
+                    <tr key={v.id}>
+                      <td><strong>{v.name}</strong></td>
+                      <td>{v.phone}</td>
+                      <td><span className="pill pill-slate">{v.category}</span></td>
                     </tr>
-                  </thead>
-                  <tbody>
-                    {vendors.map((v) => (
-                      <tr key={v.id}>
-                        <td><strong>{v.name}</strong></td>
-                        <td>{v.phone}</td>
-                        <td><span className="pill pill-slate">{v.category}</span></td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
+                  ))}
+                </tbody>
+              </table>
             </div>
           )}
 
@@ -524,205 +1399,6 @@ export const AppSettingsScreen: React.FC<AppSettingsScreenProps> = ({
                   }
                 />
               </label>
-            </div>
-          )}
-
-          {section === 'users' && (
-            <div className="card pad-md stack-md">
-              <div className="row-actions" style={{ justifyContent: 'space-between', flexWrap: 'wrap' }}>
-                <div>
-                  <h3 style={{ margin: 0 }}>Staff Users &amp; Roles</h3>
-                  <p className="muted" style={{ margin: '4px 0 0' }}>
-                    Edit User IDs, Numeric PINs, Roles, and Counter assignments. Changes save directly to SQLite.
-                  </p>
-                </div>
-                <div className="row-actions">
-                  <button
-                    type="button"
-                    className="btn btn-secondary btn-sm"
-                    onClick={() => {
-                      setUsersDirty(true);
-                      setEditableUsers((prev) => [
-                        ...prev,
-                        {
-                          userId: `staff${prev.length + 1}`,
-                          displayName: 'New Staff',
-                          role: 'Counter',
-                          counterId: 'counter-a',
-                          password: '123',
-                        },
-                      ]);
-                    }}
-                  >
-                    <Plus size={14} /> Add User
-                  </button>
-                  <button
-                    type="button"
-                    className="btn btn-primary btn-sm"
-                    onClick={() => {
-                      const cleaned = editableUsers
-                        .map((u) => ({
-                          ...u,
-                          userId: u.userId.trim().toLowerCase(),
-                          displayName: u.displayName.trim() || u.userId.trim(),
-                          counterId: u.role === 'Counter' ? u.counterId || 'counter-a' : undefined,
-                        }))
-                        .filter((u) => u.userId && u.password);
-                      if (cleaned.length === 0) {
-                        onShowToast('At least one valid user with ID and password is required.');
-                        return;
-                      }
-                      updateStaffUsers(cleaned);
-                      setUsersDirty(false);
-                      onShowToast(`Saved ${cleaned.length} staff user accounts.`);
-                    }}
-                  >
-                    <Save size={14} /> Save Users &amp; Passwords
-                  </button>
-                </div>
-              </div>
-
-              <table className="data-table compact">
-                <thead>
-                  <tr>
-                    <th>User ID</th>
-                    <th>Display Name</th>
-                    <th>Role</th>
-                    <th>Assigned Counter</th>
-                    <th>Numeric PIN</th>
-                    <th align="right">Remove</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {editableUsers.map((u, idx) => (
-                    <tr key={idx}>
-                      <td>
-                        <input
-                          className="input input-sm"
-                          style={{ minWidth: 100 }}
-                          value={u.userId}
-                          onChange={(e) => {
-                            setUsersDirty(true);
-                            const val = e.target.value;
-                            setEditableUsers((prev) =>
-                              prev.map((x, i) => (i === idx ? { ...x, userId: val } : x))
-                            );
-                          }}
-                        />
-                      </td>
-                      <td>
-                        <input
-                          className="input input-sm"
-                          style={{ minWidth: 140 }}
-                          value={u.displayName}
-                          onChange={(e) => {
-                            setUsersDirty(true);
-                            const val = e.target.value;
-                            setEditableUsers((prev) =>
-                              prev.map((x, i) => (i === idx ? { ...x, displayName: val } : x))
-                            );
-                          }}
-                        />
-                      </td>
-                      <td>
-                        <select
-                          className="input input-sm"
-                          value={u.role}
-                          onChange={(e) => {
-                            setUsersDirty(true);
-                            const nextRole = e.target.value as Role;
-                            setEditableUsers((prev) =>
-                              prev.map((x, i) =>
-                                i === idx
-                                  ? {
-                                      ...x,
-                                      role: nextRole,
-                                      counterId: nextRole === 'Counter' ? x.counterId || 'counter-a' : undefined,
-                                    }
-                                  : x
-                              )
-                            );
-                          }}
-                        >
-                          <option value="Counter">Counter</option>
-                          <option value="Warehouse">Warehouse</option>
-                          <option value="Manager">Manager</option>
-                          <option value="Admin">Admin</option>
-                        </select>
-                      </td>
-                      <td>
-                        {u.role === 'Counter' ? (
-                          <select
-                            className="input input-sm"
-                            value={u.counterId || 'counter-a'}
-                            onChange={(e) => {
-                              setUsersDirty(true);
-                              const val = e.target.value;
-                              setEditableUsers((prev) =>
-                                prev.map((x, i) => (i === idx ? { ...x, counterId: val } : x))
-                              );
-                            }}
-                          >
-                            {locations
-                              .filter((l) => l.type === 'Counter')
-                              .map((c) => (
-                                <option key={c.id} value={c.id}>
-                                  {c.name}
-                                </option>
-                              ))}
-                          </select>
-                        ) : (
-                          <span className="muted">All</span>
-                        )}
-                      </td>
-                      <td>
-                        <div className="row-actions">
-                          <input
-                            type={showPasswords[idx] ? 'text' : 'password'}
-                            inputMode="numeric"
-                            pattern="[0-9]*"
-                            placeholder="Numeric PIN"
-                            className="input input-sm"
-                            style={{ width: 110 }}
-                            value={u.password}
-                            onChange={(e) => {
-                              setUsersDirty(true);
-                              const val = e.target.value.replace(/\D/g, '');
-                              setEditableUsers((prev) =>
-                                prev.map((x, i) => (i === idx ? { ...x, password: val } : x))
-                              );
-                            }}
-                          />
-                          <button
-                            type="button"
-                            className="icon-btn"
-                            onClick={() =>
-                              setShowPasswords((prev) => ({ ...prev, [idx]: !prev[idx] }))
-                            }
-                            title={showPasswords[idx] ? 'Hide password' : 'Show password'}
-                          >
-                            {showPasswords[idx] ? <EyeOff size={13} /> : <Eye size={13} />}
-                          </button>
-                        </div>
-                      </td>
-                      <td align="right">
-                        <button
-                          type="button"
-                          className="icon-btn danger"
-                          disabled={editableUsers.length <= 1}
-                          onClick={() => {
-                            setUsersDirty(true);
-                            setEditableUsers((prev) => prev.filter((_, i) => i !== idx));
-                          }}
-                          title="Delete user"
-                        >
-                          <Trash2 size={13} />
-                        </button>
-                      </td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
             </div>
           )}
 

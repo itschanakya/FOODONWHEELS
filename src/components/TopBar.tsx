@@ -179,6 +179,7 @@ export const TopBar: React.FC<TopBarProps> = ({ activeTab, setActiveTab }) => {
         <nav className="zoho-nav-tabs" aria-label="Main navigation">
           {navItems
             .filter((item) => {
+              if (role === 'Counter' && item.id === 'stock') return false;
               if (role === 'Manager' && item.id === 'billing') return false;
               if (role === 'Warehouse') {
                 return (
@@ -269,6 +270,7 @@ export const BottomFooter: React.FC<{
   const {
     role,
     loggedInUser,
+    loggedInDisplayName,
     logoutStaff,
     locations,
     activeCounterId,
@@ -338,7 +340,7 @@ export const BottomFooter: React.FC<{
           </select>
         )}
 
-        {(lowStockCount > 0 || expiryAlertCount > 0) && (
+        {role !== 'Counter' && (lowStockCount > 0 || expiryAlertCount > 0) && (
           <button
             className="alert-chip"
             onClick={() => setActiveTab('stock')}
@@ -370,7 +372,7 @@ export const BottomFooter: React.FC<{
 
         <div className="user-badge-pill">
           <span>
-            {loggedInUser || role.toLowerCase()} • <strong>{role}</strong>
+            {loggedInDisplayName || loggedInUser || role.toLowerCase()} • <strong>{role}</strong>
           </span>
           <button
             className="logout-btn"

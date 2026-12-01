@@ -39,6 +39,8 @@ export interface CustomerDisplayPayload {
     | 'split_payment'
     | 'paid';
   storeName: string;
+  counterId?: string;
+  counterName?: string;
   storeAddress?: string;
   gstin?: string;
   fssai?: string;
@@ -103,6 +105,47 @@ export const CustomerDisplayScreen: React.FC = () => {
     };
   });
   const [qrDataUrl, setQrDataUrl] = useState('');
+  const [onlineOrderQrUrl, setOnlineOrderQrUrl] = useState('');
+  const [lanHost, setLanHost] = useState<string>('');
+
+  const urlCartId =
+    typeof window !== 'undefined'
+      ? new URLSearchParams(window.location.search).get('cart')?.trim() || ''
+      : '';
+  const effectiveCounterId = payload.counterId || urlCartId || 'counter-a';
+  const effectiveCounterLabel =
+    payload.counterName ||
+    (effectiveCounterId === 'counter-b' ? 'Counter B (Nearby Cart)' : 'Counter A (Main Cart)');
+
+  useEffect(() => {
+    fetch('/api/network-info')
+      .then((r) => r.json())
+      .then((data) => {
+        if (data?.ip && data.ip !== '127.0.0.1') {
+          setLanHost(String(data.ip));
+        }
+      })
+      .catch(() => {});
+  }, []);
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const isLocal =
+      window.location.hostname === 'localhost' ||
+      window.location.hostname === '127.0.0.1';
+    const baseOrigin =
+      isLocal && lanHost
+        ? `${window.location.protocol}//${lanHost}:${window.location.port || '5173'}`
+        : window.location.origin;
+    const portalUrl = `${baseOrigin}/?portal=1&cart=${encodeURIComponent(effectiveCounterId)}`;
+    QRCode.toDataURL(portalUrl, {
+      width: 220,
+      margin: 1,
+      color: { dark: '#0f172a', light: '#ffffff' },
+    })
+      .then((url) => setOnlineOrderQrUrl(url))
+      .catch(() => setOnlineOrderQrUrl(''));
+  }, [effectiveCounterId, lanHost]);
 
   useEffect(() => {
     const channel = new BroadcastChannel('fow_customer_display');
@@ -131,7 +174,7 @@ export const CustomerDisplayScreen: React.FC = () => {
 
   useEffect(() => {
     const qrAmount =
-      payload.type === 'upi_qr'
+      payload.type === 'upi_qr' || payload.type === 'cart'
         ? payload.grandTotal
         : payload.type === 'split_payment' && payload.splitBalanceMode === 'UPI'
           ? payload.splitBalanceAmount ?? 0
@@ -598,60 +641,71 @@ export const CustomerDisplayScreen: React.FC = () => {
               {payload.items.length > 0 && renderItemsList(false, true)}
             </div>
           ) : payload.type === 'cash_payment' && payload.grandTotal > 0 ? (
-            <div style={{ width: '100%', flex: 1, minHeight: 0, display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 10 }}>
+            <div
+              style={{
+                width: '100%',
+                flex: 1,
+                minHeight: 0,
+                display: 'grid',
+                gridTemplateColumns:
+                  payload.items.length > 0 ? 'minmax(0, 0.92fr) minmax(0, 1.08fr)' : '1fr',
+                gap: 12,
+                alignItems: 'stretch',
+              }}
+            >
               <div
                 style={{
-                  display: 'inline-flex',
-                  alignItems: 'center',
-                  gap: 5,
-                  background: '#ecfdf5',
-                  color: '#059669',
-                  border: '1px solid #a7f3d0',
-                  padding: '4px 10px',
-                  borderRadius: 999,
-                  fontSize: 11,
-                  fontWeight: 700,
-                  flexShrink: 0,
+                  background: 'linear-gradient(160deg, #ecfdf5 0%, #f8fafc 100%)',
+                  border: '1px solid #d1fae5',
+                  borderRadius: 14,
+                  padding: 14,
+                  display: 'flex',
+                  flexDirection: 'column',
+                  alignItems: 'stretch',
+                  justifyContent: 'center',
+                  gap: 10,
                 }}
               >
-                <Banknote size={13} />
-                <span>Cash Payment at Counter</span>
-              </div>
+                <div
+                  style={{
+                    display: 'inline-flex',
+                    alignItems: 'center',
+                    alignSelf: 'center',
+                    gap: 5,
+                    background: '#ffffff',
+                    color: '#059669',
+                    border: '1px solid #a7f3d0',
+                    padding: '4px 10px',
+                    borderRadius: 999,
+                    fontSize: 11,
+                    fontWeight: 700,
+                  }}
+                >
+                  <Banknote size={13} />
+                  <span>Cash Payment at Counter</span>
+                </div>
 
-              <div
-                style={{
-                  width: '100%',
-                  background: '#f8fafc',
-                  border: '1px solid #e2e8f0',
-                  borderRadius: 12,
-                  padding: 10,
-                  display: 'grid',
-                  gridTemplateColumns: 'repeat(3, 1fr)',
-                  gap: 8,
-                  flexShrink: 0,
-                }}
-              >
-                <div style={{ padding: 8, background: '#ffffff', borderRadius: 9, border: '1px solid #e2e8f0' }}>
+                <div style={{ padding: '10px 12px', background: '#ffffff', borderRadius: 11, border: '1px solid #e2e8f0' }}>
                   <div style={{ fontSize: 10.5, color: '#64748b', fontWeight: 600 }}>Payable</div>
-                  <div style={{ fontSize: 18, fontWeight: 900, color: '#0f172a', marginTop: 2 }}>
+                  <div style={{ fontSize: 22, fontWeight: 900, color: '#0f172a', marginTop: 2 }}>
                     {formatCurrency(payload.grandTotal)}
                   </div>
                 </div>
-                <div style={{ padding: 8, background: '#ffffff', borderRadius: 9, border: '1px solid #e2e8f0' }}>
-                  <div style={{ fontSize: 10.5, color: '#64748b', fontWeight: 600 }}>Tendered</div>
-                  <div style={{ fontSize: 18, fontWeight: 900, color: '#2563eb', marginTop: 2 }}>
-                    {formatCurrency(payload.cashTendered ?? payload.grandTotal)}
+                <div style={{ padding: '10px 12px', background: '#ffffff', borderRadius: 11, border: '1px solid #bfdbfe' }}>
+                  <div style={{ fontSize: 10.5, color: '#1d4ed8', fontWeight: 600 }}>Tendered</div>
+                  <div style={{ fontSize: 22, fontWeight: 900, color: '#2563eb', marginTop: 2 }}>
+                    {formatCurrency(payload.cashTendered ?? 0)}
                   </div>
                 </div>
-                <div style={{ padding: 8, background: '#ecfdf5', borderRadius: 9, border: '1px solid #a7f3d0' }}>
-                  <div style={{ fontSize: 10.5, color: '#047857', fontWeight: 700 }}>Change</div>
-                  <div style={{ fontSize: 18, fontWeight: 900, color: '#059669', marginTop: 2 }}>
+                <div style={{ padding: '10px 12px', background: '#ecfdf5', borderRadius: 11, border: '1px solid #6ee7b7' }}>
+                  <div style={{ fontSize: 10.5, color: '#047857', fontWeight: 700 }}>Change to Return</div>
+                  <div style={{ fontSize: 22, fontWeight: 900, color: '#059669', marginTop: 2 }}>
                     {formatCurrency(payload.changeDue ?? 0)}
                   </div>
                 </div>
               </div>
 
-              {payload.items.length > 0 && renderItemsList(true, true)}
+              {payload.items.length > 0 && renderItemsList(false, true)}
             </div>
           ) : payload.type === 'card_payment' && payload.grandTotal > 0 ? (
             <div style={{ width: '100%', flex: 1, minHeight: 0, display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 10 }}>
@@ -1092,29 +1146,161 @@ export const CustomerDisplayScreen: React.FC = () => {
               )}
             </div>
           ) : payload.items.length > 0 ? (
-            <div style={{ width: '100%', flex: 1, minHeight: 0, display: 'flex', flexDirection: 'column' }}>
-              {renderItemsList(true, true)}
-            </div>
-          ) : (
-            <div style={{ width: '100%', flex: 1, minHeight: 0, display: 'flex', flexDirection: 'column', justifyContent: 'space-between', gap: 6 }}>
-              <div style={{ padding: '0 6px', color: '#64748b', flexShrink: 0 }}>
+            <div
+              style={{
+                width: '100%',
+                flex: 1,
+                minHeight: 0,
+                display: 'grid',
+                gridTemplateColumns: 'minmax(0, 0.92fr) minmax(0, 1.08fr)',
+                gap: 12,
+                alignItems: 'stretch',
+              }}
+            >
+              <div
+                style={{
+                  background: 'linear-gradient(160deg, #ecfdf5 0%, #f8fafc 100%)',
+                  border: '1px solid #d1fae5',
+                  borderRadius: 14,
+                  padding: 14,
+                  display: 'flex',
+                  flexDirection: 'column',
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                  gap: 10,
+                }}
+              >
                 <div
                   style={{
                     display: 'inline-flex',
                     alignItems: 'center',
-                    justifyContent: 'center',
-                    gap: 6,
-                    fontSize: 14,
-                    fontWeight: 800,
-                    color: '#0f172a',
+                    gap: 5,
+                    background: '#ffffff',
+                    color: '#059669',
+                    border: '1px solid #a7f3d0',
+                    padding: '4px 10px',
+                    borderRadius: 999,
+                    fontSize: 11,
+                    fontWeight: 700,
                   }}
                 >
-                  <ShoppingBag size={15} style={{ opacity: 0.45, flexShrink: 0 }} />
-                  <span>Welcome to {payload.storeName || 'Food on Wheels'}!</span>
+                  <QrCode size={13} />
+                  <span>Live UPI QR • Scan &amp; Pay</span>
                 </div>
-                <div style={{ fontSize: 11, marginTop: 1 }}>
-                  Explore our fresh menu — your order &amp; payment details will appear here.
+
+                <div style={{ fontSize: 28, fontWeight: 900, color: '#059669', lineHeight: 1.05 }}>
+                  {formatCurrency(payload.grandTotal)}
                 </div>
+
+                {qrDataUrl && (
+                  <div
+                    style={{
+                      padding: 10,
+                      background: '#ffffff',
+                      borderRadius: 14,
+                      border: '2px solid #10b981',
+                      boxShadow: '0 8px 20px rgba(16, 185, 129, 0.14)',
+                    }}
+                  >
+                    <img
+                      src={qrDataUrl}
+                      alt="Live UPI Payment QR Code"
+                      style={{
+                        width: 'min(200px, 34vw)',
+                        height: 'min(200px, 34vw)',
+                        display: 'block',
+                      }}
+                    />
+                  </div>
+                )}
+
+                <div style={{ fontSize: 11, color: '#334155' }}>
+                  <strong>{payload.payeeName}</strong> • <code>{payload.upiId}</code>
+                </div>
+                <div style={{ fontSize: 10, color: '#64748b', fontWeight: 600 }}>
+                  GPay • PhonePe • Paytm • BHIM UPI
+                </div>
+              </div>
+
+              {renderItemsList(false, true)}
+            </div>
+          ) : (
+            <div style={{ width: '100%', flex: 1, minHeight: 0, display: 'flex', flexDirection: 'column', justifyContent: 'space-between', gap: 10 }}>
+              {/* Dedicated Cart Online Order QR Card */}
+              <div
+                style={{
+                  width: '100%',
+                  background: 'linear-gradient(135deg, #eff6ff 0%, #ecfdf5 100%)',
+                  border: '1px solid #bfdbfe',
+                  borderRadius: 14,
+                  padding: '10px 14px',
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'space-between',
+                  gap: 14,
+                  boxSizing: 'border-box',
+                  flexShrink: 0,
+                  boxShadow: '0 8px 20px rgba(15, 23, 42, 0.08)',
+                }}
+              >
+                <div style={{ textAlign: 'left', display: 'flex', flexDirection: 'column', gap: 5, minWidth: 0 }}>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
+                    <span
+                      style={{
+                        display: 'inline-flex',
+                        alignItems: 'center',
+                        gap: 4,
+                        background: '#2563eb',
+                        color: '#ffffff',
+                        padding: '2px 8px',
+                        borderRadius: 999,
+                        fontSize: 10,
+                        fontWeight: 800,
+                      }}
+                    >
+                      <QrCode size={11} /> SCAN TO ORDER ONLINE
+                    </span>
+                    <span
+                      style={{
+                        background: '#ffffff',
+                        color: '#0f172a',
+                        border: '1px solid #cbd5e1',
+                        padding: '2px 8px',
+                        borderRadius: 999,
+                        fontSize: 10,
+                        fontWeight: 700,
+                      }}
+                    >
+                      {effectiveCounterLabel}
+                    </span>
+                  </div>
+                  <div style={{ fontSize: 15, fontWeight: 900, color: '#0f172a', lineHeight: 1.2 }}>
+                    <ShoppingBag size={14} style={{ verticalAlign: '-2px', marginRight: 5, color: '#2563eb' }} />
+                    Welcome to {payload.storeName || 'Food on Wheels'}!
+                  </div>
+                  <div style={{ fontSize: 11, color: '#475569', lineHeight: 1.35 }}>
+                    Scan this QR on your phone to order directly from <strong>{effectiveCounterLabel.split(' (')[0]}</strong> — skip the queue!
+                  </div>
+                </div>
+
+                {onlineOrderQrUrl && (
+                  <div
+                    style={{
+                      padding: 6,
+                      background: '#ffffff',
+                      borderRadius: 12,
+                      border: '2px solid #2563eb',
+                      boxShadow: '0 6px 16px rgba(37, 99, 235, 0.16)',
+                      flexShrink: 0,
+                    }}
+                  >
+                    <img
+                      src={onlineOrderQrUrl}
+                      alt={`Order Online QR for ${effectiveCounterLabel}`}
+                      style={{ width: 96, height: 96, display: 'block' }}
+                    />
+                  </div>
+                )}
               </div>
 
               {idleMenu.length > 0 && (
@@ -1126,26 +1312,26 @@ export const CustomerDisplayScreen: React.FC = () => {
                     display: 'flex',
                     flexDirection: 'column',
                     justifyContent: 'space-evenly',
-                    gap: 6,
+                    gap: 8,
                   }}
                 >
-                  {[0, 1, 2, 3].map((rowIdx) => {
-                    const rowItems = idleMenu.filter((_, i) => i % 4 === rowIdx);
+                  {[0, 1].map((rowIdx) => {
+                    const rowItems = idleMenu.filter((_, i) => i % 2 === rowIdx);
                     const list = rowItems.length > 0 ? rowItems : idleMenu;
-                    const durations = ['46s', '58s', '52s', '64s'];
+                    const durations = ['52s', '62s'];
                     return (
-                      <div key={rowIdx} className="site-marquee-wrap" style={{ width: '100%', padding: '2px 0' }}>
+                      <div key={rowIdx} className="site-marquee-wrap" style={{ width: '100%', padding: '4px 0' }}>
                         <div
                           className="site-marquee-track menu"
-                          style={{ animationDuration: durations[rowIdx], gap: 10 }}
+                          style={{ animationDuration: durations[rowIdx], gap: 12 }}
                         >
                           {[...list, ...list].map((item, idx) => (
                             <div
                               key={`cd-r${rowIdx}-${idx}-${item.id}`}
                               className="site-dish-card cd-3d-card"
-                              style={{ cursor: 'default', flex: '0 0 142px', borderRadius: 11 }}
+                              style={{ cursor: 'default', flex: '0 0 162px', borderRadius: 12 }}
                             >
-                              <div className="tile-photo-wrap cd-3d-photo-wrap" style={{ height: 60 }}>
+                              <div className="tile-photo-wrap cd-3d-photo-wrap" style={{ height: 92 }}>
                                 {item.image && (
                                   <img src={item.image} alt={item.name} className="tile-photo" />
                                 )}
@@ -1154,24 +1340,24 @@ export const CustomerDisplayScreen: React.FC = () => {
                                     className={`tile-promo-tag ${
                                       item.tag === "Today's Special" ? 'special' : 'offer'
                                     }`}
-                                    style={{ fontSize: 7.5, padding: '1px 0', top: 8, right: -36 }}
+                                    style={{ fontSize: 8, padding: '2px 0', top: 10, right: -34 }}
                                   >
                                     {item.tag === "Today's Special"
-                                      ? "Special"
+                                      ? 'Special'
                                       : item.offerText || 'Offer'}
                                   </span>
                                 )}
                               </div>
-                              <div className="tile-body" style={{ textAlign: 'left', padding: '5px 7px', gap: 2 }}>
-                                <div className="tile-title-row" style={{ gap: 4, alignItems: 'center' }}>
+                              <div className="tile-body" style={{ textAlign: 'left', padding: '7px 9px', gap: 3 }}>
+                                <div className="tile-title-row" style={{ gap: 5, alignItems: 'center' }}>
                                   <span
                                     className={`fssai-mark ${item.isVeg ? 'veg' : 'nonveg'}`}
-                                    style={{ transform: 'scale(0.72)', marginTop: 0 }}
+                                    style={{ transform: 'scale(0.8)', marginTop: 0 }}
                                   />
                                   <div
                                     className="tile-name"
                                     style={{
-                                      fontSize: 10.5,
+                                      fontSize: 11.5,
                                       lineHeight: 1.2,
                                       overflow: 'hidden',
                                       textOverflow: 'ellipsis',
@@ -1182,7 +1368,7 @@ export const CustomerDisplayScreen: React.FC = () => {
                                   </div>
                                 </div>
                                 <div className="tile-bottom">
-                                  <span className="tile-price" style={{ fontSize: 11 }}>
+                                  <span className="tile-price" style={{ fontSize: 12.5 }}>
                                     {formatCurrency(item.price)}
                                   </span>
                                 </div>

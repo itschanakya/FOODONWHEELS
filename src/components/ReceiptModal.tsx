@@ -88,7 +88,7 @@ export const ReceiptModal: React.FC<ReceiptModalProps> = ({
               <span>{formatDateTime(bill.createdAt)}</span>
             </div>
             <div style={{ display: 'flex', justifyContent: 'space-between', gap: 8 }}>
-              <span>Cashier: {bill.cashierRole}</span>
+              <span>Cashier: {bill.cashierName || bill.cashierRole}</span>
               <span>Customer: {bill.customerName?.trim() || 'Guest'}</span>
             </div>
             {bill.customerPhone && bill.customerPhone.replace(/\D/g, '').length >= 10 && bill.customerPhone.replace(/\D/g, '') !== '9800000000' && (

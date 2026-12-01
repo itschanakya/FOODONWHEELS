@@ -5,7 +5,11 @@ export interface StaffUser {
   password: string;
   role: Role;
   displayName: string;
+  phone?: string;
   counterId?: string;
+  assignedCounterIds?: string[];
+  shiftName?: string;
+  managerId?: string;
 }
 
 export type ScreenTab = 'billing' | 'online' | 'bills' | 'demand' | 'stock' | 'reports' | 'recipes' | 'customers' | 'settings';
@@ -119,6 +123,7 @@ export interface Bill {
   counterId?: string;
   createdAt: string;
   cashierRole: Role;
+  cashierName?: string;
   items: {
     menuItemId: string;
     name: string;
@@ -205,6 +210,9 @@ export interface StoreLocation {
   id: string;
   name: string;
   type: 'Counter' | 'MainStore' | 'Warehouse';
+  address?: string;
+  geotag?: string;
+  createdByManager?: string;
 }
 
 export interface Vendor {
@@ -321,8 +329,12 @@ export interface CashDeposit {
 export interface ShiftState {
   isOpen: boolean;
   openedAt: string;
+  openedBy?: string;
+  handedOverBy?: string;
+  takenOverBy?: string;
   openingCash: number;
   closedAt?: string;
+  closedBy?: string;
   countedCash?: number;
   deposits?: CashDeposit[];
 }

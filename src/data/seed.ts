@@ -44,8 +44,6 @@ export const CART_SETTINGS = {
 };
 
 export const SEED_LOCATIONS: StoreLocation[] = [
-  { id: 'counter-a', name: 'Counter A (Main Cart)', type: 'Counter' },
-  { id: 'counter-b', name: 'Counter B (Nearby Cart)', type: 'Counter' },
   { id: 'main-store', name: 'Main Store (Manager)', type: 'MainStore' },
   { id: 'warehouse', name: 'Frozen Warehouse', type: 'Warehouse' },
 ];

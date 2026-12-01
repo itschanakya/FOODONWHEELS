@@ -1,4 +1,4 @@
-import React, { createContext, useContext, useEffect, useRef, useState } from 'react';
+import React, { createContext, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import type {
   AppSettings,
   AuditLog,
@@ -57,8 +57,6 @@ export const STAFF_CREDENTIALS: Record<
   string,
   { password: string; role: Role; displayName: string; counterId?: string }
 > = {
-  counter: { password: '123', role: 'Counter', displayName: 'Counter A (Main Cart)', counterId: 'counter-a' },
-  counterb: { password: '123', role: 'Counter', displayName: 'Counter B (Nearby Cart)', counterId: 'counter-b' },
   warehouse: { password: '456', role: 'Warehouse', displayName: 'Frozen Warehouse', counterId: 'warehouse' },
   manager: { password: '1234', role: 'Manager', displayName: 'Cart Manager' },
   admin: { password: '9999', role: 'Admin', displayName: 'Owner / Admin' },
@@ -161,7 +159,11 @@ function loadInitialState(): PersistedState {
       if (parsed.appSettings.fssai === '11224331000892') {
         parsed.appSettings.fssai = CART_SETTINGS.fssai;
       }
-      parsed.locations = parsed.locations ?? SEED_LOCATIONS;
+      parsed.locations = (parsed.locations ?? SEED_LOCATIONS).filter(
+        (l: StoreLocation) =>
+          !(l.id === 'counter-a' && l.name.toUpperCase() === 'COUNTER A (MAIN CART)') &&
+          !(l.id === 'counter-b' && l.name.toUpperCase() === 'COUNTER B (NEARBY CART)')
+      );
       parsed.vendors = parsed.vendors ?? SEED_VENDORS;
       parsed.expenses = parsed.expenses ?? SEED_EXPENSES;
       parsed.activeCounterId =
@@ -221,6 +223,9 @@ interface ConfirmBillResult {
 
 interface PosContextValue extends PersistedState {
   dbConnected: boolean;
+  loggedInDisplayName: string;
+  loggedInStaffUser: StaffUser | undefined;
+  allowedCounterIds: string[] | null;
   cart: CartItem[];
   discountPct: number;
   customerName: string;
@@ -257,8 +262,12 @@ interface PosContextValue extends PersistedState {
     deliveryAddress: string;
     geotagUrl?: string;
     paidSignal?: string;
+    counterId?: string;
     items: { menuItemId: string; qty: number }[];
   }) => OnlineOrder;
+  activeOnlineOrderId: string | null;
+  setActiveOnlineOrderId: (id: string | null) => void;
+  loadOnlineOrderToBilling: (orderId: string) => void;
   confirmOnlineOrderPayment: (orderId: string, method?: 'Cash' | 'UPI') => void;
   acceptOnlineOrder: (orderId: string) => void;
   advanceOnlineOrder: (orderId: string, nextStatus: OnlineOrderStatus) => void;
@@ -299,7 +308,9 @@ interface PosContextValue extends PersistedState {
   receiveDemand: (demandId: string, receivedQtys: Record<string, number>) => void;
   closeDemand: (demandId: string) => void;
   setActiveCounterId: (id: string) => void;
-  addCounterLocation: (name: string) => void;
+  addCounterLocation: (name: string, address?: string, geotag?: string) => string | undefined;
+  updateCounterLocation: (id: string, name: string, address?: string, geotag?: string) => void;
+  deleteCounterLocation: (id: string) => void;
   addVendor: (name: string, phone: string, category: string) => void;
   addExpense: (exp: Omit<ExpenseEntry, 'id' | 'timestamp' | 'actorRole'>) => void;
   approveCounterTransfer: (
@@ -334,8 +345,10 @@ interface PosContextValue extends PersistedState {
   ) => void;
   moveExpiredBatchToWastage: (batchId: string) => void;
   setPhysicalCount: (ingredientId: string, count: number) => void;
-  closeShift: (countedCash: number) => void;
-  reopenShift: (openingCash: number) => void;
+  closeShift: (countedCash: number, handedOverBy?: string) => void;
+  reopenShift: (openingCash: number, handedOverBy?: string, takenOverBy?: string) => void;
+  shiftCheckPending: boolean;
+  dismissShiftCheckOnLogin: () => void;
   addCashDeposit: (deposit: { to: 'Manager' | 'Bank'; amount: number; note?: string }) => void;
   approveCashDeposit: (depositId: string) => void;
   updateAppSettings: (settings: AppSettings) => void;
@@ -358,6 +371,33 @@ export const PosProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const [customerName, setCustomerName] = useState<string>('');
   const [customerPhone, setCustomerPhone] = useState<string>('');
   const [redeemPoints, setRedeemPoints] = useState<number>(0);
+  const [shiftCheckPending, setShiftCheckPending] = useState<boolean>(false);
+  const [activeOnlineOrderId, setActiveOnlineOrderId] = useState<string | null>(null);
+
+  const loggedInStaffUser = useMemo(() => {
+    const key = (state.loggedInUser || '').trim().toLowerCase();
+    return (state.staffUsers || DEFAULT_STAFF_USERS).find(
+      (u) => u.userId.trim().toLowerCase() === key
+    );
+  }, [state.loggedInUser, state.staffUsers]);
+
+  const loggedInDisplayName = useMemo(() => {
+    return (
+      loggedInStaffUser?.displayName ||
+      state.loggedInUser ||
+      state.role
+    ).toUpperCase();
+  }, [loggedInStaffUser, state.loggedInUser, state.role]);
+
+  const allowedCounterIds = useMemo<string[] | null>(() => {
+    if (state.role === 'Admin' || state.role === 'Warehouse') return null;
+    if (state.role === 'Counter') return [state.activeCounterId];
+    if (state.role === 'Manager') {
+      const assigned = loggedInStaffUser?.assignedCounterIds;
+      return Array.isArray(assigned) && assigned.length > 0 ? assigned : null;
+    }
+    return null;
+  }, [state.role, state.activeCounterId, loggedInStaffUser]);
 
   // Hydrate from SQLite backend on mount & poll every 5s for multi-device sync
   useEffect(() => {
@@ -382,15 +422,10 @@ export const PosProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         }
         hydratedFromDb.current = true;
         setDbConnected(true);
-        const needsCounterB =
-          (Array.isArray(data.bills) && !data.bills.some((b: Bill) => b.counterId === 'counter-b')) ||
-          (Array.isArray(data.expenses) && !data.expenses.some((e: ExpenseEntry) => e.counterId === 'counter-b')) ||
-          (Array.isArray(data.batches) &&
-            data.batches.filter((bt: StockBatch) => bt.locationId === 'counter-b').length < 10);
         const hasDupOrders =
           Array.isArray(data.onlineOrders) &&
           new Set(data.onlineOrders.map((x: OnlineOrder) => x.id)).size !== data.onlineOrders.length;
-        skipNextSync.current = !needsCounterB && !hasDupOrders;
+        skipNextSync.current = !hasDupOrders;
 
         setState((prev) => {
           const dedupById = <T extends { id: string }>(arr: T[]): T[] => {
@@ -405,31 +440,23 @@ export const PosProvider: React.FC<{ children: React.ReactNode }> = ({ children 
           const loadedOrders: OnlineOrder[] = dedupById(data.onlineOrders ?? prev.onlineOrders);
           const loadedExpenses: ExpenseEntry[] = dedupById(data.expenses ?? prev.expenses);
           const loadedBatches: StockBatch[] = dedupById(data.batches ?? prev.batches);
-          const existingBatchIds = new Set(loadedBatches.map((bt) => bt.id));
-          const missingCounterBBatches = SEED_BATCHES.filter(
-            (bt) => bt.locationId === 'counter-b' && !existingBatchIds.has(bt.id)
+
+          const rawLocations: StoreLocation[] = data.locations ?? prev.locations;
+          const cleanedLocations = rawLocations.filter(
+            (l) =>
+              !(l.id === 'counter-a' && l.name.toUpperCase() === 'COUNTER A (MAIN CART)') &&
+              !(l.id === 'counter-b' && l.name.toUpperCase() === 'COUNTER B (NEARBY CART)')
           );
-          const mergedBills = loadedBills.some((b) => b.counterId === 'counter-b')
-            ? loadedBills
-            : [...loadedBills, ...SEED_BILLS.filter((b) => b.counterId === 'counter-b')];
-          const mergedOrders = loadedOrders;
-          const mergedExpenses = loadedExpenses.some((e) => e.counterId === 'counter-b')
-            ? loadedExpenses
-            : [...loadedExpenses, ...SEED_EXPENSES.filter((e) => e.counterId === 'counter-b')];
-          const mergedBatches =
-            missingCounterBBatches.length > 0
-              ? [...loadedBatches, ...missingCounterBBatches]
-              : loadedBatches;
 
           return {
             ...prev,
             ingredients: data.ingredients ?? prev.ingredients,
-            batches: mergedBatches,
+            batches: loadedBatches,
             ledger: data.ledger ?? prev.ledger,
             menuItems: data.menuItems ?? prev.menuItems,
-            bills: mergedBills,
+            bills: loadedBills,
             demands: data.demands ?? prev.demands,
-            onlineOrders: mergedOrders,
+            onlineOrders: loadedOrders,
             customers: data.customers ?? prev.customers,
             wastageLogs: data.wastageLogs ?? prev.wastageLogs,
             auditLogs: data.auditLogs ?? prev.auditLogs,
@@ -437,9 +464,9 @@ export const PosProvider: React.FC<{ children: React.ReactNode }> = ({ children 
             physicalCounts: data.physicalCounts ?? prev.physicalCounts,
             shift: data.shift ?? prev.shift,
             appSettings: data.appSettings ?? prev.appSettings,
-            locations: data.locations ?? prev.locations,
+            locations: cleanedLocations,
             vendors: data.vendors ?? prev.vendors,
-            expenses: mergedExpenses,
+            expenses: loadedExpenses,
             interTransfers: data.interTransfers ?? prev.interTransfers ?? [],
             staffUsers:
               Array.isArray(data.staffUsers) && data.staffUsers.length > 0
@@ -544,16 +571,22 @@ export const PosProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         account.role
       ),
     }));
+    setShiftCheckPending(account.role === 'Counter');
     return { ok: true };
   };
 
   const logoutStaff = () => {
+    setShiftCheckPending(false);
     setState((prev) => ({
       ...prev,
       isAuthenticated: false,
       loggedInUser: '',
       auditLogs: appendAudit(prev, 'Staff Logout', `${prev.role} signed out`),
     }));
+  };
+
+  const dismissShiftCheckOnLogin = () => {
+    setShiftCheckPending(false);
   };
 
   const setRole = (role: Role) => {
@@ -688,6 +721,7 @@ export const PosProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     setCustomerName('');
     setCustomerPhone('');
     setRedeemPoints(0);
+    setActiveOnlineOrderId(null);
   };
 
   const holdCurrentBill = (label?: string) => {
@@ -729,6 +763,7 @@ export const PosProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   };
 
   const confirmBill = (payments: PaymentSplit[]): ConfirmBillResult => {
+    const linkedOrderId = activeOnlineOrderId;
     const nextNum = 1001 + state.bills.length;
     const billNo = `INV-${nextNum}`;
 
@@ -780,6 +815,7 @@ export const PosProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       counterId: state.activeCounterId,
       createdAt: new Date().toISOString(),
       cashierRole: state.role,
+      cashierName: loggedInDisplayName,
       items: billItems,
       subtotal: Number(subtotal.toFixed(2)),
       discountPct,
@@ -838,8 +874,37 @@ export const PosProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         }
       }
 
+      const paidSignalFromBill = `Paid (${payments.map((p) => p.mode).join(' + ')})`;
+      const updatedOnlineOrders = linkedOrderId
+        ? prev.onlineOrders.map((o) => {
+            if (o.id !== linkedOrderId) return o;
+            const nextStatus: OnlineOrderStatus =
+              o.status === 'Delivered' || o.status === 'Dispatched'
+                ? o.status
+                : 'Ready';
+            return {
+              ...o,
+              paidSignal: paidSignalFromBill,
+              billNo,
+              status: nextStatus,
+            };
+          })
+        : prev.onlineOrders;
+
+      const autoOpenedShift = !prev.shift.isOpen
+        ? {
+            isOpen: true,
+            openedAt: new Date(Date.now() - 1000).toISOString(),
+            openedBy: loggedInDisplayName,
+            openingCash: prev.shift.countedCash ?? 0,
+            deposits: prev.shift.deposits || [],
+          }
+        : prev.shift;
+
       return {
         ...prev,
+        shift: autoOpenedShift,
+        onlineOrders: updatedOnlineOrders,
         bills: [bill, ...prev.bills],
         batches: dedResult.updatedBatches,
         ledger: [...dedResult.newLedgerEntries, ...prev.ledger],
@@ -853,6 +918,24 @@ export const PosProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         ),
       };
     });
+
+    if (linkedOrderId) {
+      const paidSignalFromBill = `Paid (${payments.map((p) => p.mode).join(' + ')})`;
+      const existing = state.onlineOrders.find((o) => o.id === linkedOrderId);
+      const nextStatus: OnlineOrderStatus =
+        existing?.status === 'Delivered' || existing?.status === 'Dispatched'
+          ? existing.status
+          : 'Ready';
+      fetch(`/api/online-orders/${encodeURIComponent(linkedOrderId)}`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          paidSignal: paidSignalFromBill,
+          billNo,
+          status: nextStatus,
+        }),
+      }).catch(() => {});
+    }
 
     clearCart();
     return { bill, shortfalls: dedResult.shortfalls };
@@ -1432,14 +1515,97 @@ export const PosProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     setState((prev) => ({ ...prev, activeCounterId }));
   };
 
-  const addCounterLocation = (name: string) => {
-    if (!name.trim()) return;
+  const addCounterLocation = (name: string, address?: string, geotag?: string): string | undefined => {
+    if (!name.trim()) return undefined;
     const id = `counter-${Date.now().toString(36)}`;
+    const cleanName = name.trim().toUpperCase();
+    const cleanAddress = address?.trim() ? address.trim().toUpperCase() : undefined;
+    const cleanGeotag = geotag?.trim() ? geotag.trim() : undefined;
+    setState((prev) => {
+      const currentKey = (prev.loggedInUser || '').trim().toLowerCase();
+      const updatedStaff =
+        prev.role === 'Manager'
+          ? (prev.staffUsers || []).map((u) => {
+              if (u.userId.trim().toLowerCase() !== currentKey) return u;
+              if (!Array.isArray(u.assignedCounterIds) || u.assignedCounterIds.length === 0) {
+                return { ...u, assignedCounterIds: [id] };
+              }
+              return { ...u, assignedCounterIds: [...u.assignedCounterIds, id] };
+            })
+          : prev.staffUsers;
+      return {
+        ...prev,
+        locations: [
+          ...prev.locations,
+          {
+            id,
+            name: cleanName,
+            type: 'Counter',
+            address: cleanAddress,
+            geotag: cleanGeotag,
+            createdByManager: loggedInDisplayName,
+          },
+        ],
+        staffUsers: updatedStaff,
+        auditLogs: appendAudit(
+          prev,
+          'Counter Added',
+          `Added new counter: ${cleanName}${cleanAddress ? ` (${cleanAddress})` : ''}${
+            cleanGeotag ? ` [${cleanGeotag}]` : ''
+          } by ${loggedInDisplayName}`
+        ),
+      };
+    });
+    return id;
+  };
+
+  const updateCounterLocation = (
+    id: string,
+    name: string,
+    address?: string,
+    geotag?: string
+  ) => {
+    if (!name.trim()) return;
+    const cleanName = name.trim().toUpperCase();
+    const cleanAddress = address?.trim() ? address.trim().toUpperCase() : undefined;
+    const cleanGeotag = geotag?.trim() ? geotag.trim() : undefined;
     setState((prev) => ({
       ...prev,
-      locations: [...prev.locations, { id, name: name.trim(), type: 'Counter' }],
-      auditLogs: appendAudit(prev, 'Counter Added', `Added new counter: ${name.trim()}`),
+      locations: prev.locations.map((l) =>
+        l.id === id
+          ? { ...l, name: cleanName, address: cleanAddress, geotag: cleanGeotag }
+          : l
+      ),
+      auditLogs: appendAudit(
+        prev,
+        'Counter Updated',
+        `Updated counter ${cleanName}${cleanAddress ? ` (${cleanAddress})` : ''} by ${loggedInDisplayName}`
+      ),
     }));
+  };
+
+  const deleteCounterLocation = (id: string) => {
+    setState((prev) => {
+      const target = prev.locations.find((l) => l.id === id);
+      if (!target || target.type !== 'Counter') return prev;
+      const remainingCounters = prev.locations.filter((l) => l.type === 'Counter' && l.id !== id);
+      const fallbackId = remainingCounters[0]?.id || '';
+      return {
+        ...prev,
+        locations: prev.locations.filter((l) => l.id !== id),
+        activeCounterId: prev.activeCounterId === id ? fallbackId : prev.activeCounterId,
+        staffUsers: (prev.staffUsers || []).map((u) => ({
+          ...u,
+          counterId: u.counterId === id ? fallbackId : u.counterId,
+          assignedCounterIds: u.assignedCounterIds?.filter((cid) => cid !== id),
+        })),
+        auditLogs: appendAudit(
+          prev,
+          'Counter Deleted',
+          `Deleted counter ${target.name} by ${loggedInDisplayName}`
+        ),
+      };
+    });
   };
 
   const addVendor = (name: string, phone: string, category: string) => {
@@ -1724,34 +1890,61 @@ export const PosProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     });
   };
 
-  const closeShift = (countedCash: number) => {
-    setState((prev) => ({
-      ...prev,
-      shift: {
-        ...prev.shift,
-        isOpen: false,
-        closedAt: new Date().toISOString(),
-        countedCash,
-      },
-      auditLogs: appendAudit(
-        prev,
-        'Shift Closed',
-        `Counted cash ₹${countedCash} recorded at shift close`
-      ),
-    }));
+  const closeShift = (countedCash: number, handedOverBy?: string) => {
+    setState((prev) => {
+      const outName =
+        handedOverBy?.trim() || prev.shift.openedBy || loggedInDisplayName;
+      return {
+        ...prev,
+        shift: {
+          ...prev.shift,
+          isOpen: false,
+          closedAt: new Date().toISOString(),
+          closedBy: outName,
+          handedOverBy: outName,
+          countedCash,
+        },
+        auditLogs: appendAudit(
+          prev,
+          'Shift Closed',
+          `Counted cash ₹${countedCash} recorded at shift close (Handed over by ${outName})`
+        ),
+      };
+    });
   };
 
-  const reopenShift = (openingCash: number) => {
-    setState((prev) => ({
-      ...prev,
-      shift: {
-        isOpen: true,
-        openedAt: new Date().toISOString(),
-        openingCash,
-        deposits: prev.shift.deposits || [],
-      },
-      auditLogs: appendAudit(prev, 'Shift Opened', `New shift opened with float ₹${openingCash}`),
-    }));
+  const reopenShift = (
+    openingCash: number,
+    handedOverBy?: string,
+    takenOverBy?: string
+  ) => {
+    setState((prev) => {
+      const inName = takenOverBy?.trim() || loggedInDisplayName;
+      const outName =
+        handedOverBy?.trim() ||
+        prev.shift.handedOverBy ||
+        prev.shift.closedBy ||
+        prev.shift.openedBy;
+      return {
+        ...prev,
+        shift: {
+          isOpen: true,
+          openedAt: new Date().toISOString(),
+          openedBy: inName,
+          handedOverBy: outName,
+          takenOverBy: inName,
+          openingCash,
+          deposits: prev.shift.deposits || [],
+        },
+        auditLogs: appendAudit(
+          prev,
+          'Shift Opened',
+          `New shift opened with float ₹${openingCash} (Taken over by ${inName}${
+            outName ? `, Handed over by ${outName}` : ''
+          })`
+        ),
+      };
+    });
   };
 
   const addCashDeposit = (deposit: {
@@ -1824,13 +2017,25 @@ export const PosProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   };
 
   const updateStaffUsers = (users: StaffUser[]) => {
+    const normalized = users.map((u) => ({
+      ...u,
+      userId: u.userId.trim().toUpperCase(),
+      displayName: (u.displayName.trim() || u.userId.trim()).toUpperCase(),
+      phone: u.phone ? u.phone.replace(/\D/g, '').slice(0, 12) : undefined,
+      shiftName: u.shiftName ? u.shiftName.trim().toUpperCase() : undefined,
+      managerId: u.managerId ? u.managerId.trim().toUpperCase() : undefined,
+      assignedCounterIds:
+        u.role === 'Manager' && Array.isArray(u.assignedCounterIds) && u.assignedCounterIds.length > 0
+          ? u.assignedCounterIds
+          : undefined,
+    }));
     setState((prev) => ({
       ...prev,
-      staffUsers: users,
+      staffUsers: normalized,
       auditLogs: appendAudit(
         prev,
         'Staff Users Updated',
-        `Updated ${users.length} staff login account(s)`
+        `Updated ${normalized.length} staff login account(s)`
       ),
     }));
   };
@@ -1861,6 +2066,7 @@ export const PosProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     deliveryAddress: string;
     geotagUrl?: string;
     paidSignal?: string;
+    counterId?: string;
     items: { menuItemId: string; qty: number }[];
   }): OnlineOrder => {
     const prefix =
@@ -1898,7 +2104,7 @@ export const PosProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     const created: OnlineOrder = {
       id: `onl-${Date.now()}`,
       orderNo,
-      counterId: state.activeCounterId,
+      counterId: input.counterId || state.activeCounterId,
       source: input.source,
       createdAt: new Date().toISOString(),
       customerName: input.customerName.trim() || 'Guest',
@@ -1958,11 +2164,49 @@ export const PosProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     }).catch(() => {});
   };
 
+  const loadOnlineOrderToBilling = (orderId: string) => {
+    const order = state.onlineOrders.find((o) => o.id === orderId);
+    if (!order) return;
+    const mappedCart: CartItem[] = order.items.map((oi, idx) => ({
+      lineId: `onl-line-${Date.now()}-${idx}`,
+      menuItemId: oi.menuItemId,
+      qty: oi.qty,
+      modifierIds: [],
+    }));
+    setCart(mappedCart);
+    setDiscountPct(0);
+    setRedeemPoints(0);
+    setCustomerName(order.customerName === 'Guest' ? '' : order.customerName);
+    setCustomerPhone(order.customerPhone || '');
+    setActiveOnlineOrderId(order.id);
+  };
+
   const acceptOnlineOrder = (orderId: string) => {
     const order = state.onlineOrders.find((o) => o.id === orderId);
     if (!order || order.status !== 'New') return;
 
     lastLocalMutationAt.current = Date.now();
+    const isUnpaid = /pending|unpaid|pay at counter/i.test(order.paidSignal || '');
+    if (isUnpaid) {
+      setState((prev) => ({
+        ...prev,
+        onlineOrders: prev.onlineOrders.map((o) =>
+          o.id === orderId ? { ...o, status: 'Accepted' } : o
+        ),
+        auditLogs: appendAudit(
+          prev,
+          'Online Order Accepted',
+          `${order.orderNo} (${order.source}) moved to Preparing (awaiting billing)`
+        ),
+      }));
+      fetch(`/api/online-orders/${encodeURIComponent(orderId)}`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ status: 'Accepted' }),
+      }).catch(() => {});
+      return;
+    }
+
     const billNo = `INV-${1001 + state.bills.length}`;
     let subtotal = 0;
     let totalGst = 0;
@@ -2000,6 +2244,7 @@ export const PosProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       counterId: state.activeCounterId,
       createdAt: new Date().toISOString(),
       cashierRole: state.role,
+      cashierName: loggedInDisplayName,
       items: billItems,
       subtotal: Number(subtotal.toFixed(2)),
       discountPct: 0,
@@ -2155,6 +2400,11 @@ export const PosProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       value={{
         ...state,
         dbConnected,
+        loggedInDisplayName,
+        loggedInStaffUser,
+        allowedCounterIds,
+        shiftCheckPending,
+        dismissShiftCheckOnLogin,
         cart,
         discountPct,
         customerName,
@@ -2178,6 +2428,9 @@ export const PosProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         toggleBroadcastMember,
         addCustomer,
         placeOnlineOrder,
+        activeOnlineOrderId,
+        setActiveOnlineOrderId,
+        loadOnlineOrderToBilling,
         confirmOnlineOrderPayment,
         acceptOnlineOrder,
         advanceOnlineOrder,
@@ -2202,6 +2455,8 @@ export const PosProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         closeDemand,
         setActiveCounterId,
         addCounterLocation,
+        updateCounterLocation,
+        deleteCounterLocation,
         addVendor,
         addExpense,
         approveCounterTransfer,

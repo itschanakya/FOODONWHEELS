@@ -1,7 +1,8 @@
-import React, { useMemo, useState } from 'react';
+import React, { useMemo, useRef, useState } from 'react';
 import {
   ChevronDown,
   ChevronRight,
+  Clock,
   Download,
   Eye,
   Globe,
@@ -32,11 +33,13 @@ export const BillsScreen: React.FC<BillsScreenProps> = ({ onShowToast }) => {
   const {
     role,
     activeCounterId,
+    allowedCounterIds,
     bills,
     locations,
     expenses,
     addExpense,
     shift,
+    auditLogs,
     closeShift,
     reopenShift,
     addCashDeposit,
@@ -81,6 +84,15 @@ export const BillsScreen: React.FC<BillsScreenProps> = ({ onShowToast }) => {
   const [nextOpeningCash, setNextOpeningCash] = useState(
     String(shift.countedCash ?? 2000)
   );
+  const cashDrawerRef = useRef<HTMLDivElement | null>(null);
+  const shiftInputRef = useRef<HTMLInputElement | null>(null);
+
+  // Daily / Monthly Account Statement state
+  const [summaryView, setSummaryView] = useState<'bills' | 'statement'>('bills');
+  const [stmtPeriodType, setStmtPeriodType] = useState<'daily' | 'monthly'>('daily');
+  const [stmtDate, setStmtDate] = useState(() => new Date().toISOString().slice(0, 10));
+  const [stmtMonth, setStmtMonth] = useState(() => new Date().toISOString().slice(0, 7));
+  const [stmtFilter, setStmtFilter] = useState<'all' | 'electronic' | 'cash' | 'bank' | 'manager'>('all');
 
   const isOnlineBill = (b: Bill) =>
     b.payments.some((p) => ONLINE_MODES.includes(p.mode));
@@ -96,6 +108,9 @@ export const BillsScreen: React.FC<BillsScreenProps> = ({ onShowToast }) => {
     return bills.filter((b) => {
       const bCounter = b.counterId || 'counter-a';
       if (isCounterRole && bCounter !== activeCounterId) {
+        return false;
+      }
+      if (!isCounterRole && allowedCounterIds && !allowedCounterIds.includes(bCounter)) {
         return false;
       }
       if (!isCounterRole && counterSlicer !== 'All' && bCounter !== counterSlicer) {
@@ -199,6 +214,7 @@ export const BillsScreen: React.FC<BillsScreenProps> = ({ onShowToast }) => {
     return expenses.filter((e) => {
       const eCounter = e.counterId || 'counter-a';
       if (isCounterRole && eCounter !== activeCounterId) return false;
+      if (!isCounterRole && allowedCounterIds && !allowedCounterIds.includes(eCounter)) return false;
       if (!isCounterRole && counterSlicer !== 'All' && eCounter !== counterSlicer) return false;
       const dt = new Date(e.timestamp);
       if (period === 'day' && dt < startOfDay) return false;
@@ -243,6 +259,7 @@ export const BillsScreen: React.FC<BillsScreenProps> = ({ onShowToast }) => {
       if (b.status !== 'Paid') continue;
       const bCounter = b.counterId || 'counter-a';
       if (isCounterRole && bCounter !== activeCounterId) continue;
+      if (!isCounterRole && allowedCounterIds && !allowedCounterIds.includes(bCounter)) continue;
       if (!isCounterRole && counterSlicer !== 'All' && bCounter !== counterSlicer) continue;
       if (new Date(b.createdAt).getTime() < shiftOpenedMs) continue;
       for (const p of b.payments) {
@@ -258,7 +275,8 @@ export const BillsScreen: React.FC<BillsScreenProps> = ({ onShowToast }) => {
         if (e.paidBy !== 'Cash Drawer') return false;
         const eCounter = e.counterId || 'counter-a';
         if (isCounterRole && eCounter !== activeCounterId) return false;
-        if (!isCounterRole && counterSlicer !== 'All' && eCounter !== counterSlicer) return false;
+        if (!isCounterRole && allowedCounterIds && !allowedCounterIds.includes(eCounter)) return false;
+      if (!isCounterRole && counterSlicer !== 'All' && eCounter !== counterSlicer) return false;
         return new Date(e.timestamp).getTime() >= shiftOpenedMs;
       })
       .reduce((s, e) => s + e.amount, 0);
@@ -269,11 +287,209 @@ export const BillsScreen: React.FC<BillsScreenProps> = ({ onShowToast }) => {
     if (isCounterRole) {
       return list.filter((d) => (d.counterId || 'counter-a') === activeCounterId);
     }
+    const baseList =
+      !isCounterRole && allowedCounterIds
+        ? list.filter((d) => allowedCounterIds.includes(d.counterId || 'counter-a'))
+        : list;
     if (counterSlicer !== 'All') {
-      return list.filter((d) => (d.counterId || 'counter-a') === counterSlicer);
+      return baseList.filter((d) => (d.counterId || 'counter-a') === counterSlicer);
     }
-    return list;
-  }, [shift.deposits, isCounterRole, activeCounterId, counterSlicer]);
+    return baseList;
+  }, [shift.deposits, isCounterRole, activeCounterId, allowedCounterIds, counterSlicer]);
+
+  const accountStatement = useMemo(() => {
+    const matchesPeriod = (iso: string) => {
+      if (!iso) return false;
+      return stmtPeriodType === 'daily'
+        ? iso.slice(0, 10) === stmtDate
+        : iso.slice(0, 7) === stmtMonth;
+    };
+    const matchesCounter = (cid?: string) => {
+      const c = cid || 'counter-a';
+      if (isCounterRole) return c === activeCounterId;
+      if (allowedCounterIds && !allowedCounterIds.includes(c)) return false;
+      if (counterSlicer !== 'All') return c === counterSlicer;
+      return true;
+    };
+
+    interface StatementRow {
+      id: string;
+      timestamp: string;
+      dateMs: number;
+      particulars: string;
+      modeLabel: string;
+      cashDelta: number;
+      bankDelta: number;
+      managerDelta: number;
+      status: string;
+      pillClass: string;
+    }
+
+    const rows: StatementRow[] = [];
+    let electronicSales = 0;
+    let cashSales = 0;
+    let drawerExpenses = 0;
+    let bankDeposits = 0;
+    let managerApproved = 0;
+    let managerPending = 0;
+
+    for (const b of bills) {
+      if (b.status !== 'Paid') continue;
+      if (!matchesCounter(b.counterId) || !matchesPeriod(b.createdAt)) continue;
+      let billCash = 0;
+      let billElec = 0;
+      const elecModes: string[] = [];
+      for (const p of b.payments) {
+        if (p.mode === 'Cash') {
+          billCash += p.amount;
+        } else {
+          billElec += p.amount;
+          elecModes.push(p.mode);
+        }
+      }
+      if (billElec > 0) {
+        electronicSales += billElec;
+        rows.push({
+          id: `${b.id}-elec`,
+          timestamp: b.createdAt,
+          dateMs: new Date(b.createdAt).getTime(),
+          particulars: `Bill ${b.billNo} (${b.customerName || 'Guest'})`,
+          modeLabel: elecModes.join(' + ') || 'Electronic',
+          cashDelta: 0,
+          bankDelta: billElec,
+          managerDelta: 0,
+          status: 'Direct in Account',
+          pillClass: 'pill-blue',
+        });
+      }
+      if (billCash > 0) {
+        cashSales += billCash;
+        rows.push({
+          id: `${b.id}-cash`,
+          timestamp: b.createdAt,
+          dateMs: new Date(b.createdAt).getTime(),
+          particulars: `Bill ${b.billNo} (${b.customerName || 'Guest'})`,
+          modeLabel: 'Cash',
+          cashDelta: billCash,
+          bankDelta: 0,
+          managerDelta: 0,
+          status: 'In Cash Drawer',
+          pillClass: 'pill-amber',
+        });
+      }
+    }
+
+    for (const e of expenses) {
+      if (!matchesCounter(e.counterId) || !matchesPeriod(e.timestamp)) continue;
+      const isDrawer = e.paidBy === 'Cash Drawer';
+      if (isDrawer) drawerExpenses += e.amount;
+      rows.push({
+        id: `exp-${e.id}`,
+        timestamp: e.timestamp,
+        dateMs: new Date(e.timestamp).getTime(),
+        particulars: `Expense: ${e.title}${e.purchaseBillNo ? ` (${e.purchaseBillNo})` : ''}`,
+        modeLabel: e.paidBy,
+        cashDelta: isDrawer ? -e.amount : 0,
+        bankDelta: 0,
+        managerDelta: 0,
+        status: isDrawer ? 'Paid from Drawer' : e.paidBy,
+        pillClass: 'pill-red',
+      });
+    }
+
+    for (const d of allDeposits) {
+      if (!matchesPeriod(d.timestamp)) continue;
+      const depStatus = d.status || 'Approved';
+      if (d.to === 'Bank') {
+        bankDeposits += d.amount;
+        rows.push({
+          id: `dep-${d.id}`,
+          timestamp: d.timestamp,
+          dateMs: new Date(d.timestamp).getTime(),
+          particulars: `Cash Deposit → Bank${d.note ? ` (${d.note})` : ''}`,
+          modeLabel: 'Cash → Bank',
+          cashDelta: -d.amount,
+          bankDelta: d.amount,
+          managerDelta: 0,
+          status: 'Credited to Bank',
+          pillClass: 'pill-green',
+        });
+      } else {
+        if (depStatus === 'Approved') managerApproved += d.amount;
+        else managerPending += d.amount;
+        rows.push({
+          id: `dep-${d.id}`,
+          timestamp: d.timestamp,
+          dateMs: new Date(d.timestamp).getTime(),
+          particulars: `Cash Deposit → Manager${d.note ? ` (${d.note})` : ''}`,
+          modeLabel: 'Cash → Manager',
+          cashDelta: -d.amount,
+          bankDelta: 0,
+          managerDelta: d.amount,
+          status: depStatus === 'Approved' ? 'Manager Accepted' : 'Pending Manager',
+          pillClass: depStatus === 'Approved' ? 'pill-green' : 'pill-amber',
+        });
+      }
+    }
+
+    rows.sort((a, b) => b.dateMs - a.dateMs);
+
+    return {
+      rows,
+      totalSales: electronicSales + cashSales,
+      electronicSales,
+      cashSales,
+      drawerExpenses,
+      bankDeposits,
+      managerApproved,
+      managerPending,
+      totalBankCredit: electronicSales + bankDeposits,
+      netCashInDrawer:
+        cashSales - drawerExpenses - bankDeposits - managerApproved - managerPending,
+    };
+  }, [
+    bills,
+    expenses,
+    allDeposits,
+    stmtPeriodType,
+    stmtDate,
+    stmtMonth,
+    isCounterRole,
+    activeCounterId,
+    counterSlicer,
+  ]);
+
+  const handleExportStatementCsv = () => {
+    const header = [
+      'DateTime',
+      'Particulars',
+      'Mode',
+      'CashDrawer',
+      'BankAccount',
+      'ManagerHandover',
+      'Status',
+    ];
+    const lines = accountStatement.rows.map((r) => [
+      formatDateTime(r.timestamp),
+      `"${r.particulars.replace(/"/g, '""')}"`,
+      r.modeLabel,
+      r.cashDelta.toFixed(2),
+      r.bankDelta.toFixed(2),
+      r.managerDelta.toFixed(2),
+      r.status,
+    ]);
+    const csv = [header.join(','), ...lines.map((l) => l.join(','))].join('\n');
+    const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `fow-account-statement-${
+      stmtPeriodType === 'daily' ? stmtDate : stmtMonth
+    }.csv`;
+    a.click();
+    URL.revokeObjectURL(url);
+    onShowToast('Account statement exported to CSV');
+  };
 
   const shiftDeposits = useMemo(
     () =>
@@ -284,6 +500,36 @@ export const BillsScreen: React.FC<BillsScreenProps> = ({ onShowToast }) => {
   );
 
   const totalDeposits = shiftDeposits.reduce((s, d) => s + d.amount, 0);
+
+  const todayNetDrawerCash = useMemo(() => {
+    const todayStr = new Date().toISOString().slice(0, 10);
+    let cashIn = 0;
+    let drawerOut = 0;
+    let depOut = 0;
+    for (const b of bills) {
+      if (b.status !== 'Paid' || b.createdAt.slice(0, 10) !== todayStr) continue;
+      const bc = b.counterId || 'counter-a';
+      if (isCounterRole && bc !== activeCounterId) continue;
+      if (!isCounterRole && allowedCounterIds && !allowedCounterIds.includes(bc)) continue;
+      if (!isCounterRole && counterSlicer !== 'All' && bc !== counterSlicer) continue;
+      for (const p of b.payments) {
+        if (p.mode === 'Cash') cashIn += p.amount;
+      }
+    }
+    for (const e of expenses) {
+      if (e.paidBy !== 'Cash Drawer' || e.timestamp.slice(0, 10) !== todayStr) continue;
+      const ec = e.counterId || 'counter-a';
+      if (isCounterRole && ec !== activeCounterId) continue;
+      if (!isCounterRole && allowedCounterIds && !allowedCounterIds.includes(ec)) continue;
+      if (!isCounterRole && counterSlicer !== 'All' && ec !== counterSlicer) continue;
+      drawerOut += e.amount;
+    }
+    for (const d of allDeposits) {
+      if (d.timestamp.slice(0, 10) !== todayStr) continue;
+      depOut += d.amount;
+    }
+    return cashIn - drawerOut - depOut;
+  }, [bills, expenses, allDeposits, isCounterRole, activeCounterId, counterSlicer]);
 
   const netProfit = stats.totalSales - totalGst - totalCogs - totalExpenses;
   const expectedDrawerCash =
@@ -387,71 +633,431 @@ export const BillsScreen: React.FC<BillsScreenProps> = ({ onShowToast }) => {
             <div>
               <h2>Sales Summary</h2>
               <p className="muted">
-                Sales Summary Table, Payment Modes, Local Expenses &amp; Cash Drawer.
+                Sales Summary Table, Payment Modes, Account Statement, Local Expenses &amp; Cash Drawer.
               </p>
             </div>
-            <div className="row-actions">
+            <div className="row-actions" style={{ flexWrap: 'wrap' }}>
               <div className="period-tabs">
-                {(
-                  [
-                    ['day', 'Today'],
-                    ['week', 'Weekly'],
-                    ['month', 'Monthly'],
-                    ['year', 'Annually'],
-                    ['all', 'All Time'],
-                  ] as [PeriodFilter, string][]
-                ).map(([key, label]) => (
-                  <button
-                    key={key}
-                    className={`period-tab ${period === key ? 'active' : ''}`}
-                    onClick={() => setPeriod(key)}
-                  >
-                    {label}
-                  </button>
-                ))}
+                <button
+                  className={`period-tab ${summaryView === 'bills' ? 'active' : ''}`}
+                  onClick={() => setSummaryView('bills')}
+                >
+                  Bills &amp; Sales
+                </button>
+                <button
+                  className={`period-tab ${summaryView === 'statement' ? 'active' : ''}`}
+                  onClick={() => setSummaryView('statement')}
+                >
+                  Account Statement
+                </button>
               </div>
-              <button className="btn btn-secondary btn-sm" onClick={handleExportCsv}>
-                <Download size={14} /> Export CSV
-              </button>
+              {summaryView === 'bills' ? (
+                <>
+                  <div className="period-tabs">
+                    {(
+                      [
+                        ['day', 'Today'],
+                        ['week', 'Weekly'],
+                        ['month', 'Monthly'],
+                        ['year', 'Annually'],
+                        ['all', 'All Time'],
+                      ] as [PeriodFilter, string][]
+                    ).map(([key, label]) => (
+                      <button
+                        key={key}
+                        className={`period-tab ${period === key ? 'active' : ''}`}
+                        onClick={() => setPeriod(key)}
+                      >
+                        {label}
+                      </button>
+                    ))}
+                  </div>
+                  <button className="btn btn-secondary btn-sm" onClick={handleExportCsv}>
+                    <Download size={14} /> Export CSV
+                  </button>
+                </>
+              ) : (
+                <>
+                  <div className="period-tabs">
+                    <button
+                      className={`period-tab ${stmtPeriodType === 'daily' ? 'active' : ''}`}
+                      onClick={() => setStmtPeriodType('daily')}
+                    >
+                      Daily
+                    </button>
+                    <button
+                      className={`period-tab ${stmtPeriodType === 'monthly' ? 'active' : ''}`}
+                      onClick={() => setStmtPeriodType('monthly')}
+                    >
+                      Monthly
+                    </button>
+                  </div>
+                  {stmtPeriodType === 'daily' ? (
+                    <input
+                      type="date"
+                      className="input input-sm"
+                      style={{ width: 145 }}
+                      value={stmtDate}
+                      onChange={(e) => setStmtDate(e.target.value)}
+                    />
+                  ) : (
+                    <input
+                      type="month"
+                      className="input input-sm"
+                      style={{ width: 150 }}
+                      value={stmtMonth}
+                      onChange={(e) => setStmtMonth(e.target.value)}
+                    />
+                  )}
+                  <button className="btn btn-secondary btn-sm" onClick={handleExportStatementCsv}>
+                    <Download size={14} /> Export Statement
+                  </button>
+                </>
+              )}
             </div>
           </div>
 
-          {/* Counter Slicer for Bills (Manager/Admin only) */}
-          {isCounterRole ? (
-            <div className="row-actions">
+          {/* Counter Slicer + Shift of the Day (visible in both Bills & Sales and Account Statement) */}
+          <div
+            className="row-actions"
+            style={{ justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 8 }}
+          >
+            {isCounterRole ? (
               <span className="pill pill-blue">
                 Counter Bills:{' '}
                 {locations.find((l) => l.id === activeCounterId)?.name || activeCounterId}
               </span>
+            ) : (
+              <div className="category-pills">
+                <button
+                  className={`cat-pill ${counterSlicer === 'All' ? 'active' : ''}`}
+                  onClick={() => setCounterSlicer('All')}
+                >
+                  All Counters
+                </button>
+                {locations
+                  .filter(
+                    (l) =>
+                      l.type === 'Counter' &&
+                      (!allowedCounterIds || allowedCounterIds.includes(l.id))
+                  )
+                  .map((c) => {
+                    const cPaid = bills.filter(
+                      (b) => b.status === 'Paid' && (b.counterId || 'counter-a') === c.id
+                    );
+                    const cAmt = cPaid.reduce((s, b) => s + b.grandTotal, 0);
+                    return (
+                      <button
+                        key={c.id}
+                        className={`cat-pill ${counterSlicer === c.id ? 'active' : ''}`}
+                        onClick={() => setCounterSlicer(c.id)}
+                      >
+                        {c.name} ({cPaid.length} • {formatCurrency(cAmt)})
+                      </button>
+                    );
+                  })}
+              </div>
+            )}
+
+            {(() => {
+              const todayKey = new Date().toISOString().slice(0, 10);
+              const shiftNumberToday = Math.max(
+                1,
+                auditLogs.filter(
+                  (a) =>
+                    a.action === 'Shift Opened' &&
+                    a.timestamp.slice(0, 10) === todayKey
+                ).length
+              );
+              return (
+                <div className="row-actions" style={{ gap: 6 }}>
+                  <button
+                    type="button"
+                    className={`btn btn-sm ${shift.isOpen ? 'btn-success' : 'btn-secondary'}`}
+                    onClick={() => {
+                      cashDrawerRef.current?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+                      shiftInputRef.current?.focus();
+                    }}
+                    title="Jump to Cash Drawer Shift Controls"
+                  >
+                    <Clock size={13} />
+                    Shift #{shiftNumberToday} • {shift.isOpen ? 'Open' : 'Closed'}
+                    {shift.openedBy ? ` • ${shift.openedBy}` : ''}
+                  </button>
+                  {!isManager && (
+                    <button
+                      type="button"
+                      className="btn btn-primary btn-sm"
+                      onClick={() => {
+                        cashDrawerRef.current?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+                        shiftInputRef.current?.focus();
+                      }}
+                    >
+                      {shift.isOpen ? 'Close Shift' : 'Open Next Shift'}
+                    </button>
+                  )}
+                  {shift.openedAt && (
+                    <span className="pill pill-slate">
+                      Opened {formatDateTime(shift.openedAt)}
+                    </span>
+                  )}
+                </div>
+              );
+            })()}
+          </div>
+
+          {summaryView === 'statement' ? (
+            <div className="stack-md">
+              <div
+                className="card"
+                style={{
+                  padding: '10px 14px',
+                  background: 'linear-gradient(135deg, #f8fafc 0%, #eff6ff 100%)',
+                  border: '1px solid #bfdbfe',
+                  display: 'flex',
+                  flexWrap: 'wrap',
+                  alignItems: 'center',
+                  justifyContent: 'space-between',
+                  gap: 10,
+                }}
+              >
+                <div>
+                  <div className="muted" style={{ fontSize: 11 }}>
+                    Total Sale Reconciliation ({stmtPeriodType === 'daily' ? stmtDate : stmtMonth})
+                  </div>
+                  <div style={{ fontSize: 20, fontWeight: 600, color: '#0f172a' }}>
+                    Total Sale: {formatCurrency(accountStatement.totalSales)}
+                  </div>
+                </div>
+                <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 8, fontSize: 12 }}>
+                  <span className="pill pill-blue">
+                    Electronic: {formatCurrency(accountStatement.electronicSales)}
+                  </span>
+                  <span className="muted">+</span>
+                  <span className="pill pill-green">
+                    Bank Deposit: {formatCurrency(accountStatement.bankDeposits)}
+                  </span>
+                  <span className="muted">+</span>
+                  <span className="pill pill-amber">
+                    To Manager: {formatCurrency(accountStatement.managerApproved + accountStatement.managerPending)}
+                  </span>
+                  {accountStatement.drawerExpenses > 0 && (
+                    <>
+                      <span className="muted">+</span>
+                      <span className="pill pill-red">
+                        Drawer Exp: {formatCurrency(accountStatement.drawerExpenses)}
+                      </span>
+                    </>
+                  )}
+                  <span className="muted">+</span>
+                  <span className="pill pill-slate">
+                    Cash Drawer: {formatCurrency(accountStatement.netCashInDrawer)}
+                  </span>
+                  <span className="muted">=</span>
+                  <span className="pill pill-green">
+                    ✓ {formatCurrency(
+                      accountStatement.electronicSales +
+                        accountStatement.bankDeposits +
+                        accountStatement.managerApproved +
+                        accountStatement.managerPending +
+                        accountStatement.drawerExpenses +
+                        accountStatement.netCashInDrawer
+                    )}
+                  </span>
+                </div>
+              </div>
+
+              <div
+                style={{
+                  display: 'grid',
+                  gridTemplateColumns: 'repeat(4, minmax(0, 1fr))',
+                  gap: 12,
+                }}
+              >
+                <button
+                  type="button"
+                  className="card kpi-card"
+                  style={{
+                    textAlign: 'left',
+                    cursor: 'pointer',
+                    borderColor: stmtFilter === 'electronic' ? '#2563eb' : undefined,
+                    background: stmtFilter === 'electronic' ? '#eff6ff' : undefined,
+                  }}
+                  onClick={() =>
+                    setStmtFilter((f) => (f === 'electronic' ? 'all' : 'electronic'))
+                  }
+                >
+                  <div className="muted">Electronic Direct (Account)</div>
+                  <div className="kpi-value" style={{ color: '#2563eb' }}>
+                    {formatCurrency(accountStatement.electronicSales)}
+                  </div>
+                  <div className="muted" style={{ fontSize: 11.5 }}>
+                    UPI + Card + Online {stmtFilter === 'electronic' ? '• Filtered' : ''}
+                  </div>
+                </button>
+                <button
+                  type="button"
+                  className="card kpi-card"
+                  style={{
+                    textAlign: 'left',
+                    cursor: 'pointer',
+                    borderColor: stmtFilter === 'cash' ? '#0f172a' : undefined,
+                    background: stmtFilter === 'cash' ? '#f1f5f9' : undefined,
+                  }}
+                  onClick={() =>
+                    setStmtFilter((f) => (f === 'cash' ? 'all' : 'cash'))
+                  }
+                >
+                  <div className="muted">Cash Sales (Drawer)</div>
+                  <div className="kpi-value">
+                    {formatCurrency(accountStatement.cashSales)}
+                  </div>
+                  <div className="muted" style={{ fontSize: 11.5 }}>
+                    Expenses: -{formatCurrency(accountStatement.drawerExpenses)}{' '}
+                    {stmtFilter === 'cash' ? '• Filtered' : ''}
+                  </div>
+                </button>
+                <button
+                  type="button"
+                  className="card kpi-card"
+                  style={{
+                    textAlign: 'left',
+                    cursor: 'pointer',
+                    borderColor: stmtFilter === 'bank' ? '#16a34a' : undefined,
+                    background: stmtFilter === 'bank' ? '#ecfdf5' : undefined,
+                  }}
+                  onClick={() =>
+                    setStmtFilter((f) => (f === 'bank' ? 'all' : 'bank'))
+                  }
+                >
+                  <div className="muted">Total Bank / Account Credit</div>
+                  <div className="kpi-value text-green">
+                    {formatCurrency(accountStatement.totalBankCredit)}
+                  </div>
+                  <div className="muted" style={{ fontSize: 11.5 }}>
+                    Electronic + Bank Deposit ({formatCurrency(accountStatement.bankDeposits)}){' '}
+                    {stmtFilter === 'bank' ? '• Filtered' : ''}
+                  </div>
+                </button>
+                <button
+                  type="button"
+                  className="card kpi-card"
+                  style={{
+                    textAlign: 'left',
+                    cursor: 'pointer',
+                    borderColor: stmtFilter === 'manager' ? '#d97706' : undefined,
+                    background: stmtFilter === 'manager' ? '#fffbeb' : undefined,
+                  }}
+                  onClick={() =>
+                    setStmtFilter((f) => (f === 'manager' ? 'all' : 'manager'))
+                  }
+                >
+                  <div className="muted">Manager Handover &amp; Cash</div>
+                  <div className="kpi-value" style={{ color: '#d97706' }}>
+                    {formatCurrency(
+                      accountStatement.managerApproved + accountStatement.managerPending
+                    )}
+                  </div>
+                  <div className="muted" style={{ fontSize: 11.5 }}>
+                    Approved: {formatCurrency(accountStatement.managerApproved)} • Net Drawer:{' '}
+                    {formatCurrency(accountStatement.netCashInDrawer)}{' '}
+                    {stmtFilter === 'manager' ? '• Filtered' : ''}
+                  </div>
+                </button>
+              </div>
+
+              {stmtFilter !== 'all' && (
+                <div className="row-actions" style={{ justifyContent: 'space-between' }}>
+                  <span className="pill pill-blue">
+                    Filter active: {stmtFilter.toUpperCase()}
+                  </span>
+                  <button
+                    type="button"
+                    className="btn btn-ghost btn-sm"
+                    onClick={() => setStmtFilter('all')}
+                  >
+                    Show All Transactions
+                  </button>
+                </div>
+              )}
+
+              <div className="card table-card">
+                <table className="data-table">
+                  <thead>
+                    <tr>
+                      <th>Date &amp; Time</th>
+                      <th>Particulars</th>
+                      <th>Mode</th>
+                      <th align="right">Cash Drawer</th>
+                      <th align="right">Bank / Account</th>
+                      <th align="right">Manager</th>
+                      <th>Status</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {(() => {
+                      const visibleRows = accountStatement.rows.filter((r) => {
+                        if (stmtFilter === 'electronic') {
+                          return r.bankDelta > 0 && r.modeLabel !== 'Cash → Bank';
+                        }
+                        if (stmtFilter === 'cash') return r.cashDelta !== 0;
+                        if (stmtFilter === 'bank') return r.bankDelta > 0;
+                        if (stmtFilter === 'manager') return r.managerDelta > 0;
+                        return true;
+                      });
+                      if (visibleRows.length === 0) {
+                        return (
+                          <tr>
+                            <td colSpan={7} className="muted" style={{ textAlign: 'center', padding: 28 }}>
+                              No transactions for this {stmtPeriodType === 'daily' ? 'day' : 'month'}
+                              {stmtFilter !== 'all' ? ` (${stmtFilter})` : ''}.
+                            </td>
+                          </tr>
+                        );
+                      }
+                      return visibleRows.map((r) => (
+                        <tr key={r.id}>
+                          <td className="muted" style={{ whiteSpace: 'nowrap' }}>
+                            {formatDateTime(r.timestamp)}
+                          </td>
+                          <td>{r.particulars}</td>
+                          <td>
+                            <span className="pill pill-slate">{r.modeLabel}</span>
+                          </td>
+                          <td
+                            align="right"
+                            className={
+                              r.cashDelta > 0 ? 'text-green' : r.cashDelta < 0 ? 'text-red' : 'muted'
+                            }
+                          >
+                            {r.cashDelta === 0
+                              ? '—'
+                              : `${r.cashDelta > 0 ? '+' : ''}${formatCurrency(r.cashDelta)}`}
+                          </td>
+                          <td
+                            align="right"
+                            className={r.bankDelta > 0 ? 'text-green' : 'muted'}
+                          >
+                            {r.bankDelta === 0 ? '—' : `+${formatCurrency(r.bankDelta)}`}
+                          </td>
+                          <td
+                            align="right"
+                            className={r.managerDelta > 0 ? 'text-amber' : 'muted'}
+                          >
+                            {r.managerDelta === 0 ? '—' : formatCurrency(r.managerDelta)}
+                          </td>
+                          <td>
+                            <span className={`pill ${r.pillClass}`}>{r.status}</span>
+                          </td>
+                        </tr>
+                      ));
+                    })()}
+                  </tbody>
+                </table>
+              </div>
             </div>
           ) : (
-            <div className="category-pills">
-              <button
-                className={`cat-pill ${counterSlicer === 'All' ? 'active' : ''}`}
-                onClick={() => setCounterSlicer('All')}
-              >
-                All Counters
-              </button>
-              {locations
-                .filter((l) => l.type === 'Counter')
-                .map((c) => {
-                  const cPaid = bills.filter(
-                    (b) => b.status === 'Paid' && (b.counterId || 'counter-a') === c.id
-                  );
-                  const cAmt = cPaid.reduce((s, b) => s + b.grandTotal, 0);
-                  return (
-                    <button
-                      key={c.id}
-                      className={`cat-pill ${counterSlicer === c.id ? 'active' : ''}`}
-                      onClick={() => setCounterSlicer(c.id)}
-                    >
-                      {c.name} ({cPaid.length} • {formatCurrency(cAmt)})
-                    </button>
-                  );
-                })}
-            </div>
-          )}
-
+          <>
           {/* Dynamic KPI Cards */}
           <div className="kpi-grid">
             <div className="card kpi-card">
@@ -678,7 +1284,7 @@ export const BillsScreen: React.FC<BillsScreenProps> = ({ onShowToast }) => {
                         <td colSpan={9}>
                           <div className="expanded-bom-wrap">
                             <div className="expanded-bom-title">
-                              Items in {b.billNo} • Cashier: {b.cashierRole}
+                              Items in {b.billNo} • Cashier: {b.cashierName || b.cashierRole}
                               {b.voidReason ? ` • Voided: ${b.voidReason}` : ''}
                             </div>
                             <table className="data-table compact">
@@ -736,6 +1342,8 @@ export const BillsScreen: React.FC<BillsScreenProps> = ({ onShowToast }) => {
           </tbody>
         </table>
       </div>
+          </>
+          )}
         </div>
 
         {/* Left Sidebar: Local Expenses, Cash Drawer & Top Items */}
@@ -847,12 +1455,37 @@ export const BillsScreen: React.FC<BillsScreenProps> = ({ onShowToast }) => {
             </div>
           </div>
 
-          <div className="card pad-md">
+          <div ref={cashDrawerRef} className="card pad-md">
             <div className="row-actions" style={{ justifyContent: 'space-between' }}>
               <h3>Cash Drawer</h3>
               {isManager && <span className="pill pill-slate">Read-Only</span>}
             </div>
             <div className="stack-sm" style={{ marginTop: 10 }}>
+              {(shift.handedOverBy || shift.closedBy || shift.takenOverBy || shift.openedBy) && (
+                <div
+                  className="stack-xs"
+                  style={{
+                    background: '#f8fafc',
+                    border: '1px solid var(--border)',
+                    borderRadius: 8,
+                    padding: '6px 10px',
+                    fontSize: 12,
+                  }}
+                >
+                  {(shift.handedOverBy || shift.closedBy) && (
+                    <div className="split-stat">
+                      <span className="muted">Handed Over By</span>
+                      <strong>{shift.handedOverBy || shift.closedBy}</strong>
+                    </div>
+                  )}
+                  {(shift.takenOverBy || shift.openedBy) && (
+                    <div className="split-stat">
+                      <span className="muted">Taken Over By</span>
+                      <strong>{shift.takenOverBy || shift.openedBy}</strong>
+                    </div>
+                  )}
+                </div>
+              )}
               <div className="split-stat">
                 <span>Opening Balance</span>
                 <strong>{formatCurrency(shift.openingCash)}</strong>
@@ -873,6 +1506,12 @@ export const BillsScreen: React.FC<BillsScreenProps> = ({ onShowToast }) => {
                 <span>Expected Closing</span>
                 <strong>{formatCurrency(expectedDrawerCash)}</strong>
               </div>
+              {Math.abs(todayNetDrawerCash - expectedDrawerCash) > 0.01 && (
+                <div className="split-stat" style={{ background: '#fffbeb', padding: '4px 8px', borderRadius: 6 }}>
+                  <span style={{ color: '#92400e', fontSize: 12 }}>Today&apos;s Unsettled Cash (All Shifts)</span>
+                  <strong style={{ color: '#b45309' }}>{formatCurrency(todayNetDrawerCash)}</strong>
+                </div>
+              )}
 
               {shift.isOpen && !isManager && (
                 <form onSubmit={handleAddDeposit} className="stack-sm no-print" style={{ borderTop: '1px dashed var(--border)', paddingTop: 10, marginTop: 4 }}>
@@ -911,27 +1550,26 @@ export const BillsScreen: React.FC<BillsScreenProps> = ({ onShowToast }) => {
                 </form>
               )}
 
-              {allDeposits.length > 0 && (
+              {(() => {
+                const pendingManagerDeposits = allDeposits.filter(
+                  (d) => d.to === 'Manager' && (d.status || 'Approved') === 'Pending'
+                );
+                if (pendingManagerDeposits.length === 0) return null;
+                return (
                 <div className="stack-sm" style={{ borderTop: '1px dashed var(--border)', paddingTop: 8 }}>
                   <div className="muted" style={{ fontSize: 11.5, fontWeight: 700 }}>
-                    Cash Deposit History ({allDeposits.length})
+                    Pending Manager Approval ({pendingManagerDeposits.length})
                   </div>
                   <div className="stack-sm" style={{ maxHeight: 190, overflowY: 'auto' }}>
-                    {allDeposits.map((d) => {
+                    {pendingManagerDeposits.map((d) => {
                       const depStatus = d.status || 'Approved';
                       const isPendingMgr = d.to === 'Manager' && depStatus === 'Pending';
                       return (
                         <div key={d.id} className="split-stat" style={{ fontSize: 12, alignItems: 'center', gap: 8 }}>
                           <div style={{ minWidth: 0 }}>
                             <div style={{ display: 'flex', alignItems: 'center', gap: 4, flexWrap: 'wrap' }}>
-                              <span className={`pill ${d.to === 'Bank' ? 'pill-blue' : 'pill-amber'}`}>
-                                To {d.to}
-                              </span>
-                              {d.to === 'Manager' && (
-                                <span className={`pill ${isPendingMgr ? 'pill-amber' : 'pill-green'}`}>
-                                  {depStatus}
-                                </span>
-                              )}
+                              <span className="pill pill-amber">To {d.to}</span>
+                              <span className="pill pill-amber">{depStatus}</span>
                               {d.note ? <span className="muted"> • {d.note}</span> : null}
                             </div>
                             <div className="muted" style={{ fontSize: 10.5, marginTop: 2 }}>
@@ -958,11 +1596,13 @@ export const BillsScreen: React.FC<BillsScreenProps> = ({ onShowToast }) => {
                     })}
                   </div>
                 </div>
-              )}
+                );
+              })()}
               {shift.isOpen ? (
                 !isManager && (
                   <div className="shift-close-row no-print">
                     <input
+                      ref={shiftInputRef}
                       type="number"
                       className="input input-sm"
                       placeholder="Counted cash ₹"
@@ -1002,6 +1642,7 @@ export const BillsScreen: React.FC<BillsScreenProps> = ({ onShowToast }) => {
                   {!isManager && (
                     <div className="shift-close-row no-print">
                       <input
+                        ref={shiftInputRef}
                         type="number"
                         className="input input-sm"
                         placeholder="Opening Balance ₹"

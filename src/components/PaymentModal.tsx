@@ -19,6 +19,8 @@ import { formatCurrency } from '../utils/inventory';
 interface PaymentModalProps {
   grandTotal: number;
   initialMode?: 'Cash' | 'UPI' | 'Card' | 'Split';
+  counterId?: string;
+  counterName?: string;
   customerName?: string;
   customerPhone?: string;
   orderType?: string;
@@ -36,6 +38,8 @@ interface PaymentModalProps {
 export const PaymentModal: React.FC<PaymentModalProps> = ({
   grandTotal,
   initialMode = 'Cash',
+  counterId,
+  counterName,
   customerName,
   customerPhone,
   orderType,
@@ -69,6 +73,11 @@ export const PaymentModal: React.FC<PaymentModalProps> = ({
   );
   const [splitDirty, setSplitDirty] = useState(false);
   const [splitSecondMode, setSplitSecondMode] = useState<PaymentMode>('UPI');
+  const [splitUpiConfirmed, setSplitUpiConfirmed] = useState(false);
+
+  useEffect(() => {
+    setSplitUpiConfirmed(false);
+  }, [splitCash, splitSecondMode]);
 
   const tenderedNum = parseFloat(cashTendered) || 0;
   const changeDue = Math.max(0, Number((tenderedNum - grandTotal).toFixed(2)));
@@ -82,6 +91,8 @@ export const PaymentModal: React.FC<PaymentModalProps> = ({
   useEffect(() => {
     const ch = new BroadcastChannel('fow_customer_display');
     const baseMsg = {
+      counterId,
+      counterName,
       storeName: appSettings.cartName,
       storeAddress: appSettings.address,
       gstin: appSettings.gstin,
@@ -120,13 +131,22 @@ export const PaymentModal: React.FC<PaymentModalProps> = ({
                 ...baseMsg,
                 type: 'card_payment' as const,
               }
-            : {
-                ...baseMsg,
-                type: 'split_payment' as const,
-                splitCashAmount: splitCashNum,
-                splitBalanceMode: (splitSecondMode === 'Card' ? 'Card' : 'UPI') as 'UPI' | 'Card',
-                splitBalanceAmount: splitRemaining,
-              };
+            : splitSecondMode === 'UPI' && splitRemaining > 0 && splitUpiConfirmed
+              ? {
+                  ...baseMsg,
+                  type: 'paid' as const,
+                  payments: [
+                    ...(splitCashNum > 0 ? [{ mode: 'Cash', amount: splitCashNum }] : []),
+                    { mode: 'UPI', amount: splitRemaining },
+                  ],
+                }
+              : {
+                  ...baseMsg,
+                  type: 'split_payment' as const,
+                  splitCashAmount: splitCashNum,
+                  splitBalanceMode: (splitSecondMode === 'Card' ? 'Card' : 'UPI') as 'UPI' | 'Card',
+                  splitBalanceAmount: splitRemaining,
+                };
 
     ch.postMessage(msg);
     localStorage.setItem('fow_customer_display_state', JSON.stringify(msg));
@@ -136,6 +156,7 @@ export const PaymentModal: React.FC<PaymentModalProps> = ({
   }, [
     mode,
     upiConfirmed,
+    splitUpiConfirmed,
     tenderedNum,
     changeDue,
     splitCashNum,
@@ -150,6 +171,8 @@ export const PaymentModal: React.FC<PaymentModalProps> = ({
     cashierRole,
     customerName,
     customerPhone,
+    counterId,
+    counterName,
     orderType,
     displayItems,
     appSettings.cartName,
@@ -178,7 +201,10 @@ export const PaymentModal: React.FC<PaymentModalProps> = ({
     (mode === 'Cash' && tenderedNum >= grandTotal - 0.01) ||
     (mode === 'UPI' && upiConfirmed) ||
     mode === 'Card' ||
-    (mode === 'Split' && splitCashNum >= 0 && splitRemaining >= 0);
+    (mode === 'Split' &&
+      splitCashNum >= 0 &&
+      splitRemaining >= 0 &&
+      (splitSecondMode !== 'UPI' || splitRemaining <= 0 || splitUpiConfirmed));
 
   const handleConfirm = () => {
     if (!canConfirm) return;
@@ -595,6 +621,19 @@ export const PaymentModal: React.FC<PaymentModalProps> = ({
                   </div>
                 </div>
               </div>
+              {splitSecondMode === 'UPI' && splitRemaining > 0 && (
+                <button
+                  type="button"
+                  className={`btn ${splitUpiConfirmed ? 'btn-success' : 'btn-secondary'}`}
+                  style={{ width: '100%', justifyContent: 'center' }}
+                  onClick={() => setSplitUpiConfirmed(true)}
+                >
+                  <CheckCircle2 size={16} />
+                  {splitUpiConfirmed
+                    ? `Webhook Signal: ${formatCurrency(splitRemaining)} UPI Received (Green)`
+                    : `Simulate UPI Webhook Confirmation (${formatCurrency(splitRemaining)})`}
+                </button>
+              )}
             </div>
           )}
         </div>

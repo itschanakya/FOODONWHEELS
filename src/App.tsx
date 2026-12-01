@@ -10,6 +10,7 @@ import { DemandScreen } from './components/DemandScreen';
 import { LoginScreen } from './components/LoginScreen';
 import { OnlineOrdersScreen } from './components/OnlineOrdersScreen';
 import { RecipesScreen } from './components/RecipesScreen';
+import { ShiftLoginModal } from './components/ShiftLoginModal';
 import { StockScreen } from './components/StockScreen';
 import { BottomFooter, TopBar } from './components/TopBar';
 import { PosProvider, usePos } from './store/PosContext';
@@ -36,7 +37,9 @@ const PosShell: React.FC = () => {
 
   // Manager does not use Billing; Warehouse only uses Demand, Stock, Inventory
   useEffect(() => {
-    if (isAuthenticated && role === 'Manager' && activeTab === 'billing') {
+    if (isAuthenticated && role === 'Counter' && activeTab === 'stock') {
+      setActiveTab('billing');
+    } else if (isAuthenticated && role === 'Manager' && activeTab === 'billing') {
       setActiveTab('online');
     } else if (
       isAuthenticated &&
@@ -84,7 +87,7 @@ const PosShell: React.FC = () => {
       } else if (e.key === 'F3') {
         e.preventDefault();
         setActiveTab('demand');
-      } else if (e.key === 'F4') {
+      } else if (e.key === 'F4' && role !== 'Counter') {
         e.preventDefault();
         setActiveTab('stock');
       } else if (e.key === 'F5') {
@@ -137,10 +140,15 @@ const PosShell: React.FC = () => {
 
       <main className="main-content">
         {activeTab === 'billing' && <BillingScreen onShowToast={showToast} />}
-        {activeTab === 'online' && <OnlineOrdersScreen onShowToast={showToast} />}
+        {activeTab === 'online' && (
+          <OnlineOrdersScreen
+            onShowToast={showToast}
+            onOpenBilling={() => setActiveTab('billing')}
+          />
+        )}
         {activeTab === 'bills' && <BillsScreen onShowToast={showToast} />}
         {activeTab === 'demand' && <DemandScreen onShowToast={showToast} />}
-        {activeTab === 'stock' && <StockScreen onShowToast={showToast} />}
+        {activeTab === 'stock' && role !== 'Counter' && <StockScreen onShowToast={showToast} />}
         {activeTab === 'reports' && (
           <DayEndReportScreen onShowToast={showToast} />
         )}
@@ -152,6 +160,7 @@ const PosShell: React.FC = () => {
       </main>
 
       {toast && <div className="toast no-print">{toast}</div>}
+      <ShiftLoginModal onShowToast={showToast} />
       <BottomFooter setActiveTab={setActiveTab} onShowToast={showToast} />
     </div>
   );
