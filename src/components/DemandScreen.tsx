@@ -3,6 +3,7 @@ import {
   Check,
   PackageCheck,
   Plus,
+  Printer,
   Search,
   Send,
   Truck,
@@ -10,7 +11,12 @@ import {
 } from 'lucide-react';
 import { usePos } from '../store/PosContext';
 import type { DemandOrder, Ingredient, Unit } from '../types';
-import { formatCurrency, formatDateTime, getUsableStock } from '../utils/inventory';
+import {
+  formatCurrency,
+  formatDateTime,
+  formatDoubleDigit,
+  getUsableStock,
+} from '../utils/inventory';
 
 interface DemandScreenProps {
   onShowToast: (msg: string) => void;
@@ -19,6 +25,7 @@ interface DemandScreenProps {
 export const DemandScreen: React.FC<DemandScreenProps> = ({ onShowToast }) => {
   const {
     role,
+    loggedInDisplayName,
     activeCounterId,
     locations,
     vendors,
@@ -31,6 +38,7 @@ export const DemandScreen: React.FC<DemandScreenProps> = ({ onShowToast }) => {
     rejectDemand,
     dispatchDemand,
     receiveDemand,
+    receiveStockBatch,
     interTransfers = [],
     requestInterTransfer,
     acceptInterTransfer,
@@ -48,12 +56,18 @@ export const DemandScreen: React.FC<DemandScreenProps> = ({ onShowToast }) => {
   const [counterTab, setCounterTab] = useState<'new' | 'history' | 'transfer'>('new');
   const [ingSearch, setIngSearch] = useState('');
   const [catFilter, setCatFilter] = useState<'All' | Ingredient['category']>('All');
+  const [sortKey, setSortKey] = useState<
+    'name' | 'category' | 'unit' | 'rate' | 'stock' | 'reorder' | 'qty' | 'amount' | null
+  >(null);
+  const [sortDir, setSortDir] = useState<'asc' | 'desc'>('asc');
 
   // Row-level demand quantities keyed by ingredientId
   const [rowDemands, setRowDemands] = useState<Record<string, number>>({});
 
   // Manager / Warehouse tabs & filters
   const [managerTab, setManagerTab] = useState<'review' | 'new' | 'all' | 'transfer'>('review');
+  const [selectedVendorId, setSelectedVendorId] = useState<string>(vendors[0]?.id || '');
+  const [vendorNote, setVendorNote] = useState('');
   const [selectedManagerDemandId, setSelectedManagerDemandId] = useState<string | null>(null);
   const [counterFilter, setCounterFilter] = useState<string>('All');
   const [statusFilter, setStatusFilter] = useState<'All' | DemandOrder['status']>('All');
@@ -100,6 +114,33 @@ export const DemandScreen: React.FC<DemandScreenProps> = ({ onShowToast }) => {
   // Reject modal
   const [rejectTarget, setRejectTarget] = useState<DemandOrder | null>(null);
   const [rejectReason, setRejectReason] = useState('');
+
+  // Manager Vendor -> Main Store Receive modal (with Qty +/- and Weighted Avg Rate)
+  const [vendorReceiveTarget, setVendorReceiveTarget] = useState<DemandOrder | null>(null);
+  const [vendorRecQtys, setVendorRecQtys] = useState<Record<string, number>>({});
+  const [vendorRecRates, setVendorRecRates] = useState<Record<string, number>>({});
+  const [vendorRecRateText, setVendorRecRateText] = useState<Record<string, string>>({});
+  const [vendorRecExpiry, setVendorRecExpiry] = useState<string>(() =>
+    new Date(Date.now() + 14 * 86400000).toISOString().slice(0, 10)
+  );
+
+  const openVendorReceiveModal = (d: DemandOrder) => {
+    const qMap: Record<string, number> = {};
+    const rMap: Record<string, number> = {};
+    const tMap: Record<string, string> = {};
+    for (const l of d.lines) {
+      qMap[l.ingredientId] = l.approvedQty ?? l.demandedQty;
+      const ing = ingredients.find((i) => i.id === l.ingredientId);
+      const rounded = Number((ing?.costPerUnit ?? 0).toFixed(2));
+      rMap[l.ingredientId] = rounded;
+      tMap[l.ingredientId] = rounded.toFixed(2);
+    }
+    setVendorRecQtys(qMap);
+    setVendorRecRates(rMap);
+    setVendorRecRateText(tMap);
+    setVendorRecExpiry(new Date(Date.now() + 14 * 86400000).toISOString().slice(0, 10));
+    setVendorReceiveTarget(d);
+  };
 
   const setTransferQty = (ingredientId: string, nextQty: number) => {
     const clean = Math.max(0, Number(nextQty) || 0);
@@ -172,15 +213,74 @@ export const DemandScreen: React.FC<DemandScreenProps> = ({ onShowToast }) => {
     [ingredients]
   );
 
-  const filteredIngredients = useMemo(
-    () =>
-      ingredients.filter((i) => {
-        const catOk = catFilter === 'All' || i.category === catFilter;
-        const searchOk = i.name.toLowerCase().includes(ingSearch.toLowerCase());
-        return catOk && searchOk;
-      }),
-    [ingredients, catFilter, ingSearch]
-  );
+  const toggleSort = (
+    key: 'name' | 'category' | 'unit' | 'rate' | 'stock' | 'reorder' | 'qty' | 'amount'
+  ) => {
+    if (sortKey === key) {
+      setSortDir((prev) => (prev === 'asc' ? 'desc' : 'asc'));
+    } else {
+      setSortKey(key);
+      setSortDir('asc');
+    }
+  };
+
+  const renderSortArrow = (
+    key: 'name' | 'category' | 'unit' | 'rate' | 'stock' | 'reorder' | 'qty' | 'amount'
+  ) => {
+    if (sortKey !== key) return <span style={{ opacity: 0.45, marginLeft: 4 }}>⇅</span>;
+    return <span style={{ marginLeft: 4, color: '#2563eb' }}>{sortDir === 'asc' ? '▲' : '▼'}</span>;
+  };
+
+  const filteredIngredients = useMemo(() => {
+    const list = ingredients.filter((i) => {
+      const catOk = catFilter === 'All' || i.category === catFilter;
+      const searchOk = i.name.toLowerCase().includes(ingSearch.toLowerCase());
+      return catOk && searchOk;
+    });
+    if (!sortKey) return list;
+    const stockLoc = isManager ? 'main-store' : activeCounterId;
+    const dir = sortDir === 'asc' ? 1 : -1;
+    return [...list].sort((a, b) => {
+      switch (sortKey) {
+        case 'name':
+          return a.name.localeCompare(b.name) * dir;
+        case 'category':
+          return a.category.localeCompare(b.category) * dir;
+        case 'unit':
+          return a.unit.localeCompare(b.unit) * dir;
+        case 'rate':
+          return (a.costPerUnit - b.costPerUnit) * dir;
+        case 'stock':
+          return (
+            (getUsableStock(batches, a.id, stockLoc) -
+              getUsableStock(batches, b.id, stockLoc)) *
+            dir
+          );
+        case 'reorder':
+          return (a.reorderLevel - b.reorderLevel) * dir;
+        case 'qty':
+          return ((rowDemands[a.id] || 0) - (rowDemands[b.id] || 0)) * dir;
+        case 'amount':
+          return (
+            ((rowDemands[a.id] || 0) * a.costPerUnit -
+              (rowDemands[b.id] || 0) * b.costPerUnit) *
+            dir
+          );
+        default:
+          return 0;
+      }
+    });
+  }, [
+    ingredients,
+    catFilter,
+    ingSearch,
+    sortKey,
+    sortDir,
+    isManager,
+    activeCounterId,
+    batches,
+    rowDemands,
+  ]);
 
   const selectedDemandCount = useMemo(
     () => Object.values(rowDemands).filter((q) => q > 0).length,
@@ -226,16 +326,125 @@ export const DemandScreen: React.FC<DemandScreenProps> = ({ onShowToast }) => {
       return;
     }
     if (isManager) {
-      createDemand(lines, false, 'main-store', 'warehouse');
+      const vObj = vendors.find((v) => v.id === selectedVendorId);
+      const noteText = `Vendor: ${vObj ? `${vObj.name} (${vObj.phone})` : 'External Vendor'}${
+        vendorNote.trim() ? ` • ${vendorNote.trim()}` : ''
+      }`;
+      createDemand(lines, false, 'main-store', selectedVendorId || 'vendor', noteText);
       setRowDemands({});
+      setVendorNote('');
       setManagerTab('all');
-      onShowToast(`Demand sent to Warehouse (${lines.length} items).`);
+      onShowToast(`Manager Vendor Demand saved for Main Store (${lines.length} items).`);
       return;
     }
     createDemand(lines, false, activeCounterId, 'main-store');
     setRowDemands({});
     setCounterTab('history');
     onShowToast(`Demand sent to Manager (${lines.length} items).`);
+  };
+
+  const printVendorDemandPdf = (
+    lines: {
+      ingredientId: string;
+      ingredientName: string;
+      unit: Unit;
+      demandedQty: number;
+    }[],
+    vendorId?: string,
+    note?: string,
+    demandNo?: string
+  ) => {
+    if (lines.length === 0) {
+      onShowToast('Select at least one ingredient quantity before printing PDF.');
+      return;
+    }
+    const vObj = vendors.find((v) => v.id === (vendorId || selectedVendorId));
+    const win = window.open('', '_blank', 'width=920,height=720');
+    if (!win) {
+      onShowToast('Pop-up blocked. Please allow pop-ups to print/save PDF.');
+      return;
+    }
+    const rowsHtml = lines
+      .map((l, idx) => {
+        const ing = ingredients.find((i) => i.id === l.ingredientId);
+        const curStock = getUsableStock(batches, l.ingredientId, 'main-store');
+        return `
+          <tr>
+            <td>${idx + 1}</td>
+            <td><strong>${l.ingredientName}</strong></td>
+            <td>${ing?.category || '-'}</td>
+            <td style="text-align:right">${curStock} ${l.unit}</td>
+            <td style="text-align:right"><strong>${l.demandedQty} ${l.unit}</strong></td>
+          </tr>
+        `;
+      })
+      .join('');
+
+    win.document.write(`
+      <!doctype html>
+      <html>
+        <head>
+          <title>Vendor Demand PDF - ${demandNo || 'Main Store'}</title>
+          <style>
+            body { font-family: system-ui, -apple-system, Segoe UI, Roboto, sans-serif; color: #0f172a; padding: 28px; }
+            .hdr { display: flex; justify-content: space-between; align-items: flex-start; border-bottom: 2px solid #0f172a; padding-bottom: 12px; margin-bottom: 16px; }
+            .hdr h1 { margin: 0; font-size: 20px; }
+            .hdr p { margin: 3px 0 0; font-size: 12.5px; color: #475569; }
+            .meta { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; background: #f8fafc; border: 1px solid #cbd5e1; border-radius: 8px; padding: 12px; margin-bottom: 16px; font-size: 13px; }
+            table { width: 100%; border-collapse: collapse; font-size: 13px; }
+            th, td { border: 1px solid #cbd5e1; padding: 8px 10px; text-align: left; }
+            th { background: #f1f5f9; font-weight: 700; }
+            .tot { text-align: right; margin-top: 14px; font-size: 14px; font-weight: 700; }
+            .sigs { display: flex; justify-content: space-between; margin-top: 44px; font-size: 12.5px; color: #334155; }
+            .sig-line { border-top: 1px solid #64748b; width: 200px; padding-top: 6px; text-align: center; }
+            @media print { body { padding: 12px; } }
+          </style>
+        </head>
+        <body>
+          <div class="hdr">
+            <div>
+              <h1>FOOD ON WHEELS — MANAGER STOCK DEMAND</h1>
+              <p>Purchase Order: Vendor &rarr; Main Store</p>
+            </div>
+            <div style="text-align:right; font-size:12.5px;">
+              <div><strong>Ref:</strong> ${demandNo || `PO-${Date.now().toString().slice(-5)}`}</div>
+              <div><strong>Date:</strong> ${formatDateTime(new Date().toISOString())}</div>
+            </div>
+          </div>
+          <div class="meta">
+            <div>
+              <div><strong>To Vendor:</strong> ${vObj ? vObj.name : 'External Vendor'}</div>
+              <div><strong>Phone:</strong> ${vObj?.phone || '—'} • <strong>Category:</strong> ${vObj?.category || '—'}</div>
+            </div>
+            <div>
+              <div><strong>Deliver To:</strong> MAIN STORE (MANAGER)</div>
+              <div><strong>Requested By:</strong> ${loggedInDisplayName || role}</div>
+              ${note ? `<div><strong>Note:</strong> ${note}</div>` : ''}
+            </div>
+          </div>
+          <table>
+            <thead>
+              <tr>
+                <th style="width:34px">#</th>
+                <th>Ingredient</th>
+                <th>Category</th>
+                <th style="text-align:right">Main Store Stock</th>
+                <th style="text-align:right">Order Qty</th>
+              </tr>
+            </thead>
+            <tbody>${rowsHtml}</tbody>
+          </table>
+          <div class="tot">Total Requested Items: ${lines.length}</div>
+          <div class="sigs">
+            <div class="sig-line">Manager Signature (${loggedInDisplayName || 'Manager'})</div>
+            <div class="sig-line">Vendor / Supplier Signature</div>
+          </div>
+        </body>
+      </html>
+    `);
+    win.document.close();
+    win.focus();
+    setTimeout(() => win.print(), 250);
   };
 
   const filteredDemands = useMemo(
@@ -256,7 +465,7 @@ export const DemandScreen: React.FC<DemandScreenProps> = ({ onShowToast }) => {
     () =>
       demands.filter(
         (d) =>
-          (!isWarehouse || d.supplySourceId === 'warehouse') &&
+          (isWarehouse ? d.supplySourceId === 'warehouse' : d.fromLocationId !== 'main-store') &&
           (counterFilter === 'All' || d.fromLocationId === counterFilter) &&
           (d.status === 'Requested' || d.status === 'Approved')
       ),
@@ -449,24 +658,18 @@ export const DemandScreen: React.FC<DemandScreenProps> = ({ onShowToast }) => {
               )}
             </>
           ) : (
-            <>
+            <div
+              className="row-actions"
+              style={{ width: '100%', justifyContent: 'space-between', flexWrap: 'wrap', gap: 10 }}
+            >
               <div className="period-tabs">
                 <button
                   type="button"
                   className={`period-tab ${managerTab === 'review' ? 'active' : ''}`}
                   onClick={() => setManagerTab('review')}
                 >
-                  Review &amp; Dispatch ({managerActionableDemands.length})
+                  {isWarehouse ? 'Review & Dispatch' : 'Counters Demands'} ({managerActionableDemands.length})
                 </button>
-                {isManager && (
-                  <button
-                    type="button"
-                    className={`period-tab ${managerTab === 'new' ? 'active' : ''}`}
-                    onClick={() => setManagerTab('new')}
-                  >
-                    Request Warehouse
-                  </button>
-                )}
                 <button
                   type="button"
                   className={`period-tab ${managerTab === 'all' ? 'active' : ''}`}
@@ -484,17 +687,52 @@ export const DemandScreen: React.FC<DemandScreenProps> = ({ onShowToast }) => {
                   </button>
                 )}
               </div>
-              {isManager && managerTab === 'new' && (
-                <button
-                  type="button"
-                  className="btn btn-primary btn-sm"
-                  disabled={selectedDemandCount === 0}
-                  onClick={handleSendDemand}
-                >
-                  <Send size={14} /> Send to Warehouse ({selectedDemandCount})
-                </button>
+
+              {isManager && (
+                <div className="row-actions" style={{ gap: 8, marginLeft: 'auto', flexWrap: 'wrap' }}>
+                  {managerTab === 'new' && (
+                    <>
+                      <button
+                        type="button"
+                        className="btn btn-secondary btn-sm"
+                        disabled={selectedDemandCount === 0}
+                        onClick={() => {
+                          const lines = Object.entries(rowDemands)
+                            .filter(([, q]) => q > 0)
+                            .map(([ingredientId, qty]) => {
+                              const ing = ingredients.find((i) => i.id === ingredientId);
+                              return {
+                                ingredientId,
+                                ingredientName: ing?.name || ingredientId,
+                                unit: ing?.unit || 'pcs',
+                                demandedQty: qty,
+                              };
+                            });
+                          printVendorDemandPdf(lines, selectedVendorId, vendorNote);
+                        }}
+                      >
+                        <Printer size={14} /> Print / Save PDF ({selectedDemandCount})
+                      </button>
+                      <button
+                        type="button"
+                        className="btn btn-primary btn-sm"
+                        disabled={selectedDemandCount === 0}
+                        onClick={handleSendDemand}
+                      >
+                        <Send size={14} /> Save Vendor Demand ({selectedDemandCount})
+                      </button>
+                    </>
+                  )}
+                  <button
+                    type="button"
+                    className={`btn btn-sm ${managerTab === 'new' ? 'btn-primary' : 'btn-secondary'}`}
+                    onClick={() => setManagerTab('new')}
+                  >
+                    <Truck size={14} /> Main Store Demands (Vendor &rarr; Main Store)
+                  </button>
+                </div>
               )}
-            </>
+            </div>
           )}
         </div>
       </div>
@@ -537,6 +775,42 @@ export const DemandScreen: React.FC<DemandScreenProps> = ({ onShowToast }) => {
           </aside>
 
           <div className="demand-table-main">
+            {isManager && managerTab === 'new' && (
+              <div
+                className="card pad-sm row-actions"
+                style={{
+                  marginBottom: 10,
+                  gap: 10,
+                  flexWrap: 'wrap',
+                  background: '#eff6ff',
+                  border: '1px solid #bfdbfe',
+                }}
+              >
+                <span style={{ fontSize: 12.5, fontWeight: 700, color: '#1e40af' }}>
+                  Vendor &rarr; Main Store:
+                </span>
+                <select
+                  className="input input-sm"
+                  style={{ minWidth: 220 }}
+                  value={selectedVendorId}
+                  onChange={(e) => setSelectedVendorId(e.target.value)}
+                >
+                  {vendors.map((v) => (
+                    <option key={v.id} value={v.id}>
+                      {v.name} ({v.category})
+                    </option>
+                  ))}
+                </select>
+                <input
+                  className="input input-sm"
+                  style={{ flex: 1, minWidth: 180 }}
+                  placeholder="Optional note for Vendor PO (e.g. Morning delivery)"
+                  value={vendorNote}
+                  onChange={(e) => setVendorNote(e.target.value)}
+                />
+              </div>
+            )}
+
             <div className="stock-toolbar" style={{ marginBottom: 10 }}>
               <div className="search-box" style={{ maxWidth: 360, flex: 1 }}>
                 <Search size={15} />
@@ -558,18 +832,49 @@ export const DemandScreen: React.FC<DemandScreenProps> = ({ onShowToast }) => {
                 <thead>
                   <tr>
                     <th style={{ width: 38 }}>#</th>
-                    <th>Ingredient</th>
-                    <th>Category</th>
-                    <th>Unit</th>
-                    <th style={{ textAlign: 'right' }}>Rate</th>
-                    <th style={{ textAlign: 'center' }}>Stock</th>
-                    <th style={{ textAlign: 'center' }}>Reorder</th>
-                    <th style={{ width: 110, textAlign: 'center' }}>
-                      Demand Qty
+                    <th style={{ cursor: 'pointer', userSelect: 'none' }} onClick={() => toggleSort('name')}>
+                      Ingredient{renderSortArrow('name')}
                     </th>
-                    <th style={{ width: 100, textAlign: 'right' }}>
-                      Amount
+                    <th style={{ cursor: 'pointer', userSelect: 'none' }} onClick={() => toggleSort('category')}>
+                      Category{renderSortArrow('category')}
                     </th>
+                    <th style={{ cursor: 'pointer', userSelect: 'none' }} onClick={() => toggleSort('unit')}>
+                      Unit{renderSortArrow('unit')}
+                    </th>
+                    {!(isManager && managerTab === 'new') && (
+                      <th
+                        style={{ textAlign: 'right', cursor: 'pointer', userSelect: 'none' }}
+                        onClick={() => toggleSort('rate')}
+                      >
+                        Rate{renderSortArrow('rate')}
+                      </th>
+                    )}
+                    <th
+                      style={{ textAlign: 'center', cursor: 'pointer', userSelect: 'none' }}
+                      onClick={() => toggleSort('stock')}
+                    >
+                      Stock{renderSortArrow('stock')}
+                    </th>
+                    <th
+                      style={{ textAlign: 'center', cursor: 'pointer', userSelect: 'none' }}
+                      onClick={() => toggleSort('reorder')}
+                    >
+                      Reorder{renderSortArrow('reorder')}
+                    </th>
+                    <th
+                      style={{ width: 120, textAlign: 'center', cursor: 'pointer', userSelect: 'none' }}
+                      onClick={() => toggleSort('qty')}
+                    >
+                      Demand Qty{renderSortArrow('qty')}
+                    </th>
+                    {!(isManager && managerTab === 'new') && (
+                      <th
+                        style={{ width: 110, textAlign: 'right', cursor: 'pointer', userSelect: 'none' }}
+                        onClick={() => toggleSort('amount')}
+                      >
+                        Amount{renderSortArrow('amount')}
+                      </th>
+                    )}
                   </tr>
                 </thead>
                 <tbody>
@@ -591,7 +896,7 @@ export const DemandScreen: React.FC<DemandScreenProps> = ({ onShowToast }) => {
                             : ''
                         }
                       >
-                        <td className="muted">{idx + 1}</td>
+                        <td className="muted">{formatDoubleDigit(idx + 1)}</td>
                         <td>
                           <strong>{ing.name}</strong>
                         </td>
@@ -599,16 +904,18 @@ export const DemandScreen: React.FC<DemandScreenProps> = ({ onShowToast }) => {
                           <span className="pill pill-slate">{ing.category}</span>
                         </td>
                         <td className="muted">{ing.unit}</td>
-                        <td style={{ textAlign: 'right' }} className="muted">
-                          {formatCurrency(ing.costPerUnit)}
-                        </td>
+                        {!(isManager && managerTab === 'new') && (
+                          <td style={{ textAlign: 'right' }} className="muted">
+                            {formatCurrency(ing.costPerUnit)}
+                          </td>
+                        )}
                         <td style={{ textAlign: 'center' }}>
                           <span className={`pill ${isLow ? 'pill-red' : 'pill-green'}`}>
-                            {stock} {ing.unit}
+                            {formatDoubleDigit(stock)} {ing.unit}
                           </span>
                         </td>
                         <td style={{ textAlign: 'center' }} className="muted">
-                          {ing.reorderLevel} {ing.unit}
+                          {formatDoubleDigit(ing.reorderLevel)} {ing.unit}
                         </td>
                         <td style={{ textAlign: 'center' }}>
                           <input
@@ -628,11 +935,13 @@ export const DemandScreen: React.FC<DemandScreenProps> = ({ onShowToast }) => {
                             }}
                           />
                         </td>
-                        <td style={{ textAlign: 'right' }}>
-                          <strong className={lineAmt > 0 ? 'text-green' : 'muted'}>
-                            {lineAmt > 0 ? formatCurrency(lineAmt) : '—'}
-                          </strong>
-                        </td>
+                        {!(isManager && managerTab === 'new') && (
+                          <td style={{ textAlign: 'right' }}>
+                            <strong className={lineAmt > 0 ? 'text-green' : 'muted'}>
+                              {lineAmt > 0 ? formatCurrency(lineAmt) : '—'}
+                            </strong>
+                          </td>
+                        )}
                       </tr>
                     );
                   })}
@@ -644,9 +953,15 @@ export const DemandScreen: React.FC<DemandScreenProps> = ({ onShowToast }) => {
           {/* Right Sidebar: Demand Amount Summary & Live Status */}
           <aside className="demand-status-sidebar">
             <div className="card kpi-card" style={{ borderColor: '#bbf7d0', background: '#f0fdf4' }}>
-              <div className="muted">Demand Placed Amount ({selectedDemandCount} items)</div>
+              <div className="muted">
+                {isManager && managerTab === 'new'
+                  ? 'Selected for Vendor Demand'
+                  : `Demand Placed Amount (${selectedDemandCount} items)`}
+              </div>
               <div className="kpi-value text-green">
-                {formatCurrency(selectedDemandAmount)}
+                {isManager && managerTab === 'new'
+                  ? `${selectedDemandCount} Items`
+                  : formatCurrency(selectedDemandAmount)}
               </div>
             </div>
 
@@ -826,7 +1141,7 @@ export const DemandScreen: React.FC<DemandScreenProps> = ({ onShowToast }) => {
                                   ? `${srcStock} ${ing?.unit ?? ''}`
                                   : 'Vendor'}
                               </td>
-                              <td style={{ textAlign: 'center' }}>{l.demandedQty}</td>
+                              <td style={{ textAlign: 'center' }}>{formatDoubleDigit(l.demandedQty)}</td>
                               <td style={{ textAlign: 'center' }}>
                                 {canEdit ? (
                                   <input
@@ -839,14 +1154,14 @@ export const DemandScreen: React.FC<DemandScreenProps> = ({ onShowToast }) => {
                                       fontWeight: 700,
                                     }}
                                     value={qty || ''}
-                                    placeholder="0"
+                                    placeholder="00"
                                     onChange={(e) => {
                                       const raw = e.target.value.replace(/[^0-9.]/g, '');
                                       setInlineQty(d.id, l.ingredientId, parseFloat(raw) || 0);
                                     }}
                                   />
                                 ) : (
-                                  <strong>{qty}</strong>
+                                  <strong>{formatDoubleDigit(qty)}</strong>
                                 )}
                               </td>
                               <td style={{ textAlign: 'center' }}>
@@ -858,7 +1173,7 @@ export const DemandScreen: React.FC<DemandScreenProps> = ({ onShowToast }) => {
                                   const isMatch = diff === 0;
                                   return (
                                     <span className={`pill ${isMatch ? 'pill-green' : 'pill-red'}`}>
-                                      {l.receivedQty}
+                                      {formatDoubleDigit(l.receivedQty)}
                                       {!isMatch ? ` (${diff > 0 ? `+${diff}` : diff})` : ''}
                                     </span>
                                   );
@@ -1174,6 +1489,12 @@ export const DemandScreen: React.FC<DemandScreenProps> = ({ onShowToast }) => {
                     </div>
 
                     <div className="card table-card demand-pretty-wrap">
+                      {(() => {
+                        const isInlineVendorReceiving =
+                          isManager &&
+                          d.fromLocationId === 'main-store' &&
+                          vendorReceiveTarget?.id === d.id;
+                        return (
                       <table className="data-table demand-pretty-table">
                         <thead>
                           <tr>
@@ -1181,23 +1502,55 @@ export const DemandScreen: React.FC<DemandScreenProps> = ({ onShowToast }) => {
                             <th>Ingredient</th>
                             <th>Category</th>
                             <th>Unit</th>
-                            <th style={{ textAlign: 'right' }}>Rate</th>
+                            <th style={{ textAlign: 'right' }}>
+                              {isInlineVendorReceiving ? 'Old Rate' : 'Rate'}
+                            </th>
                             <th style={{ textAlign: 'center' }}>Demanded</th>
-                            <th style={{ textAlign: 'center' }}>Dispatched</th>
-                            <th style={{ width: 110, textAlign: 'center' }}>Received Qty</th>
+                            {!isInlineVendorReceiving && (
+                              <th style={{ textAlign: 'center' }}>Dispatched</th>
+                            )}
+                            <th style={{ width: 110, textAlign: 'center' }}>
+                              {isInlineVendorReceiving ? 'Received Qty (+/-)' : 'Received Qty'}
+                            </th>
+                            {isInlineVendorReceiving && (
+                              <>
+                                <th style={{ width: 110, textAlign: 'right' }}>New Rate (₹)</th>
+                                <th style={{ textAlign: 'right' }}>New Avg Rate</th>
+                              </>
+                            )}
                             <th style={{ textAlign: 'right' }}>Amount</th>
                           </tr>
                         </thead>
                         <tbody>
                           {d.lines.map((l, idx) => {
                             const ing = ingredients.find((i) => i.id === l.ingredientId);
+                            const oldRate = ing?.costPerUnit ?? 0;
+                            const oldQty = batches
+                              .filter((b) => b.ingredientId === l.ingredientId && b.qtyRemaining > 0)
+                              .reduce((s, b) => s + b.qtyRemaining, 0);
                             const dispQty = l.dispatchedQty ?? l.approvedQty ?? 0;
-                            const recQty = canReceive
-                              ? getInlineReceiveQty(d, l.ingredientId, dispQty)
-                              : l.receivedQty ?? dispQty;
-                            const lineAmt =
-                              (canReceive ? recQty : l.receivedQty ?? l.dispatchedQty ?? l.approvedQty ?? l.demandedQty) *
-                              (ing?.costPerUnit ?? 0);
+                            const vRecQty = vendorRecQtys[l.ingredientId] ?? l.demandedQty;
+                            const vNewRate = vendorRecRates[l.ingredientId] ?? oldRate;
+                            const vAvgRate =
+                              oldQty + vRecQty > 0
+                                ? Math.round(
+                                    ((oldQty * oldRate + vRecQty * vNewRate) / (oldQty + vRecQty)) *
+                                      100
+                                  ) / 100
+                                : vNewRate;
+                            const recQty = isInlineVendorReceiving
+                              ? vRecQty
+                              : canReceive
+                                ? getInlineReceiveQty(d, l.ingredientId, dispQty)
+                                : l.receivedQty ?? dispQty;
+                            const lineAmt = isInlineVendorReceiving
+                              ? vRecQty * vNewRate
+                              : (canReceive
+                                  ? recQty
+                                  : l.receivedQty ??
+                                    l.dispatchedQty ??
+                                    l.approvedQty ??
+                                    l.demandedQty) * oldRate;
 
                             return (
                               <tr key={l.ingredientId}>
@@ -1210,12 +1563,42 @@ export const DemandScreen: React.FC<DemandScreenProps> = ({ onShowToast }) => {
                                 </td>
                                 <td className="muted">{ing?.unit ?? l.unit}</td>
                                 <td style={{ textAlign: 'right' }} className="muted">
-                                  {formatCurrency(ing?.costPerUnit ?? 0)}
+                                  {isInlineVendorReceiving
+                                    ? `₹${oldRate.toFixed(2)}`
+                                    : formatCurrency(oldRate)}
                                 </td>
-                                <td style={{ textAlign: 'center' }}>{l.demandedQty}</td>
-                                <td style={{ textAlign: 'center' }}>{l.dispatchedQty ?? '—'}</td>
+                                <td style={{ textAlign: 'center' }}>{formatDoubleDigit(l.demandedQty)}</td>
+                                {!isInlineVendorReceiving && (
+                                  <td style={{ textAlign: 'center' }}>
+                                    {l.dispatchedQty !== undefined
+                                      ? formatDoubleDigit(l.dispatchedQty)
+                                      : '—'}
+                                  </td>
+                                )}
                                 <td style={{ textAlign: 'center' }}>
-                                  {canReceive ? (
+                                  {isInlineVendorReceiving ? (
+                                    <input
+                                      type="number"
+                                      min={0}
+                                      step="any"
+                                      className="input input-sm"
+                                      style={{
+                                        width: 86,
+                                        textAlign: 'center',
+                                        fontWeight: 700,
+                                      }}
+                                      value={vRecQty}
+                                      onChange={(e) =>
+                                        setVendorRecQtys((prev) => ({
+                                          ...prev,
+                                          [l.ingredientId]: Math.max(
+                                            0,
+                                            parseFloat(e.target.value) || 0
+                                          ),
+                                        }))
+                                      }
+                                    />
+                                  ) : canReceive ? (
                                     <input
                                       type="text"
                                       inputMode="decimal"
@@ -1237,9 +1620,63 @@ export const DemandScreen: React.FC<DemandScreenProps> = ({ onShowToast }) => {
                                       }}
                                     />
                                   ) : (
-                                    <strong>{l.receivedQty ?? '—'}</strong>
+                                    <strong>
+                                      {l.receivedQty !== undefined
+                                        ? formatDoubleDigit(l.receivedQty)
+                                        : '—'}
+                                    </strong>
                                   )}
                                 </td>
+                                {isInlineVendorReceiving && (
+                                  <>
+                                    <td style={{ textAlign: 'right' }}>
+                                      <input
+                                        type="text"
+                                        inputMode="decimal"
+                                        className="input input-sm"
+                                        style={{
+                                          width: 90,
+                                          textAlign: 'right',
+                                          fontWeight: 700,
+                                        }}
+                                        value={
+                                          vendorRecRateText[l.ingredientId] ?? vNewRate.toFixed(2)
+                                        }
+                                        onChange={(e) => {
+                                          const raw = e.target.value.replace(/[^0-9.]/g, '');
+                                          setVendorRecRateText((prev) => ({
+                                            ...prev,
+                                            [l.ingredientId]: raw,
+                                          }));
+                                          setVendorRecRates((prev) => ({
+                                            ...prev,
+                                            [l.ingredientId]: Math.max(0, parseFloat(raw) || 0),
+                                          }));
+                                        }}
+                                        onBlur={(e) => {
+                                          const num = Number(
+                                            Math.max(0, parseFloat(e.target.value) || 0).toFixed(2)
+                                          );
+                                          setVendorRecRates((prev) => ({
+                                            ...prev,
+                                            [l.ingredientId]: num,
+                                          }));
+                                          setVendorRecRateText((prev) => ({
+                                            ...prev,
+                                            [l.ingredientId]: num.toFixed(2),
+                                          }));
+                                        }}
+                                      />
+                                    </td>
+                                    <td style={{ textAlign: 'right' }}>
+                                      <strong
+                                        className={vAvgRate !== oldRate ? 'text-blue' : 'text-green'}
+                                      >
+                                        ₹{vAvgRate.toFixed(2)}
+                                      </strong>
+                                    </td>
+                                  </>
+                                )}
                                 <td style={{ textAlign: 'right' }}>
                                   <strong className={lineAmt > 0 ? 'text-green' : 'muted'}>
                                     {lineAmt > 0 ? formatCurrency(lineAmt) : '—'}
@@ -1250,6 +1687,8 @@ export const DemandScreen: React.FC<DemandScreenProps> = ({ onShowToast }) => {
                           })}
                         </tbody>
                       </table>
+                        );
+                      })()}
                     </div>
                   </>
                 );
@@ -1293,7 +1732,11 @@ export const DemandScreen: React.FC<DemandScreenProps> = ({ onShowToast }) => {
                         </div>
                         <div className="split-stat">
                           <span>Status</span>
-                          <span className={`pill ${statusBadgeClass(d.status)}`}>{d.status}</span>
+                          <span className={`pill ${statusBadgeClass(d.status)}`}>
+                            {d.fromLocationId === 'main-store' && d.status === 'Closed'
+                              ? 'Received'
+                              : d.status}
+                          </span>
                         </div>
                         <div className="split-stat">
                           <span>Supply Source</span>
@@ -1313,6 +1756,122 @@ export const DemandScreen: React.FC<DemandScreenProps> = ({ onShowToast }) => {
                       {d.rejectReason && (
                         <div className="text-red" style={{ fontSize: 12 }}>
                           Rejected: <strong>{d.rejectReason}</strong>
+                        </div>
+                      )}
+
+                      {isManager && d.fromLocationId === 'main-store' && (
+                        <div className="stack-xs">
+                          <div className="row-actions" style={{ gap: 8, flexWrap: 'wrap' }}>
+                            <button
+                              type="button"
+                              className="btn btn-secondary btn-sm"
+                              style={{ flex: 1, justifyContent: 'center' }}
+                              onClick={() =>
+                                printVendorDemandPdf(
+                                  d.lines,
+                                  d.supplySourceId,
+                                  d.managerNote,
+                                  d.demandNo
+                                )
+                              }
+                            >
+                              <Printer size={14} /> Print Vendor PDF
+                            </button>
+                            {d.status !== 'Received' &&
+                              d.status !== 'Closed' &&
+                              d.status !== 'Rejected' &&
+                              vendorReceiveTarget?.id !== d.id && (
+                                <button
+                                  type="button"
+                                  className="btn btn-primary btn-sm"
+                                  style={{ flex: 1, justifyContent: 'center' }}
+                                  onClick={() => openVendorReceiveModal(d)}
+                                >
+                                  <PackageCheck size={14} /> Receive to Main Store
+                                </button>
+                              )}
+                            {(d.status === 'Received' || d.status === 'Closed') && (
+                              <span
+                                className="pill pill-green"
+                                style={{
+                                  flex: 1,
+                                  justifyContent: 'center',
+                                  display: 'inline-flex',
+                                  alignItems: 'center',
+                                  gap: 5,
+                                  padding: '6px 12px',
+                                  fontWeight: 700,
+                                }}
+                              >
+                                <PackageCheck size={14} /> Received
+                              </span>
+                            )}
+                          </div>
+
+                          {vendorReceiveTarget?.id === d.id && (
+                            <div
+                              className="card stack-xs"
+                              style={{
+                                background: '#eff6ff',
+                                border: '1px solid #bfdbfe',
+                                padding: '10px 12px',
+                              }}
+                            >
+                              <label className="field">
+                                <span style={{ fontSize: 11.5, fontWeight: 700 }}>
+                                  Batch Expiry Date
+                                </span>
+                                <input
+                                  type="date"
+                                  className="input input-sm"
+                                  value={vendorRecExpiry}
+                                  onChange={(e) => setVendorRecExpiry(e.target.value)}
+                                />
+                              </label>
+                              <div className="row-actions" style={{ gap: 6 }}>
+                                <button
+                                  type="button"
+                                  className="btn btn-primary btn-sm"
+                                  style={{ flex: 1, justifyContent: 'center' }}
+                                  onClick={() => {
+                                    const recMap: Record<string, number> = {};
+                                    for (const l of d.lines) {
+                                      const q = Math.max(
+                                        0,
+                                        vendorRecQtys[l.ingredientId] ?? l.demandedQty
+                                      );
+                                      const r = Math.max(0, vendorRecRates[l.ingredientId] ?? 0);
+                                      recMap[l.ingredientId] = q;
+                                      if (q > 0) {
+                                        receiveStockBatch(
+                                          l.ingredientId,
+                                          `${d.demandNo}-${l.ingredientId.slice(0, 4).toUpperCase()}`,
+                                          q,
+                                          vendorRecExpiry,
+                                          'main-store',
+                                          r
+                                        );
+                                      }
+                                    }
+                                    receiveDemand(d.id, recMap, true);
+                                    setVendorReceiveTarget(null);
+                                    onShowToast(
+                                      `${d.demandNo} received into Main Store with updated weighted average rates.`
+                                    );
+                                  }}
+                                >
+                                  <PackageCheck size={14} /> Confirm Receive
+                                </button>
+                                <button
+                                  type="button"
+                                  className="btn btn-ghost btn-sm"
+                                  onClick={() => setVendorReceiveTarget(null)}
+                                >
+                                  Cancel
+                                </button>
+                              </div>
+                            </div>
+                          )}
                         </div>
                       )}
 

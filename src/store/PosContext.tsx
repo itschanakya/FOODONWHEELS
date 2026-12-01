@@ -289,7 +289,8 @@ interface PosContextValue extends PersistedState {
     lines: DemandLine[],
     asDraft?: boolean,
     fromLocationId?: string,
-    supplySourceId?: string
+    supplySourceId?: string,
+    managerNote?: string
   ) => void;
   submitDemand: (demandId: string) => void;
   updateDraftDemand: (demandId: string, lines: DemandLine[], submitNow?: boolean) => void;
@@ -305,7 +306,11 @@ interface PosContextValue extends PersistedState {
     demandId: string,
     dispatchLines: { ingredientId: string; dispatchedQty: number; batchNo: string; expiryDate: string }[]
   ) => void;
-  receiveDemand: (demandId: string, receivedQtys: Record<string, number>) => void;
+  receiveDemand: (
+    demandId: string,
+    receivedQtys: Record<string, number>,
+    skipBatchCreation?: boolean
+  ) => void;
   closeDemand: (demandId: string) => void;
   setActiveCounterId: (id: string) => void;
   addCounterLocation: (name: string, address?: string, geotag?: string) => string | undefined;
@@ -334,7 +339,8 @@ interface PosContextValue extends PersistedState {
     batchNo: string,
     qty: number,
     expiryDate: string,
-    locationId?: string
+    locationId?: string,
+    purchaseRate?: number
   ) => void;
   logWastage: (
     ingredientId: string,
@@ -1078,12 +1084,14 @@ export const PosProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     batchNo: string,
     qty: number,
     expiryDate: string,
-    locationId = state.activeCounterId
+    locationId = state.activeCounterId,
+    purchaseRate?: number
   ) => {
     if (qty <= 0) return;
     const now = new Date().toISOString();
+    const uid = `${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
     const newBatch: StockBatch = {
-      id: `b-${Date.now()}`,
+      id: `b-${uid}`,
       ingredientId,
       locationId,
       batchNo,
@@ -1092,29 +1100,51 @@ export const PosProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       qtyRemaining: qty,
       receivedAt: now,
     };
-    const ing = state.ingredients.find((i) => i.id === ingredientId);
-    const ledgerEntry: LedgerEntry = {
-      id: `led-rec-${Date.now()}`,
-      timestamp: now,
-      type: 'received',
-      ingredientId,
-      locationId,
-      batchId: newBatch.id,
-      batchNo,
-      qtyDelta: qty,
-      reference: `GRN-${batchNo}`,
-      actorRole: state.role,
-    };
-    setState((prev) => ({
-      ...prev,
-      batches: [...prev.batches, newBatch],
-      ledger: [ledgerEntry, ...prev.ledger],
-      auditLogs: appendAudit(
-        prev,
-        'Stock Received',
-        `+${qty} ${ing?.unit ?? ''} ${ing?.name ?? ingredientId} (Batch ${batchNo}, Exp ${expiryDate})`
-      ),
-    }));
+    setState((prev) => {
+      const ing = prev.ingredients.find((i) => i.id === ingredientId);
+      const oldQty = prev.batches
+        .filter((b) => b.ingredientId === ingredientId && b.qtyRemaining > 0)
+        .reduce((s, b) => s + b.qtyRemaining, 0);
+      const oldRate = ing?.costPerUnit ?? 0;
+      const hasNewRate =
+        purchaseRate !== undefined && Number.isFinite(purchaseRate) && purchaseRate >= 0;
+      const avgRate = hasNewRate
+        ? oldQty + qty > 0
+          ? Math.round(((oldQty * oldRate + qty * purchaseRate) / (oldQty + qty)) * 100) / 100
+          : purchaseRate
+        : oldRate;
+      const updatedIngredients =
+        hasNewRate && avgRate !== oldRate
+          ? prev.ingredients.map((i) =>
+              i.id === ingredientId ? { ...i, costPerUnit: avgRate } : i
+            )
+          : prev.ingredients;
+      const ledgerEntry: LedgerEntry = {
+        id: `led-rec-${uid}`,
+        timestamp: now,
+        type: 'received',
+        ingredientId,
+        locationId,
+        batchId: newBatch.id,
+        batchNo,
+        qtyDelta: qty,
+        reference: `GRN-${batchNo}`,
+        actorRole: prev.role,
+      };
+      return {
+        ...prev,
+        ingredients: updatedIngredients,
+        batches: [...prev.batches, newBatch],
+        ledger: [ledgerEntry, ...prev.ledger],
+        auditLogs: appendAudit(
+          prev,
+          'Stock Received',
+          `+${qty} ${ing?.unit ?? ''} ${ing?.name ?? ingredientId} (Batch ${batchNo}, Exp ${expiryDate}${
+            hasNewRate ? `, Rate ₹${purchaseRate} → Avg ₹${avgRate}` : ''
+          })`
+        ),
+      };
+    });
   };
 
   const logWastage = (
@@ -1217,7 +1247,8 @@ export const PosProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     lines: DemandLine[],
     asDraft = false,
     fromLocationId = state.activeCounterId,
-    supplySourceId = 'warehouse'
+    supplySourceId = 'warehouse',
+    managerNote?: string
   ) => {
     const cleanLines = lines.filter((l) => l.demandedQty > 0);
     if (cleanLines.length === 0) return;
@@ -1229,8 +1260,13 @@ export const PosProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       createdBy: state.role,
       fromLocationId,
       supplySourceId,
-      status: asDraft ? 'Draft' : 'Requested',
+      status: asDraft
+        ? 'Draft'
+        : fromLocationId === 'main-store'
+          ? 'Approved'
+          : 'Requested',
       lines: cleanLines,
+      managerNote,
     };
     setState((prev) => ({
       ...prev,
@@ -1423,10 +1459,18 @@ export const PosProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
   const receiveDemand = (
     demandId: string,
-    receivedQtys: Record<string, number>
+    receivedQtys: Record<string, number>,
+    skipBatchCreation = false
   ) => {
     const target = state.demands.find((d) => d.id === demandId);
-    if (!target || target.status !== 'Dispatched') return;
+    const isMainStoreVendor = target?.fromLocationId === 'main-store';
+    if (
+      !target ||
+      (target.status !== 'Dispatched' &&
+        !(isMainStoreVendor && (target.status === 'Approved' || target.status === 'Requested')))
+    ) {
+      return;
+    }
 
     const now = new Date().toISOString();
     const newBatches: StockBatch[] = [];
@@ -1434,16 +1478,17 @@ export const PosProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     let hasVariance = false;
 
     const updatedLines = target.lines.map((l) => {
+      const expectedQty = isMainStoreVendor ? l.demandedQty : l.dispatchedQty ?? 0;
       const recQty =
         receivedQtys[l.ingredientId] !== undefined
           ? receivedQtys[l.ingredientId]
-          : l.dispatchedQty ?? 0;
+          : expectedQty;
 
-      if (recQty !== (l.dispatchedQty ?? 0)) {
+      if (recQty !== expectedQty) {
         hasVariance = true;
       }
 
-      if (recQty > 0) {
+      if (!skipBatchCreation && recQty > 0) {
         const batchId = `b-dem-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
         const batchNo = l.batchNo || `${target.demandNo}`;
         const exp =

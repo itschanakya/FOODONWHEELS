@@ -223,7 +223,18 @@ export function computeDayEndRows(
   });
 }
 
+export function formatDoubleDigit(value: number): string {
+  if (!Number.isFinite(value)) return '00';
+  if (Number.isInteger(value) && value >= 0 && value < 10) {
+    return String(value).padStart(2, '0');
+  }
+  return String(value);
+}
+
 export function formatCurrency(amount: number): string {
+  if (Number.isInteger(amount) && amount >= 0 && amount < 10) {
+    return `₹${String(amount).padStart(2, '0')}`;
+  }
   return `₹${amount.toLocaleString('en-IN', {
     minimumFractionDigits: amount % 1 === 0 ? 0 : 2,
     maximumFractionDigits: 2,

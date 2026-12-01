@@ -13,6 +13,7 @@ import {
   daysUntilExpiry,
   formatCurrency,
   formatDate,
+  formatDoubleDigit,
   getExpiredStock,
   getExpiryStatus,
   getUsableStock,
@@ -38,14 +39,27 @@ export const StockScreen: React.FC<StockScreenProps> = ({ onShowToast }) => {
   const {
     role,
     activeCounterId,
+    allowedCounterIds,
     locations,
     ingredients,
     batches,
+    wastageLogs,
     receiveStockBatch,
     moveExpiredBatchToWastage,
   } = usePos();
 
   const canViewAllLocations = role === 'Manager' || role === 'Admin';
+  const sortedLocations = useMemo(() => {
+    const rank = (t: string) => (t === 'Warehouse' ? 0 : t === 'MainStore' ? 1 : 2);
+    return [...locations]
+      .filter((l) => {
+        if (role === 'Manager' && allowedCounterIds && l.type === 'Counter') {
+          return allowedCounterIds.includes(l.id);
+        }
+        return true;
+      })
+      .sort((a, b) => rank(a.type) - rank(b.type));
+  }, [locations, role, allowedCounterIds]);
   const [locFilter, setLocFilter] = useState<string>(
     canViewAllLocations ? 'all' : activeCounterId
   );
@@ -318,45 +332,70 @@ export const StockScreen: React.FC<StockScreenProps> = ({ onShowToast }) => {
         </div>
       )}
 
-      {/* Search & Category Filter */}
-      <div className="stock-toolbar">
-        <div className="search-box" style={{ maxWidth: 320 }}>
-          <Search size={15} />
-          <input
-            type="text"
-            placeholder="Search ingredients..."
-            value={search}
-            onChange={(e) => setSearch(e.target.value)}
-          />
-        </div>
-        <div className="category-pills">
-          {CATEGORIES.map((cat) => (
-            <button
-              key={cat}
-              className={`cat-pill ${catFilter === cat ? 'active' : ''}`}
-              onClick={() => setCatFilter(cat)}
-            >
-              {cat}
-            </button>
-          ))}
-        </div>
-      </div>
+      {/* Sidebar Category Filter + Stock Table */}
+      <div
+        style={{
+          display: 'grid',
+          gridTemplateColumns: '210px minmax(0, 1fr)',
+          gap: 14,
+          alignItems: 'start',
+        }}
+      >
+        <aside className="card" style={{ padding: 10, position: 'sticky', top: 12 }}>
+          <div className="search-box" style={{ marginBottom: 10 }}>
+            <Search size={14} />
+            <input
+              type="text"
+              placeholder="Search ingredients..."
+              value={search}
+              onChange={(e) => setSearch(e.target.value)}
+            />
+          </div>
+          <div style={{ fontSize: 11, fontWeight: 700, color: 'var(--muted)', padding: '2px 8px 6px', textTransform: 'uppercase' }}>
+            Categories
+          </div>
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 3 }}>
+            {CATEGORIES.map((cat) => {
+              const count =
+                cat === 'All'
+                  ? ingredients.length
+                  : ingredients.filter((i) => i.category === cat).length;
+              return (
+                <button
+                  key={cat}
+                  type="button"
+                  className={`settings-nav-item ${catFilter === cat ? 'active' : ''}`}
+                  style={{
+                    justifyContent: 'space-between',
+                    padding: '8px 10px',
+                    fontSize: 13,
+                  }}
+                  onClick={() => setCatFilter(cat)}
+                >
+                  <span style={{ fontWeight: 600 }}>{cat}</span>
+                  <span className="muted" style={{ fontSize: 11.5 }}>{count}</span>
+                </button>
+              );
+            })}
+          </div>
+        </aside>
 
-      {/* Stock Table with Direct Row Actions */}
-      <div className="card table-card">
+        {/* Stock Table with Direct Row Actions */}
+        <div className="card table-card" style={{ overflowX: 'auto' }}>
         <table className="data-table">
           <thead>
             <tr>
               <th>Ingredient</th>
               <th>{canViewAllLocations ? 'Total Stock' : 'Usable Stock'}</th>
               {canViewAllLocations &&
-                locations.map((loc) => (
+                sortedLocations.map((loc) => (
                   <th key={loc.id}>
                     {loc.id === 'warehouse' ? 'Warehouse' : loc.name.split(' (')[0]}
                   </th>
                 ))}
-              <th>Reorder Level</th>
               <th>Expired</th>
+              <th>Damage</th>
+              <th>Reorder Level</th>
               <th>Active Batches (FEFO Order)</th>
               <th align="right">Quick Actions</th>
             </tr>
@@ -368,6 +407,9 @@ export const StockScreen: React.FC<StockScreenProps> = ({ onShowToast }) => {
                 ? getUsableStock(batches, ing.id)
                 : usable;
               const expired = getExpiredStock(batches, ing.id, activeLocArg);
+              const damaged = (wastageLogs || [])
+                .filter((w) => w.ingredientId === ing.id && w.reason !== 'Expired')
+                .reduce((sum, w) => sum + w.qty, 0);
               const isLow = usable <= ing.reorderLevel;
               const ingBatches = batches
                 .filter(
@@ -390,38 +432,47 @@ export const StockScreen: React.FC<StockScreenProps> = ({ onShowToast }) => {
                   <td>
                     <div>
                       <span className={isLow ? 'text-red font-bold' : 'font-bold'}>
-                        {usable} {ing.unit}
+                        {formatDoubleDigit(usable)} {ing.unit}
                       </span>
                       {canViewAllLocations && activeLocArg && (
                         <div className="muted" style={{ fontSize: 11 }}>
-                          Total: {totalUsable} {ing.unit}
+                          Total: {formatDoubleDigit(totalUsable)} {ing.unit}
                         </div>
                       )}
                       {isLow && <span className="pill pill-red ml-xs">Low</span>}
                     </div>
                   </td>
                   {canViewAllLocations &&
-                    locations.map((loc) => {
+                    sortedLocations.map((loc) => {
                       const locQty = getUsableStock(batches, ing.id, loc.id);
                       return (
                         <td key={loc.id}>
                           <span className={locQty === 0 ? 'text-red font-bold' : 'font-bold'}>
-                            {locQty} {ing.unit}
+                            {formatDoubleDigit(locQty)} {ing.unit}
                           </span>
                         </td>
                       );
                     })}
-                  <td className="muted">
-                    {ing.reorderLevel} {ing.unit}
-                  </td>
                   <td>
                     {expired > 0 ? (
                       <span className="pill pill-red">
-                        {expired} {ing.unit}
+                        {formatDoubleDigit(expired)} {ing.unit}
                       </span>
                     ) : (
                       <span className="muted">—</span>
                     )}
+                  </td>
+                  <td>
+                    {damaged > 0 ? (
+                      <span className="pill pill-amber">
+                        {formatDoubleDigit(damaged)} {ing.unit}
+                      </span>
+                    ) : (
+                      <span className="muted">—</span>
+                    )}
+                  </td>
+                  <td className="muted">
+                    {formatDoubleDigit(ing.reorderLevel)} {ing.unit}
                   </td>
                   <td>
                     <div className="batch-pills">
@@ -453,6 +504,7 @@ export const StockScreen: React.FC<StockScreenProps> = ({ onShowToast }) => {
             })}
           </tbody>
         </table>
+      </div>
       </div>
 
       {/* Receive Stock Modal */}
