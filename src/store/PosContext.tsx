@@ -59,9 +59,9 @@ export const STAFF_CREDENTIALS: Record<
 > = {
   counter: { password: '123', role: 'Counter', displayName: 'Counter A (Main Cart)', counterId: 'counter-a' },
   counterb: { password: '123', role: 'Counter', displayName: 'Counter B (Nearby Cart)', counterId: 'counter-b' },
-  warehouse: { password: 'wh123', role: 'Warehouse', displayName: 'Frozen Warehouse' },
+  warehouse: { password: '456', role: 'Warehouse', displayName: 'Frozen Warehouse', counterId: 'warehouse' },
   manager: { password: '1234', role: 'Manager', displayName: 'Cart Manager' },
-  admin: { password: 'admin123', role: 'Admin', displayName: 'Owner / Admin' },
+  admin: { password: '9999', role: 'Admin', displayName: 'Owner / Admin' },
 };
 
 interface PersistedState {
@@ -102,6 +102,21 @@ const DEFAULT_STAFF_USERS: StaffUser[] = Object.entries(STAFF_CREDENTIALS).map(
   })
 );
 
+function normalizeNumericStaffUsers(users: StaffUser[]): StaffUser[] {
+  return users.map((u) => {
+    const key = u.userId.trim().toLowerCase();
+    const raw = String(u.password ?? '');
+    if (/^\d+$/.test(raw)) return u;
+    if (key === 'warehouse' && raw === 'wh123') return { ...u, password: '456' };
+    if (key === 'admin' && raw === 'admin123') return { ...u, password: '9999' };
+    const digitsOnly = raw.replace(/\D/g, '');
+    return {
+      ...u,
+      password: digitsOnly || STAFF_CREDENTIALS[key]?.password || '123',
+    };
+  });
+}
+
 function loadInitialState(): PersistedState {
   try {
     const raw = localStorage.getItem(STORAGE_KEY);
@@ -109,7 +124,7 @@ function loadInitialState(): PersistedState {
       const parsed = JSON.parse(raw) as PersistedState;
       parsed.staffUsers =
         Array.isArray(parsed.staffUsers) && parsed.staffUsers.length > 0
-          ? parsed.staffUsers
+          ? normalizeNumericStaffUsers(parsed.staffUsers)
           : DEFAULT_STAFF_USERS;
       parsed.menuItems = parsed.menuItems.map((m) => {
         const seedMatch = SEED_MENU_ITEMS.find((s) => s.id === m.id);
@@ -149,7 +164,10 @@ function loadInitialState(): PersistedState {
       parsed.locations = parsed.locations ?? SEED_LOCATIONS;
       parsed.vendors = parsed.vendors ?? SEED_VENDORS;
       parsed.expenses = parsed.expenses ?? SEED_EXPENSES;
-      parsed.activeCounterId = parsed.activeCounterId ?? 'counter-a';
+      parsed.activeCounterId =
+        parsed.role === 'Warehouse'
+          ? 'warehouse'
+          : parsed.activeCounterId ?? 'counter-a';
       return parsed;
     }
   } catch {
@@ -425,9 +443,9 @@ export const PosProvider: React.FC<{ children: React.ReactNode }> = ({ children 
             interTransfers: data.interTransfers ?? prev.interTransfers ?? [],
             staffUsers:
               Array.isArray(data.staffUsers) && data.staffUsers.length > 0
-                ? data.staffUsers
+                ? normalizeNumericStaffUsers(data.staffUsers)
                 : prev.staffUsers?.length
-                ? prev.staffUsers
+                ? normalizeNumericStaffUsers(prev.staffUsers)
                 : DEFAULT_STAFF_USERS,
           };
         });
@@ -510,7 +528,9 @@ export const PosProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         ? key === 'counterb'
           ? 'counter-b'
           : 'counter-a'
-        : undefined);
+        : account.role === 'Warehouse'
+          ? 'warehouse'
+          : undefined);
     setState((prev) => ({
       ...prev,
       isAuthenticated: true,
@@ -1192,7 +1212,7 @@ export const PosProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     note?: string,
     supplySourceId?: string
   ) => {
-    if (state.role !== 'Manager' && state.role !== 'Admin') return;
+    if (state.role === 'Counter') return;
     setState((prev) => {
       const target = prev.demands.find((d) => d.id === demandId);
       return {

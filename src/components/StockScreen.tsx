@@ -45,8 +45,10 @@ export const StockScreen: React.FC<StockScreenProps> = ({ onShowToast }) => {
     moveExpiredBatchToWastage,
   } = usePos();
 
-  const canViewAllLocations = role === 'Manager' || role === 'Admin' || role === 'Warehouse';
-  const [locFilter, setLocFilter] = useState<string>(activeCounterId);
+  const canViewAllLocations = role === 'Manager' || role === 'Admin';
+  const [locFilter, setLocFilter] = useState<string>(
+    canViewAllLocations ? 'all' : activeCounterId
+  );
   const [search, setSearch] = useState('');
   const [catFilter, setCatFilter] = useState<'All' | Ingredient['category']>('All');
   const [statusFilter, setStatusFilter] = useState<'All' | 'Low' | 'Expiring' | 'Expired'>('All');
@@ -122,7 +124,7 @@ export const StockScreen: React.FC<StockScreenProps> = ({ onShowToast }) => {
       if (statusFilter === 'Expiring' && !hasExpiring) return false;
       return true;
     });
-  }, [ingredients, batches, catFilter, search, statusFilter]);
+  }, [ingredients, batches, catFilter, search, statusFilter, activeLocArg]);
 
   const openReceiveFor = (ingredientId: string) => {
     setRecIngId(ingredientId);
@@ -187,7 +189,7 @@ export const StockScreen: React.FC<StockScreenProps> = ({ onShowToast }) => {
       ) : (
         <div className="row-actions">
           <span className="pill pill-blue">
-            Counter Stock:{' '}
+            {role === 'Warehouse' ? 'Warehouse Stock:' : 'Counter Stock:'}{' '}
             {locations.find((l) => l.id === activeCounterId)?.name || activeCounterId}
           </span>
         </div>
@@ -346,7 +348,13 @@ export const StockScreen: React.FC<StockScreenProps> = ({ onShowToast }) => {
           <thead>
             <tr>
               <th>Ingredient</th>
-              <th>Usable Stock</th>
+              <th>{canViewAllLocations ? 'Total Stock' : 'Usable Stock'}</th>
+              {canViewAllLocations &&
+                locations.map((loc) => (
+                  <th key={loc.id}>
+                    {loc.id === 'warehouse' ? 'Warehouse' : loc.name.split(' (')[0]}
+                  </th>
+                ))}
               <th>Reorder Level</th>
               <th>Expired</th>
               <th>Active Batches (FEFO Order)</th>
@@ -356,6 +364,9 @@ export const StockScreen: React.FC<StockScreenProps> = ({ onShowToast }) => {
           <tbody>
             {filteredIngredients.map((ing) => {
               const usable = getUsableStock(batches, ing.id, activeLocArg);
+              const totalUsable = canViewAllLocations
+                ? getUsableStock(batches, ing.id)
+                : usable;
               const expired = getExpiredStock(batches, ing.id, activeLocArg);
               const isLow = usable <= ing.reorderLevel;
               const ingBatches = batches
@@ -377,11 +388,29 @@ export const StockScreen: React.FC<StockScreenProps> = ({ onShowToast }) => {
                     </div>
                   </td>
                   <td>
-                    <span className={isLow ? 'text-red font-bold' : 'font-bold'}>
-                      {usable} {ing.unit}
-                    </span>
-                    {isLow && <span className="pill pill-red ml-xs">Low</span>}
+                    <div>
+                      <span className={isLow ? 'text-red font-bold' : 'font-bold'}>
+                        {usable} {ing.unit}
+                      </span>
+                      {canViewAllLocations && activeLocArg && (
+                        <div className="muted" style={{ fontSize: 11 }}>
+                          Total: {totalUsable} {ing.unit}
+                        </div>
+                      )}
+                      {isLow && <span className="pill pill-red ml-xs">Low</span>}
+                    </div>
                   </td>
+                  {canViewAllLocations &&
+                    locations.map((loc) => {
+                      const locQty = getUsableStock(batches, ing.id, loc.id);
+                      return (
+                        <td key={loc.id}>
+                          <span className={locQty === 0 ? 'text-red font-bold' : 'font-bold'}>
+                            {locQty} {ing.unit}
+                          </span>
+                        </td>
+                      );
+                    })}
                   <td className="muted">
                     {ing.reorderLevel} {ing.unit}
                   </td>

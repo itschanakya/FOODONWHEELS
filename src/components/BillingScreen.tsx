@@ -184,28 +184,47 @@ export const BillingScreen: React.FC<BillingScreenProps> = ({ onShowToast }) => 
 
   // Broadcast live cart to 2nd Customer Display screen
   useEffect(() => {
-    if (showPayModal && payModalMode === 'UPI') return;
+    if (showPayModal) return;
     const msg = {
       type: 'cart' as const,
       storeName: appSettings.cartName,
       upiId: appSettings.upiId,
       payeeName: appSettings.payeeName,
       grandTotal: totals.grandTotal,
+      subtotal: totals.subtotal,
+      discountAmount: totals.discountAmount,
+      taxAmount: Number((totals.cgst + totals.sgst).toFixed(2)),
+      customerName: customerName.trim() || undefined,
+      customerPhone: customerPhone.trim() || undefined,
+      orderType,
       items: totals.enriched.map((r) => ({
         name: r.menu.name,
         qty: r.cartItem.qty,
         lineTotal: r.lineTotal,
+        unitPrice: r.unitWithMods,
+        image: r.menu.image,
+        isVeg: r.menu.isVeg,
       })),
     };
     const ch = new BroadcastChannel('fow_customer_display');
     ch.postMessage(msg);
     localStorage.setItem('fow_customer_display_state', JSON.stringify(msg));
     return () => ch.close();
-  }, [totals, showPayModal, payModalMode, appSettings.cartName, appSettings.upiId, appSettings.payeeName]);
+  }, [
+    totals,
+    customerName,
+    customerPhone,
+    orderType,
+    showPayModal,
+    payModalMode,
+    appSettings.cartName,
+    appSettings.upiId,
+    appSettings.payeeName,
+  ]);
 
   const openCustomerDisplay = () => {
     const url = `${window.location.origin}/?customer-display=1`;
-    window.open(url, 'fow_customer_display', 'popup,width=620,height=760');
+    window.open(url, 'fow_customer_display', 'popup,width=680,height=680');
   };
 
   const handleConfirmPayment = (payments: PaymentSplit[]) => {
@@ -215,10 +234,38 @@ export const BillingScreen: React.FC<BillingScreenProps> = ({ onShowToast }) => 
     const paidMsg = {
       type: 'paid' as const,
       storeName: appSettings.cartName,
+      storeAddress: appSettings.address,
+      gstin: appSettings.gstin,
+      fssai: appSettings.fssai,
       upiId: appSettings.upiId,
       payeeName: appSettings.payeeName,
       grandTotal: result.bill.grandTotal,
-      items: [],
+      subtotal: result.bill.subtotal,
+      discountPct: result.bill.discountPct,
+      discountAmount: result.bill.discountAmount,
+      taxAmount: Number((result.bill.cgstAmount + result.bill.sgstAmount).toFixed(2)),
+      pointsRedeemed: result.bill.pointsRedeemed,
+      pointsEarned: result.bill.pointsEarned,
+      cashierRole: result.bill.cashierRole,
+      createdAt: result.bill.createdAt,
+      payments: result.bill.payments,
+      customerName: result.bill.customerName,
+      customerPhone: result.bill.customerPhone,
+      orderType,
+      items: result.bill.items.map((it) => {
+        const menu = menuItems.find((m) => m.id === it.menuItemId);
+        return {
+          name: it.name,
+          qty: it.qty,
+          lineTotal: it.lineTotal,
+          unitPrice: it.unitPrice,
+          image: menu?.image,
+          isVeg: menu?.isVeg,
+          gstRate: it.gstRate,
+          modifiers: it.modifiers,
+          note: it.note,
+        };
+      }),
       billNo: result.bill.billNo,
     };
     const ch = new BroadcastChannel('fow_customer_display');
@@ -1034,6 +1081,26 @@ export const BillingScreen: React.FC<BillingScreenProps> = ({ onShowToast }) => 
         <PaymentModal
           grandTotal={totals.grandTotal}
           initialMode={payModalMode}
+          customerName={customerName.trim() || undefined}
+          customerPhone={customerPhone.trim() || undefined}
+          orderType={orderType}
+          subtotal={totals.subtotal}
+          discountPct={discountPct}
+          discountAmount={totals.discountAmount}
+          taxAmount={Number((totals.cgst + totals.sgst).toFixed(2))}
+          pointsRedeemed={totals.ptsApplied}
+          cashierRole={role}
+          displayItems={totals.enriched.map((r) => ({
+            name: r.menu.name,
+            qty: r.cartItem.qty,
+            lineTotal: r.lineTotal,
+            unitPrice: r.unitWithMods,
+            image: r.menu.image,
+            isVeg: r.menu.isVeg,
+            gstRate: r.menu.gstRate,
+            modifiers: r.mods.map((m) => ({ id: m.id, name: m.name, price: m.price })),
+            note: r.cartItem.note,
+          }))}
           onConfirm={handleConfirmPayment}
           onClose={() => setShowPayModal(false)}
         />

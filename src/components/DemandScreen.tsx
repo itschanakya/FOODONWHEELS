@@ -42,6 +42,7 @@ export const DemandScreen: React.FC<DemandScreenProps> = ({ onShowToast }) => {
 
   const isCounter = role === 'Counter';
   const isManager = role === 'Manager' || role === 'Admin';
+  const isWarehouse = role === 'Warehouse';
 
   // Counter tabs: 'new' | 'history' | 'transfer'
   const [counterTab, setCounterTab] = useState<'new' | 'history' | 'transfer'>('new');
@@ -52,7 +53,7 @@ export const DemandScreen: React.FC<DemandScreenProps> = ({ onShowToast }) => {
   const [rowDemands, setRowDemands] = useState<Record<string, number>>({});
 
   // Manager / Warehouse tabs & filters
-  const [managerTab, setManagerTab] = useState<'review' | 'all' | 'transfer'>('review');
+  const [managerTab, setManagerTab] = useState<'review' | 'new' | 'all' | 'transfer'>('review');
   const [selectedManagerDemandId, setSelectedManagerDemandId] = useState<string | null>(null);
   const [counterFilter, setCounterFilter] = useState<string>('All');
   const [statusFilter, setStatusFilter] = useState<'All' | DemandOrder['status']>('All');
@@ -224,6 +225,13 @@ export const DemandScreen: React.FC<DemandScreenProps> = ({ onShowToast }) => {
       onShowToast('Enter Demand Qty in at least one row first.');
       return;
     }
+    if (isManager) {
+      createDemand(lines, false, 'main-store', 'warehouse');
+      setRowDemands({});
+      setManagerTab('all');
+      onShowToast(`Demand sent to Warehouse (${lines.length} items).`);
+      return;
+    }
     createDemand(lines, false, activeCounterId, 'main-store');
     setRowDemands({});
     setCounterTab('history');
@@ -234,32 +242,34 @@ export const DemandScreen: React.FC<DemandScreenProps> = ({ onShowToast }) => {
     () =>
       demands.filter((d) => {
         if (isCounter && d.fromLocationId !== activeCounterId) return false;
+        if (isWarehouse && d.supplySourceId !== 'warehouse') return false;
         if (!isCounter && counterFilter !== 'All' && d.fromLocationId !== counterFilter) {
           return false;
         }
         if (statusFilter !== 'All' && d.status !== statusFilter) return false;
         return true;
       }),
-    [demands, isCounter, activeCounterId, counterFilter, statusFilter]
+    [demands, isCounter, isWarehouse, activeCounterId, counterFilter, statusFilter]
   );
 
   const managerActionableDemands = useMemo(
     () =>
       demands.filter(
         (d) =>
+          (!isWarehouse || d.supplySourceId === 'warehouse') &&
           (counterFilter === 'All' || d.fromLocationId === counterFilter) &&
           (d.status === 'Requested' || d.status === 'Approved')
       ),
-    [demands, counterFilter]
+    [demands, isWarehouse, counterFilter]
   );
 
   const activeManagerDemand = useMemo(() => {
     if (selectedManagerDemandId) {
-      const found = demands.find((d) => d.id === selectedManagerDemandId);
+      const found = filteredDemands.find((d) => d.id === selectedManagerDemandId);
       if (found) return found;
     }
     return managerActionableDemands[0] || filteredDemands[0] || null;
-  }, [selectedManagerDemandId, demands, managerActionableDemands, filteredDemands]);
+  }, [selectedManagerDemandId, managerActionableDemands, filteredDemands]);
 
   // Inline Manager review edits keyed by demandId
   const [inlineSourceMap, setInlineSourceMap] = useState<Record<string, string>>({});
@@ -270,7 +280,9 @@ export const DemandScreen: React.FC<DemandScreenProps> = ({ onShowToast }) => {
   >({});
 
   const getInlineSource = (d: DemandOrder) =>
-    inlineSourceMap[d.id] || d.supplySourceId || 'main-store';
+    isWarehouse
+      ? 'warehouse'
+      : inlineSourceMap[d.id] || d.supplySourceId || 'main-store';
 
   const getInlineQty = (d: DemandOrder, ingredientId: string, fallback: number) =>
     inlineQtyMap[d.id]?.[ingredientId] ?? fallback;
@@ -446,6 +458,15 @@ export const DemandScreen: React.FC<DemandScreenProps> = ({ onShowToast }) => {
                 >
                   Review &amp; Dispatch ({managerActionableDemands.length})
                 </button>
+                {isManager && (
+                  <button
+                    type="button"
+                    className={`period-tab ${managerTab === 'new' ? 'active' : ''}`}
+                    onClick={() => setManagerTab('new')}
+                  >
+                    Request Warehouse
+                  </button>
+                )}
                 <button
                   type="button"
                   className={`period-tab ${managerTab === 'all' ? 'active' : ''}`}
@@ -453,21 +474,33 @@ export const DemandScreen: React.FC<DemandScreenProps> = ({ onShowToast }) => {
                 >
                   All Demands ({filteredDemands.length})
                 </button>
+                {isManager && (
+                  <button
+                    type="button"
+                    className={`period-tab ${managerTab === 'transfer' ? 'active' : ''}`}
+                    onClick={() => setManagerTab('transfer')}
+                  >
+                    Counter Transfer ({interTransfers.filter((t) => t.status === 'Counter Accepted').length})
+                  </button>
+                )}
+              </div>
+              {isManager && managerTab === 'new' && (
                 <button
                   type="button"
-                  className={`period-tab ${managerTab === 'transfer' ? 'active' : ''}`}
-                  onClick={() => setManagerTab('transfer')}
+                  className="btn btn-primary btn-sm"
+                  disabled={selectedDemandCount === 0}
+                  onClick={handleSendDemand}
                 >
-                  Counter Transfer ({interTransfers.filter((t) => t.status === 'Counter Accepted').length})
+                  <Send size={14} /> Send to Warehouse ({selectedDemandCount})
                 </button>
-              </div>
+              )}
             </>
           )}
         </div>
       </div>
 
-      {/* COUNTER VIEW: TAB 1 — LEFT CATEGORY SIDEBAR + BEAUTIFUL DEMAND TABLE */}
-      {isCounter && counterTab === 'new' && (
+      {/* COUNTER / MANAGER-TO-WAREHOUSE VIEW: TAB 1 — LEFT CATEGORY SIDEBAR + BEAUTIFUL DEMAND TABLE */}
+      {((isCounter && counterTab === 'new') || (isManager && managerTab === 'new')) && (
         <div className="demand-cat-layout">
           <aside className="pos-cat-rail demand-cat-rail" aria-label="Ingredient categories">
             {categories.map((c) => {
@@ -541,7 +574,8 @@ export const DemandScreen: React.FC<DemandScreenProps> = ({ onShowToast }) => {
                 </thead>
                 <tbody>
                   {filteredIngredients.map((ing, idx) => {
-                    const stock = getUsableStock(batches, ing.id, activeCounterId);
+                    const stockLoc = isManager ? 'main-store' : activeCounterId;
+                    const stock = getUsableStock(batches, ing.id, stockLoc);
                     const isLow = stock <= ing.reorderLevel;
                     const demandQty = rowDemands[ing.id] || 0;
                     const lineAmt = demandQty * ing.costPerUnit;
@@ -912,24 +946,27 @@ export const DemandScreen: React.FC<DemandScreenProps> = ({ onShowToast }) => {
                       <span>Supply Source (Deduct Stock)</span>
                       <select
                         className="input input-sm"
-                        disabled={!canEdit}
+                        disabled={!canEdit || isWarehouse}
                         value={srcId}
                         onChange={(e) =>
                           setInlineSourceMap((p) => ({ ...p, [d.id]: e.target.value }))
                         }
                       >
                         {locations
-                          .filter((l) => l.type !== 'Counter')
+                          .filter((l) =>
+                            isWarehouse ? l.id === 'warehouse' : l.type !== 'Counter'
+                          )
                           .map((l) => (
                             <option key={l.id} value={l.id}>
                               {l.name} ({l.type})
                             </option>
                           ))}
-                        {vendors.map((v) => (
-                          <option key={v.id} value={v.id}>
-                            Vendor: {v.name}
-                          </option>
-                        ))}
+                        {!isWarehouse &&
+                          vendors.map((v) => (
+                            <option key={v.id} value={v.id}>
+                              Vendor: {v.name}
+                            </option>
+                          ))}
                       </select>
                     </label>
 
@@ -954,7 +991,7 @@ export const DemandScreen: React.FC<DemandScreenProps> = ({ onShowToast }) => {
                           style={{ width: '100%', justifyContent: 'center' }}
                           onClick={() => {
                             const qtys = buildQtyMap();
-                            if (isManager) {
+                            if (isManager || isWarehouse) {
                               approveDemand(d.id, qtys, noteVal.trim() || undefined, srcId);
                             }
                             const dispatchLines = d.lines.map((l) => {
@@ -980,7 +1017,7 @@ export const DemandScreen: React.FC<DemandScreenProps> = ({ onShowToast }) => {
                           <Truck size={14} /> Approve &amp; Dispatch
                         </button>
 
-                        {isManager && d.status === 'Requested' && (
+                        {(isManager || isWarehouse) && d.status === 'Requested' && (
                           <div className="grid-2">
                             <button
                               type="button"
@@ -1118,7 +1155,10 @@ export const DemandScreen: React.FC<DemandScreenProps> = ({ onShowToast }) => {
                 </div>
               ) : (() => {
                 const d = activeHistoryDemand;
-                const canReceive = isCounter && d.status === 'Dispatched';
+                const canReceive =
+                  d.status === 'Dispatched' &&
+                  ((isCounter && d.fromLocationId === activeCounterId) ||
+                    (isManager && d.fromLocationId === 'main-store'));
 
                 return (
                   <>
@@ -1220,7 +1260,10 @@ export const DemandScreen: React.FC<DemandScreenProps> = ({ onShowToast }) => {
             <aside className="demand-status-sidebar">
               {activeHistoryDemand && (() => {
                 const d = activeHistoryDemand;
-                const canReceive = isCounter && d.status === 'Dispatched';
+                const canReceive =
+                  d.status === 'Dispatched' &&
+                  ((isCounter && d.fromLocationId === activeCounterId) ||
+                    (isManager && d.fromLocationId === 'main-store'));
                 const totalAmt = d.lines.reduce((sum, l) => {
                   const ing = ingredients.find((i) => i.id === l.ingredientId);
                   const dispQty = l.dispatchedQty ?? l.approvedQty ?? 0;

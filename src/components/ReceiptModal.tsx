@@ -75,17 +75,22 @@ export const ReceiptModal: React.FC<ReceiptModalProps> = ({
           <div className="receipt-center">
             <div className="receipt-title">{appSettings.cartName}</div>
             <div>{appSettings.address}</div>
-            <div>GSTIN: {appSettings.gstin}</div>
-            <div>FSSAI: {appSettings.fssai}</div>
+            <div>
+              GSTIN: {appSettings.gstin} • FSSAI: {appSettings.fssai}
+            </div>
           </div>
 
           <div className="receipt-divider" />
 
           <div className="receipt-meta">
-            <div>Bill: {bill.billNo}</div>
-            <div>{formatDateTime(bill.createdAt)}</div>
-            <div>Cashier: {bill.cashierRole}</div>
-            <div>Customer: {bill.customerName?.trim() || 'Guest'}</div>
+            <div style={{ display: 'flex', justifyContent: 'space-between', gap: 8 }}>
+              <span>Bill: {bill.billNo}</span>
+              <span>{formatDateTime(bill.createdAt)}</span>
+            </div>
+            <div style={{ display: 'flex', justifyContent: 'space-between', gap: 8 }}>
+              <span>Cashier: {bill.cashierRole}</span>
+              <span>Customer: {bill.customerName?.trim() || 'Guest'}</span>
+            </div>
             {bill.customerPhone && bill.customerPhone.replace(/\D/g, '').length >= 10 && bill.customerPhone.replace(/\D/g, '') !== '9800000000' && (
               <div>Mobile: {bill.customerPhone}</div>
             )}
@@ -102,7 +107,7 @@ export const ReceiptModal: React.FC<ReceiptModalProps> = ({
               <tr>
                 <th align="left">#</th>
                 <th align="left">Item</th>
-                <th align="right">Qty</th>
+                <th align="left">Qty</th>
                 <th align="right">Amt</th>
               </tr>
             </thead>
@@ -112,7 +117,7 @@ export const ReceiptModal: React.FC<ReceiptModalProps> = ({
                   <tr>
                     <td>{idx + 1}</td>
                     <td>{item.name}</td>
-                    <td align="right">{item.qty}</td>
+                    <td align="left">{item.qty}</td>
                     <td align="right">{item.lineTotal.toFixed(2)}</td>
                   </tr>
                   {item.modifiers.map((m) => (

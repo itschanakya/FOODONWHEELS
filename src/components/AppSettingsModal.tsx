@@ -533,7 +533,7 @@ export const AppSettingsScreen: React.FC<AppSettingsScreenProps> = ({
                 <div>
                   <h3 style={{ margin: 0 }}>Staff Users &amp; Roles</h3>
                   <p className="muted" style={{ margin: '4px 0 0' }}>
-                    Edit User IDs, Passwords, Roles, and Counter assignments. Changes save directly to SQLite.
+                    Edit User IDs, Numeric PINs, Roles, and Counter assignments. Changes save directly to SQLite.
                   </p>
                 </div>
                 <div className="row-actions">
@@ -589,7 +589,7 @@ export const AppSettingsScreen: React.FC<AppSettingsScreenProps> = ({
                     <th>Display Name</th>
                     <th>Role</th>
                     <th>Assigned Counter</th>
-                    <th>Password</th>
+                    <th>Numeric PIN</th>
                     <th align="right">Remove</th>
                   </tr>
                 </thead>
@@ -679,12 +679,15 @@ export const AppSettingsScreen: React.FC<AppSettingsScreenProps> = ({
                         <div className="row-actions">
                           <input
                             type={showPasswords[idx] ? 'text' : 'password'}
+                            inputMode="numeric"
+                            pattern="[0-9]*"
+                            placeholder="Numeric PIN"
                             className="input input-sm"
                             style={{ width: 110 }}
                             value={u.password}
                             onChange={(e) => {
                               setUsersDirty(true);
-                              const val = e.target.value;
+                              const val = e.target.value.replace(/\D/g, '');
                               setEditableUsers((prev) =>
                                 prev.map((x, i) => (i === idx ? { ...x, password: val } : x))
                               );

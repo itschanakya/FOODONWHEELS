@@ -1,20 +1,89 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import QRCode from 'qrcode';
-import { CheckCircle2, QrCode, ShoppingBag } from 'lucide-react';
+import {
+  Banknote,
+  CheckCircle2,
+  CreditCard,
+  Phone,
+  QrCode,
+  Receipt,
+  ShoppingBag,
+  Sparkles,
+  Split,
+  User,
+  Utensils,
+} from 'lucide-react';
 import { BrandLogo } from './BrandLogo';
-import { formatCurrency } from '../utils/inventory';
+import { SEED_MENU_ITEMS } from '../data/seed';
+import type { MenuItem } from '../types';
+import { formatCurrency, formatDateTime } from '../utils/inventory';
+
+export interface CustomerDisplayItem {
+  name: string;
+  qty: number;
+  lineTotal: number;
+  unitPrice?: number;
+  image?: string;
+  isVeg?: boolean;
+  gstRate?: number;
+  modifiers?: { id: string; name: string; price: number }[];
+  note?: string;
+}
 
 export interface CustomerDisplayPayload {
-  type: 'cart' | 'upi_qr' | 'paid';
+  type:
+    | 'cart'
+    | 'upi_qr'
+    | 'cash_payment'
+    | 'card_payment'
+    | 'split_payment'
+    | 'paid';
   storeName: string;
+  storeAddress?: string;
+  gstin?: string;
+  fssai?: string;
   upiId: string;
   payeeName: string;
   grandTotal: number;
-  items: { name: string; qty: number; lineTotal: number }[];
+  cashTendered?: number;
+  changeDue?: number;
+  splitCashAmount?: number;
+  splitBalanceMode?: 'UPI' | 'Card';
+  splitBalanceAmount?: number;
+  subtotal?: number;
+  discountPct?: number;
+  discountAmount?: number;
+  taxAmount?: number;
+  cgstAmount?: number;
+  sgstAmount?: number;
+  pointsRedeemed?: number;
+  pointsEarned?: number;
+  cashierRole?: string;
+  createdAt?: string;
+  payments?: { mode: string; amount: number }[];
+  customerName?: string;
+  customerPhone?: string;
+  orderType?: string;
+  items: CustomerDisplayItem[];
   billNo?: string;
 }
 
 const STORAGE_KEY = 'fow_customer_display_state';
+
+function loadIdleMenuItems(): MenuItem[] {
+  try {
+    const raw = localStorage.getItem('fow_pos_state');
+    if (raw) {
+      const parsed = JSON.parse(raw) as { menuItems?: MenuItem[] };
+      if (Array.isArray(parsed.menuItems) && parsed.menuItems.length > 0) {
+        return parsed.menuItems.filter((m) => m.status === 'Live');
+      }
+    }
+  } catch {
+    // ignore
+  }
+  return SEED_MENU_ITEMS.filter((m) => m.status === 'Live');
+}
 
 export const CustomerDisplayScreen: React.FC = () => {
   const [payload, setPayload] = useState<CustomerDisplayPayload>(() => {
@@ -61,7 +130,13 @@ export const CustomerDisplayScreen: React.FC = () => {
   }, []);
 
   useEffect(() => {
-    if (payload.type !== 'upi_qr' || !(payload.grandTotal > 0)) {
+    const qrAmount =
+      payload.type === 'upi_qr'
+        ? payload.grandTotal
+        : payload.type === 'split_payment' && payload.splitBalanceMode === 'UPI'
+          ? payload.splitBalanceAmount ?? 0
+          : 0;
+    if (!(qrAmount > 0)) {
       setQrDataUrl('');
       return;
     }
@@ -69,192 +144,1060 @@ export const CustomerDisplayScreen: React.FC = () => {
       payload.upiId
     )}&pn=${encodeURIComponent(
       payload.payeeName
-    )}&am=${payload.grandTotal.toFixed(2)}&cu=INR&tn=${encodeURIComponent(
+    )}&am=${qrAmount.toFixed(2)}&cu=INR&tn=${encodeURIComponent(
       payload.storeName || 'Food on Wheels POS'
     )}`;
-    QRCode.toDataURL(upiUri, { width: 320, margin: 1 })
+    QRCode.toDataURL(upiUri, { width: 280, margin: 1 })
       .then((url) => setQrDataUrl(url))
       .catch(() => setQrDataUrl(''));
   }, [payload]);
 
-  return (
+  const idleMenu = useMemo(() => loadIdleMenuItems(), []);
+
+  const hasCustomer = Boolean(
+    (payload.customerName && payload.customerName.trim()) ||
+      (payload.customerPhone && payload.customerPhone.trim())
+  );
+
+  const statusBadge =
+    payload.type === 'paid'
+      ? { label: 'Payment Confirmed', bg: 'rgba(16, 185, 129, 0.2)', color: '#6ee7b7' }
+      : payload.type === 'upi_qr'
+        ? { label: 'Awaiting UPI', bg: 'rgba(56, 189, 248, 0.2)', color: '#7dd3fc' }
+        : payload.type === 'cash_payment'
+          ? { label: 'Cash Payment', bg: 'rgba(16, 185, 129, 0.2)', color: '#6ee7b7' }
+          : payload.type === 'card_payment'
+            ? { label: 'Card Payment', bg: 'rgba(59, 130, 246, 0.2)', color: '#93c5fd' }
+            : payload.type === 'split_payment'
+              ? { label: 'Split Payment', bg: 'rgba(168, 85, 247, 0.2)', color: '#d8b4fe' }
+              : payload.items.length > 0
+                ? { label: 'Live Order', bg: 'rgba(251, 191, 36, 0.2)', color: '#fde68a' }
+                : { label: 'Ready', bg: 'rgba(148, 163, 184, 0.2)', color: '#cbd5e1' };
+
+  const renderItemsList = (twoCol = false, fillHeight = false) => (
     <div
       style={{
-        minHeight: '100vh',
-        background: 'linear-gradient(160deg, #ecfdf5 0%, #f8fafc 55%, #eff6ff 100%)',
-        display: 'flex',
-        flexDirection: 'column',
-        alignItems: 'center',
-        justifyContent: 'center',
-        padding: 24,
-        color: '#0f172a',
-      }}
-    >
-      <div
-        style={{
-          width: 'min(540px, 100%)',
-          background: '#ffffff',
-          borderRadius: 24,
-          border: '1px solid #e2e8f0',
-          boxShadow: '0 20px 50px rgba(15, 23, 42, 0.1)',
-          padding: 28,
-          display: 'flex',
-          flexDirection: 'column',
-          alignItems: 'center',
-          gap: 18,
-          textAlign: 'center',
-        }}
-      >
-        <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
-          <BrandLogo height={44} withTagline={false} />
-          <div style={{ textAlign: 'left' }}>
-            <div style={{ fontSize: 20, fontWeight: 800 }}>
-              {payload.storeName || 'Food on Wheels'}
-            </div>
-            <div style={{ fontSize: 12.5, color: '#64748b' }}>
-              Customer Display
-            </div>
-          </div>
-        </div>
-
-        {payload.type === 'upi_qr' && payload.grandTotal > 0 ? (
-          <div
-            style={{
-              width: '100%',
+        width: '100%',
+        ...(fillHeight
+          ? {
+              height: '100%',
+              minHeight: 0,
               display: 'flex',
               flexDirection: 'column',
-              alignItems: 'center',
-              gap: 14,
-              paddingTop: 6,
-            }}
-          >
-            <div
+              background: '#f8fafc',
+              border: '1px solid #e2e8f0',
+              borderRadius: 14,
+              padding: '10px 12px',
+              boxSizing: 'border-box',
+            }
+          : {}),
+      }}
+    >
+      {fillHeight && (
+        <div
+          style={{
+            display: 'flex',
+            justifyContent: 'space-between',
+            alignItems: 'center',
+            paddingBottom: 7,
+            marginBottom: 7,
+            borderBottom: '1px solid #e2e8f0',
+            flexShrink: 0,
+          }}
+        >
+          <span style={{ fontSize: 12, fontWeight: 800, color: '#0f172a' }}>
+            Order Summary ({payload.items.reduce((s, i) => s + i.qty, 0)} items)
+          </span>
+          {payload.orderType && (
+            <span
               style={{
-                display: 'inline-flex',
-                alignItems: 'center',
-                gap: 6,
-                background: '#ecfdf5',
-                color: '#059669',
-                border: '1px solid #a7f3d0',
-                padding: '6px 14px',
+                background: '#dbeafe',
+                color: '#1d4ed8',
+                padding: '2px 8px',
                 borderRadius: 999,
-                fontSize: 13,
+                fontSize: 10,
                 fontWeight: 700,
               }}
             >
-              <QrCode size={16} />
-              <span>Scan &amp; Pay via GPay / PhonePe / UPI</span>
-            </div>
-
-            <div
-              style={{
-                fontSize: 40,
-                fontWeight: 900,
-                color: '#059669',
-                lineHeight: 1.1,
-              }}
-            >
-              {formatCurrency(payload.grandTotal)}
-            </div>
-
-            {qrDataUrl && (
-              <div
-                style={{
-                  padding: 14,
-                  background: '#ffffff',
-                  borderRadius: 18,
-                  border: '2px solid #10b981',
-                  boxShadow: '0 8px 24px rgba(16, 185, 129, 0.14)',
-                }}
-              >
-                <img
-                  src={qrDataUrl}
-                  alt="UPI Payment QR Code"
-                  style={{ width: 280, height: 280, display: 'block' }}
-                />
-              </div>
-            )}
-
-            <div style={{ fontSize: 13, color: '#475569' }}>
-              Payee: <strong>{payload.payeeName}</strong> • UPI ID:{' '}
-              <code>{payload.upiId}</code>
-            </div>
-          </div>
-        ) : payload.type === 'paid' ? (
+              {payload.orderType}
+            </span>
+          )}
+        </div>
+      )}
+      <div
+        style={{
+          display: 'grid',
+          gridTemplateColumns:
+            twoCol && payload.items.length > 4
+              ? 'repeat(auto-fit, minmax(210px, 1fr))'
+              : '1fr',
+          gap: 5,
+          ...(fillHeight
+            ? { flex: 1, minHeight: 0, overflowY: 'auto' as const, alignContent: 'start' }
+            : {}),
+          paddingRight: 2,
+        }}
+      >
+        {payload.items.map((it, idx) => (
           <div
+            key={idx}
             style={{
-              padding: '28px 16px',
               display: 'flex',
-              flexDirection: 'column',
               alignItems: 'center',
-              gap: 10,
+              justifyContent: 'space-between',
+              gap: 6,
+              padding: '5px 8px',
+              background: fillHeight ? '#ffffff' : '#f8fafc',
+              border: '1px solid #e2e8f0',
+              borderRadius: 8,
+              minWidth: 0,
             }}
           >
-            <CheckCircle2 size={64} color="#059669" />
-            <div style={{ fontSize: 24, fontWeight: 800, color: '#059669' }}>
-              Payment Received!
-            </div>
-            <div style={{ fontSize: 15, color: '#475569' }}>
-              Thank you for ordering at {payload.storeName || 'Food on Wheels'}
-              {payload.billNo ? ` • Bill ${payload.billNo}` : ''}
-            </div>
-          </div>
-        ) : payload.items.length > 0 ? (
-          <div style={{ width: '100%', textAlign: 'left' }}>
-            <div
-              style={{
-                display: 'flex',
-                justifyContent: 'space-between',
-                alignItems: 'baseline',
-                paddingBottom: 10,
-                borderBottom: '1px solid #e2e8f0',
-                marginBottom: 10,
-              }}
-            >
-              <span style={{ fontWeight: 700, fontSize: 15 }}>Your Order</span>
-              <span style={{ fontSize: 28, fontWeight: 900, color: '#059669' }}>
-                {formatCurrency(payload.grandTotal)}
-              </span>
-            </div>
-            <div
-              style={{
-                display: 'flex',
-                flexDirection: 'column',
-                gap: 8,
-                maxHeight: 340,
-                overflowY: 'auto',
-              }}
-            >
-              {payload.items.map((it, idx) => (
-                <div
-                  key={idx}
+            <div style={{ display: 'flex', alignItems: 'center', gap: 6, minWidth: 0 }}>
+              {it.image ? (
+                <img
+                  src={it.image}
+                  alt={it.name}
                   style={{
-                    display: 'flex',
-                    justifyContent: 'space-between',
-                    fontSize: 15,
-                    padding: '4px 0',
-                    borderBottom: '1px dashed #f1f5f9',
+                    width: 28,
+                    height: 28,
+                    borderRadius: 7,
+                    objectFit: 'cover',
+                    flexShrink: 0,
+                    border: '1px solid rgba(255,255,255,0.9)',
+                    boxShadow: '0 4px 10px rgba(15, 23, 42, 0.22)',
+                  }}
+                />
+              ) : (
+                <div
+                  style={{
+                    width: 26,
+                    height: 26,
+                    borderRadius: 6,
+                    background: '#e2e8f0',
+                    display: 'grid',
+                    placeItems: 'center',
+                    color: '#64748b',
+                    flexShrink: 0,
                   }}
                 >
-                  <span>
-                    <strong>{it.qty}×</strong> {it.name}
-                  </span>
-                  <strong>{formatCurrency(it.lineTotal)}</strong>
+                  <Utensils size={12} />
                 </div>
-              ))}
+              )}
+              <div style={{ textAlign: 'left', minWidth: 0 }}>
+                <div
+                  style={{
+                    display: 'flex',
+                    alignItems: 'center',
+                    gap: 4,
+                    fontWeight: 700,
+                    fontSize: 11.5,
+                    color: '#0f172a',
+                  }}
+                >
+                  {typeof it.isVeg === 'boolean' && (
+                    <span
+                      className={`fssai-mark ${it.isVeg ? 'veg' : 'nonveg'}`}
+                      style={{ transform: 'scale(0.75)', marginTop: 0 }}
+                    />
+                  )}
+                  <span
+                    style={{
+                      overflow: 'hidden',
+                      textOverflow: 'ellipsis',
+                      whiteSpace: 'nowrap',
+                    }}
+                  >
+                    {it.name}
+                  </span>
+                </div>
+                <div style={{ fontSize: 10, color: '#64748b', lineHeight: 1.2 }}>
+                  Qty: <strong>{it.qty}</strong>
+                  {typeof it.unitPrice === 'number'
+                    ? ` × ${formatCurrency(it.unitPrice)}`
+                    : ''}
+                </div>
+              </div>
+            </div>
+            <div
+              style={{
+                fontWeight: 800,
+                fontSize: 12,
+                color: '#0f172a',
+                fontVariantNumeric: 'tabular-nums',
+                flexShrink: 0,
+              }}
+            >
+              {formatCurrency(it.lineTotal)}
             </div>
           </div>
-        ) : (
-          <div style={{ padding: '32px 12px', color: '#64748b' }}>
-            <ShoppingBag size={46} style={{ opacity: 0.35, marginBottom: 10 }} />
-            <div style={{ fontSize: 18, fontWeight: 700, color: '#0f172a' }}>
-              Welcome to {payload.storeName || 'Food on Wheels'}!
-            </div>
-            <div style={{ fontSize: 13.5, marginTop: 4 }}>
-              Your order &amp; UPI QR will appear here.
-            </div>
+        ))}
+      </div>
+
+      <div
+        style={{
+          marginTop: 8,
+          paddingTop: 6,
+          borderTop: '1px dashed #cbd5e1',
+          display: 'flex',
+          flexDirection: 'column',
+          gap: 2,
+          fontSize: 11,
+          color: '#475569',
+          flexShrink: 0,
+        }}
+      >
+        {typeof payload.subtotal === 'number' && (
+          <div style={{ display: 'flex', justifyContent: 'space-between' }}>
+            <span>Subtotal</span>
+            <span>{formatCurrency(payload.subtotal)}</span>
           </div>
         )}
+        {typeof payload.discountAmount === 'number' && payload.discountAmount > 0 && (
+          <div style={{ display: 'flex', justifyContent: 'space-between', color: '#059669' }}>
+            <span>Discount</span>
+            <span>-{formatCurrency(payload.discountAmount)}</span>
+          </div>
+        )}
+        {typeof payload.taxAmount === 'number' && payload.taxAmount > 0 && (
+          <div style={{ display: 'flex', justifyContent: 'space-between' }}>
+            <span>GST</span>
+            <span>{formatCurrency(payload.taxAmount)}</span>
+          </div>
+        )}
+        <div
+          style={{
+            display: 'flex',
+            justifyContent: 'space-between',
+            alignItems: 'baseline',
+            marginTop: 2,
+            paddingTop: 4,
+            borderTop: '1px solid #e2e8f0',
+            color: '#0f172a',
+          }}
+        >
+          <span style={{ fontWeight: 800, fontSize: 12.5 }}>Total Payable</span>
+          <span style={{ fontSize: 18, fontWeight: 900, color: '#059669' }}>
+            {formatCurrency(payload.grandTotal)}
+          </span>
+        </div>
+      </div>
+    </div>
+  );
+
+  return (
+    <div
+      style={{
+        minHeight: '100dvh',
+        background:
+          'radial-gradient(circle at 15% 15%, rgba(16, 185, 129, 0.32), transparent 42%), radial-gradient(circle at 85% 20%, rgba(59, 130, 246, 0.35), transparent 45%), radial-gradient(circle at 50% 90%, rgba(245, 158, 11, 0.22), transparent 48%), linear-gradient(155deg, #090d16 0%, #111827 52%, #0f172a 100%)',
+        display: 'flex',
+        alignItems: 'center',
+        justifyContent: 'center',
+        padding: 8,
+        boxSizing: 'border-box',
+        color: '#0f172a',
+      }}
+    >
+      {/* Square-optimized 2nd screen container */}
+      <div
+        style={{
+          width: 'min(97vw, 680px)',
+          height: 'calc(100dvh - 16px)',
+          maxHeight: 720,
+          background: '#ffffff',
+          borderRadius: 16,
+          overflow: 'hidden',
+          display: 'flex',
+          flexDirection: 'column',
+          boxShadow: '0 24px 55px rgba(0, 0, 0, 0.4)',
+          border: '1px solid rgba(255, 255, 255, 0.16)',
+        }}
+      >
+        {/* Compact Dark Brand Header */}
+        <div
+          style={{
+            background: 'linear-gradient(135deg, #0f172a 0%, #1e293b 100%)',
+            color: '#ffffff',
+            padding: '9px 14px',
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'space-between',
+            flexWrap: 'wrap',
+            gap: 8,
+            flexShrink: 0,
+          }}
+        >
+          <div style={{ display: 'flex', alignItems: 'center', gap: 9 }}>
+            <BrandLogo height={28} withTagline={false} />
+            <div style={{ textAlign: 'left' }}>
+              <div style={{ fontSize: 14, fontWeight: 800, lineHeight: 1.15 }}>
+                {payload.storeName || 'Food on Wheels'}
+              </div>
+              <div style={{ fontSize: 10.5, color: '#94a3b8' }}>
+                Customer Billing Display
+              </div>
+            </div>
+          </div>
+          <span
+            style={{
+              background: statusBadge.bg,
+              color: statusBadge.color,
+              padding: '3px 9px',
+              borderRadius: 999,
+              fontSize: 10.5,
+              fontWeight: 700,
+              whiteSpace: 'nowrap',
+            }}
+          >
+            {statusBadge.label}
+          </span>
+        </div>
+
+        {/* Compact Customer Info Strip (only when customer details exist) */}
+        {hasCustomer && (
+          <div
+            style={{
+              background: '#f1f5f9',
+              borderBottom: '1px solid #e2e8f0',
+              padding: '6px 14px',
+              display: 'flex',
+              flexWrap: 'wrap',
+              alignItems: 'center',
+              justifyContent: 'space-between',
+              gap: 8,
+              fontSize: 11.5,
+              flexShrink: 0,
+            }}
+          >
+            <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 10 }}>
+              {payload.customerName && (
+                <span style={{ display: 'inline-flex', alignItems: 'center', gap: 4, fontWeight: 700 }}>
+                  <User size={12} color="#2563eb" />
+                  {payload.customerName}
+                </span>
+              )}
+              {payload.customerPhone && (
+                <span style={{ display: 'inline-flex', alignItems: 'center', gap: 4, color: '#334155', fontWeight: 600 }}>
+                  <Phone size={11} color="#059669" />
+                  {payload.customerPhone}
+                </span>
+              )}
+            </div>
+            {payload.orderType && (
+              <span
+                style={{
+                  background: '#dbeafe',
+                  color: '#1d4ed8',
+                  padding: '2px 8px',
+                  borderRadius: 999,
+                  fontSize: 10.5,
+                  fontWeight: 700,
+                }}
+              >
+                {payload.orderType}
+              </span>
+            )}
+          </div>
+        )}
+
+        {/* Main Body */}
+        <div
+          style={{
+            padding: '12px 14px',
+            background:
+              'radial-gradient(circle at 12% 10%, rgba(219, 234, 254, 0.55), transparent 40%), radial-gradient(circle at 88% 85%, rgba(209, 250, 229, 0.55), transparent 42%), linear-gradient(180deg, #ffffff 0%, #f8fafc 100%)',
+            display: 'flex',
+            flexDirection: 'column',
+            alignItems: 'center',
+            gap: 10,
+            textAlign: 'center',
+            flex: 1,
+            minHeight: 0,
+            overflowY: 'auto',
+          }}
+        >
+          {payload.type === 'upi_qr' && payload.grandTotal > 0 ? (
+            <div
+              style={{
+                width: '100%',
+                flex: 1,
+                minHeight: 0,
+                display: 'grid',
+                gridTemplateColumns:
+                  payload.items.length > 0 ? 'minmax(0, 0.92fr) minmax(0, 1.08fr)' : '1fr',
+                gap: 12,
+                alignItems: 'stretch',
+              }}
+            >
+              <div
+                style={{
+                  background: 'linear-gradient(160deg, #ecfdf5 0%, #f8fafc 100%)',
+                  border: '1px solid #d1fae5',
+                  borderRadius: 14,
+                  padding: 14,
+                  display: 'flex',
+                  flexDirection: 'column',
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                  gap: 10,
+                }}
+              >
+                <div
+                  style={{
+                    display: 'inline-flex',
+                    alignItems: 'center',
+                    gap: 5,
+                    background: '#ffffff',
+                    color: '#059669',
+                    border: '1px solid #a7f3d0',
+                    padding: '4px 10px',
+                    borderRadius: 999,
+                    fontSize: 11,
+                    fontWeight: 700,
+                  }}
+                >
+                  <QrCode size={13} />
+                  <span>Scan &amp; Pay via UPI</span>
+                </div>
+
+                <div style={{ fontSize: 28, fontWeight: 900, color: '#059669', lineHeight: 1.05 }}>
+                  {formatCurrency(payload.grandTotal)}
+                </div>
+
+                {qrDataUrl && (
+                  <div
+                    style={{
+                      padding: 10,
+                      background: '#ffffff',
+                      borderRadius: 14,
+                      border: '2px solid #10b981',
+                      boxShadow: '0 8px 20px rgba(16, 185, 129, 0.14)',
+                    }}
+                  >
+                    <img
+                      src={qrDataUrl}
+                      alt="UPI Payment QR Code"
+                      style={{
+                        width: 'min(200px, 34vw)',
+                        height: 'min(200px, 34vw)',
+                        display: 'block',
+                      }}
+                    />
+                  </div>
+                )}
+
+                <div style={{ fontSize: 11, color: '#334155' }}>
+                  <strong>{payload.payeeName}</strong> • <code>{payload.upiId}</code>
+                </div>
+                <div style={{ fontSize: 10, color: '#64748b', fontWeight: 600 }}>
+                  GPay • PhonePe • Paytm • BHIM UPI
+                </div>
+              </div>
+
+              {payload.items.length > 0 && renderItemsList(false, true)}
+            </div>
+          ) : payload.type === 'cash_payment' && payload.grandTotal > 0 ? (
+            <div style={{ width: '100%', flex: 1, minHeight: 0, display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 10 }}>
+              <div
+                style={{
+                  display: 'inline-flex',
+                  alignItems: 'center',
+                  gap: 5,
+                  background: '#ecfdf5',
+                  color: '#059669',
+                  border: '1px solid #a7f3d0',
+                  padding: '4px 10px',
+                  borderRadius: 999,
+                  fontSize: 11,
+                  fontWeight: 700,
+                  flexShrink: 0,
+                }}
+              >
+                <Banknote size={13} />
+                <span>Cash Payment at Counter</span>
+              </div>
+
+              <div
+                style={{
+                  width: '100%',
+                  background: '#f8fafc',
+                  border: '1px solid #e2e8f0',
+                  borderRadius: 12,
+                  padding: 10,
+                  display: 'grid',
+                  gridTemplateColumns: 'repeat(3, 1fr)',
+                  gap: 8,
+                  flexShrink: 0,
+                }}
+              >
+                <div style={{ padding: 8, background: '#ffffff', borderRadius: 9, border: '1px solid #e2e8f0' }}>
+                  <div style={{ fontSize: 10.5, color: '#64748b', fontWeight: 600 }}>Payable</div>
+                  <div style={{ fontSize: 18, fontWeight: 900, color: '#0f172a', marginTop: 2 }}>
+                    {formatCurrency(payload.grandTotal)}
+                  </div>
+                </div>
+                <div style={{ padding: 8, background: '#ffffff', borderRadius: 9, border: '1px solid #e2e8f0' }}>
+                  <div style={{ fontSize: 10.5, color: '#64748b', fontWeight: 600 }}>Tendered</div>
+                  <div style={{ fontSize: 18, fontWeight: 900, color: '#2563eb', marginTop: 2 }}>
+                    {formatCurrency(payload.cashTendered ?? payload.grandTotal)}
+                  </div>
+                </div>
+                <div style={{ padding: 8, background: '#ecfdf5', borderRadius: 9, border: '1px solid #a7f3d0' }}>
+                  <div style={{ fontSize: 10.5, color: '#047857', fontWeight: 700 }}>Change</div>
+                  <div style={{ fontSize: 18, fontWeight: 900, color: '#059669', marginTop: 2 }}>
+                    {formatCurrency(payload.changeDue ?? 0)}
+                  </div>
+                </div>
+              </div>
+
+              {payload.items.length > 0 && renderItemsList(true, true)}
+            </div>
+          ) : payload.type === 'card_payment' && payload.grandTotal > 0 ? (
+            <div style={{ width: '100%', flex: 1, minHeight: 0, display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 10 }}>
+              <div
+                style={{
+                  display: 'inline-flex',
+                  alignItems: 'center',
+                  gap: 5,
+                  background: '#eff6ff',
+                  color: '#1d4ed8',
+                  border: '1px solid #bfdbfe',
+                  padding: '4px 10px',
+                  borderRadius: 999,
+                  fontSize: 11,
+                  fontWeight: 700,
+                  flexShrink: 0,
+                }}
+              >
+                <CreditCard size={13} />
+                <span>Card Payment — POS Terminal</span>
+              </div>
+
+              <div
+                style={{
+                  width: '100%',
+                  background: 'linear-gradient(135deg, #eff6ff 0%, #f8fafc 100%)',
+                  border: '1px solid #bfdbfe',
+                  borderRadius: 12,
+                  padding: '12px 14px',
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'space-between',
+                  gap: 12,
+                  textAlign: 'left',
+                  flexShrink: 0,
+                }}
+              >
+                <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+                  <div
+                    style={{
+                      width: 42,
+                      height: 42,
+                      borderRadius: 11,
+                      background: '#2563eb',
+                      color: '#ffffff',
+                      display: 'grid',
+                      placeItems: 'center',
+                      flexShrink: 0,
+                    }}
+                  >
+                    <CreditCard size={20} />
+                  </div>
+                  <div>
+                    <div style={{ fontSize: 13, fontWeight: 800, color: '#1e293b' }}>
+                      Tap, Swipe, or Insert Card
+                    </div>
+                    <div style={{ fontSize: 11, color: '#64748b' }}>
+                      Visa • Mastercard • RuPay • NFC
+                    </div>
+                  </div>
+                </div>
+                <div style={{ fontSize: 22, fontWeight: 900, color: '#1d4ed8' }}>
+                  {formatCurrency(payload.grandTotal)}
+                </div>
+              </div>
+
+              {payload.items.length > 0 && renderItemsList(true, true)}
+            </div>
+          ) : payload.type === 'split_payment' && payload.grandTotal > 0 ? (
+            <div
+              style={{
+                width: '100%',
+                flex: 1,
+                minHeight: 0,
+                display: 'grid',
+                gridTemplateColumns:
+                  payload.items.length > 0 ? 'minmax(0, 0.92fr) minmax(0, 1.08fr)' : '1fr',
+                gap: 12,
+                alignItems: 'stretch',
+              }}
+            >
+              <div
+                style={{
+                  background: 'linear-gradient(160deg, #faf5ff 0%, #f8fafc 100%)',
+                  border: '1px solid #e9d5ff',
+                  borderRadius: 14,
+                  padding: 14,
+                  display: 'flex',
+                  flexDirection: 'column',
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                  gap: 10,
+                }}
+              >
+                <div
+                  style={{
+                    display: 'inline-flex',
+                    alignItems: 'center',
+                    gap: 5,
+                    background: '#ffffff',
+                    color: '#7e22ce',
+                    border: '1px solid #e9d5ff',
+                    padding: '4px 10px',
+                    borderRadius: 999,
+                    fontSize: 11,
+                    fontWeight: 700,
+                  }}
+                >
+                  <Split size={13} />
+                  <span>Split Payment</span>
+                </div>
+
+                <div style={{ width: '100%', display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 6 }}>
+                  <div style={{ padding: 7, background: '#ffffff', borderRadius: 8, border: '1px solid #e2e8f0' }}>
+                    <div style={{ fontSize: 10, color: '#64748b', fontWeight: 600 }}>Part 1 • Cash</div>
+                    <div style={{ fontSize: 15, fontWeight: 900, color: '#0f172a' }}>
+                      {formatCurrency(payload.splitCashAmount ?? 0)}
+                    </div>
+                  </div>
+                  <div style={{ padding: 7, background: '#ecfdf5', borderRadius: 8, border: '1px solid #a7f3d0' }}>
+                    <div style={{ fontSize: 10, color: '#047857', fontWeight: 700 }}>
+                      Part 2 • {payload.splitBalanceMode || 'UPI'}
+                    </div>
+                    <div style={{ fontSize: 15, fontWeight: 900, color: '#059669' }}>
+                      {formatCurrency(payload.splitBalanceAmount ?? 0)}
+                    </div>
+                  </div>
+                </div>
+
+                {payload.splitBalanceMode === 'UPI' && (payload.splitBalanceAmount ?? 0) > 0 && qrDataUrl ? (
+                  <>
+                    <div
+                      style={{
+                        padding: 8,
+                        background: '#ffffff',
+                        borderRadius: 12,
+                        border: '2px solid #10b981',
+                      }}
+                    >
+                      <img
+                        src={qrDataUrl}
+                        alt="Split UPI Payment QR"
+                        style={{
+                          width: 'min(170px, 30vw)',
+                          height: 'min(170px, 30vw)',
+                          display: 'block',
+                        }}
+                      />
+                    </div>
+                    <div style={{ fontSize: 10.5, color: '#475569' }}>
+                      Scan for <strong>{formatCurrency(payload.splitBalanceAmount ?? 0)}</strong>
+                    </div>
+                  </>
+                ) : (
+                  <div
+                    style={{
+                      width: '100%',
+                      padding: '10px',
+                      background: '#eff6ff',
+                      border: '1px solid #bfdbfe',
+                      borderRadius: 9,
+                      fontSize: 12,
+                      fontWeight: 700,
+                      color: '#1d4ed8',
+                    }}
+                  >
+                    Tap / Swipe Card: {formatCurrency(payload.splitBalanceAmount ?? 0)}
+                  </div>
+                )}
+              </div>
+
+              {payload.items.length > 0 && renderItemsList(false, true)}
+            </div>
+          ) : payload.type === 'paid' ? (
+            <div style={{ width: '100%', display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 10 }}>
+              <div
+                style={{
+                  width: '100%',
+                  background: 'linear-gradient(135deg, #ecfdf5 0%, #d1fae5 100%)',
+                  border: '1px solid #6ee7b7',
+                  borderRadius: 12,
+                  padding: '10px 12px',
+                  display: 'flex',
+                  flexDirection: 'column',
+                  alignItems: 'center',
+                  gap: 4,
+                }}
+              >
+                <div
+                  style={{
+                    display: 'inline-flex',
+                    alignItems: 'center',
+                    gap: 6,
+                    fontSize: 'clamp(16px, 2.5vw, 20px)',
+                    fontWeight: 900,
+                    color: '#065f46',
+                  }}
+                >
+                  <CheckCircle2 size={22} color="#059669" />
+                  <Sparkles size={16} color="#059669" />
+                  <span>Congratulations on Your Payment!</span>
+                </div>
+                <div style={{ fontSize: 12, fontWeight: 600, color: '#047857' }}>
+                  Thank you for ordering at {payload.storeName || 'Food on Wheels'}!
+                </div>
+                <div style={{ display: 'flex', flexWrap: 'wrap', justifyContent: 'center', gap: 6, marginTop: 2 }}>
+                  <span
+                    style={{
+                      background: '#ffffff',
+                      color: '#065f46',
+                      border: '1px solid #a7f3d0',
+                      padding: '2px 9px',
+                      borderRadius: 999,
+                      fontSize: 11.5,
+                      fontWeight: 800,
+                    }}
+                  >
+                    Paid: {formatCurrency(payload.grandTotal)}
+                  </span>
+                  {payload.billNo && (
+                    <span
+                      style={{
+                        background: '#ffffff',
+                        color: '#0f172a',
+                        border: '1px solid #cbd5e1',
+                        padding: '2px 9px',
+                        borderRadius: 999,
+                        fontSize: 11.5,
+                        fontWeight: 700,
+                        display: 'inline-flex',
+                        alignItems: 'center',
+                        gap: 4,
+                      }}
+                    >
+                      <Receipt size={11} /> Bill {payload.billNo}
+                    </span>
+                  )}
+                </div>
+              </div>
+
+              {payload.items.length > 0 && (
+                <div style={{ width: '100%' }}>
+                  <div
+                    className="thermal-paper cd-colorful-bill"
+                    style={{
+                      width: '100%',
+                      maxWidth: '100%',
+                      boxSizing: 'border-box',
+                      textAlign: 'left',
+                      margin: '0 auto',
+                      fontSize: 11,
+                      padding: '10px 12px',
+                    }}
+                  >
+                    <div className="receipt-center">
+                      <div className="receipt-title" style={{ fontSize: 13 }}>
+                        {payload.storeName || 'Food on Wheels'}
+                      </div>
+                      {payload.storeAddress && <div>{payload.storeAddress}</div>}
+                      {(payload.gstin || payload.fssai) && (
+                        <div>
+                          {[
+                            payload.gstin ? `GSTIN: ${payload.gstin}` : '',
+                            payload.fssai ? `FSSAI: ${payload.fssai}` : '',
+                          ]
+                            .filter(Boolean)
+                            .join(' • ')}
+                        </div>
+                      )}
+                    </div>
+
+                    <div className="receipt-divider" />
+
+                    <div className="receipt-meta">
+                      <div style={{ display: 'flex', justifyContent: 'space-between', gap: 8 }}>
+                        <span>Bill: {payload.billNo || 'UPI Confirmed'}</span>
+                        <span>{formatDateTime(payload.createdAt || new Date().toISOString())}</span>
+                      </div>
+                      <div style={{ display: 'flex', justifyContent: 'space-between', gap: 8 }}>
+                        <span>{payload.cashierRole ? `Cashier: ${payload.cashierRole}` : ''}</span>
+                        <span>Customer: {payload.customerName?.trim() || 'Guest'}</span>
+                      </div>
+                      {payload.customerPhone &&
+                        payload.customerPhone.replace(/\D/g, '').length >= 10 &&
+                        payload.customerPhone.replace(/\D/g, '') !== '9800000000' && (
+                          <div>Mobile: {payload.customerPhone}</div>
+                        )}
+                    </div>
+
+                    <div className="receipt-divider" />
+
+                    <table className="receipt-table">
+                      <thead>
+                        <tr>
+                          <th align="left">#</th>
+                          <th align="left">Item</th>
+                          <th align="left">Qty</th>
+                          <th align="right">Amt</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {payload.items.map((item, idx) => (
+                          <React.Fragment key={idx}>
+                            <tr>
+                              <td>{idx + 1}</td>
+                              <td>{item.name}</td>
+                              <td align="left">{item.qty}</td>
+                              <td align="right">{item.lineTotal.toFixed(2)}</td>
+                            </tr>
+                            {item.modifiers?.map((m) => (
+                              <tr key={m.id} className="receipt-mod-row">
+                                <td></td>
+                                <td colSpan={2}>+ {m.name}</td>
+                                <td align="right">{(m.price * item.qty).toFixed(2)}</td>
+                              </tr>
+                            ))}
+                            {item.note && (
+                              <tr className="receipt-mod-row">
+                                <td></td>
+                                <td colSpan={3}>Note: {item.note}</td>
+                              </tr>
+                            )}
+                          </React.Fragment>
+                        ))}
+                      </tbody>
+                    </table>
+
+                    <div className="receipt-divider" />
+
+                    <div className="receipt-totals">
+                      <div>
+                        <span>
+                          Items: {payload.items.length} (Qty:{' '}
+                          {payload.items.reduce((s, i) => s + i.qty, 0)})
+                        </span>
+                        <span>
+                          Subtotal{' '}
+                          {(
+                            payload.subtotal ??
+                            payload.items.reduce((s, i) => s + i.lineTotal, 0)
+                          ).toFixed(2)}
+                        </span>
+                      </div>
+                      {(payload.discountAmount ?? 0) > 0 && (
+                        <div>
+                          <span>
+                            Discount
+                            {typeof payload.discountPct === 'number'
+                              ? ` (${payload.discountPct}%)`
+                              : ''}
+                          </span>
+                          <span>-{(payload.discountAmount ?? 0).toFixed(2)}</span>
+                        </div>
+                      )}
+                      {(payload.pointsRedeemed ?? 0) > 0 && (
+                        <div>
+                          <span>Points Redeemed</span>
+                          <span>-{(payload.pointsRedeemed ?? 0).toFixed(2)}</span>
+                        </div>
+                      )}
+                      {(() => {
+                        const sub =
+                          payload.subtotal ??
+                          payload.items.reduce((s, i) => s + i.lineTotal, 0);
+                        const disc = payload.discountAmount ?? 0;
+                        const discountFactor = sub > 0 ? (sub - disc) / sub : 1;
+                        const map = new Map<number, number>();
+                        for (const it of payload.items) {
+                          if (typeof it.gstRate === 'number') {
+                            const taxable = it.lineTotal * discountFactor;
+                            const tax = (taxable * it.gstRate) / 100;
+                            map.set(it.gstRate, (map.get(it.gstRate) ?? 0) + tax);
+                          }
+                        }
+                        if (map.size > 0) {
+                          return Array.from(map.entries())
+                            .sort((a, b) => a[0] - b[0])
+                            .map(([rate, tax]) => (
+                              <React.Fragment key={rate}>
+                                <div>
+                                  <span>CGST ({rate / 2}%)</span>
+                                  <span>{(tax / 2).toFixed(2)}</span>
+                                </div>
+                                <div>
+                                  <span>SGST ({rate / 2}%)</span>
+                                  <span>{(tax / 2).toFixed(2)}</span>
+                                </div>
+                              </React.Fragment>
+                            ));
+                        }
+                        if ((payload.taxAmount ?? 0) > 0) {
+                          const half = (payload.taxAmount ?? 0) / 2;
+                          return (
+                            <>
+                              <div>
+                                <span>CGST</span>
+                                <span>{half.toFixed(2)}</span>
+                              </div>
+                              <div>
+                                <span>SGST</span>
+                                <span>{half.toFixed(2)}</span>
+                              </div>
+                            </>
+                          );
+                        }
+                        return null;
+                      })()}
+                      <div className="receipt-grand">
+                        <span>GRAND TOTAL</span>
+                        <span>{formatCurrency(payload.grandTotal)}</span>
+                      </div>
+                    </div>
+
+                    <div className="receipt-divider" />
+
+                    <div className="receipt-payments">
+                      {(payload.payments && payload.payments.length > 0
+                        ? payload.payments
+                        : [{ mode: 'UPI', amount: payload.grandTotal }]
+                      ).map((p, i) => (
+                        <div key={i}>
+                          <span>Paid ({p.mode})</span>
+                          <span>{formatCurrency(p.amount)}</span>
+                        </div>
+                      ))}
+                    </div>
+
+                    <div className="receipt-divider" />
+                    <div className="receipt-center">
+                      {(payload.pointsEarned ?? 0) > 0 && (
+                        <div>Loyalty Points Earned: +{payload.pointsEarned} pts</div>
+                      )}
+                      <div>Thank you! Visit {payload.storeName || 'Food on Wheels'} again!</div>
+                      <div>Electronically generated bill. Stamp not required.</div>
+                    </div>
+                  </div>
+                </div>
+              )}
+            </div>
+          ) : payload.items.length > 0 ? (
+            <div style={{ width: '100%', flex: 1, minHeight: 0, display: 'flex', flexDirection: 'column' }}>
+              {renderItemsList(true, true)}
+            </div>
+          ) : (
+            <div style={{ width: '100%', flex: 1, minHeight: 0, display: 'flex', flexDirection: 'column', justifyContent: 'space-between', gap: 6 }}>
+              <div style={{ padding: '0 6px', color: '#64748b', flexShrink: 0 }}>
+                <div
+                  style={{
+                    display: 'inline-flex',
+                    alignItems: 'center',
+                    justifyContent: 'center',
+                    gap: 6,
+                    fontSize: 14,
+                    fontWeight: 800,
+                    color: '#0f172a',
+                  }}
+                >
+                  <ShoppingBag size={15} style={{ opacity: 0.45, flexShrink: 0 }} />
+                  <span>Welcome to {payload.storeName || 'Food on Wheels'}!</span>
+                </div>
+                <div style={{ fontSize: 11, marginTop: 1 }}>
+                  Explore our fresh menu — your order &amp; payment details will appear here.
+                </div>
+              </div>
+
+              {idleMenu.length > 0 && (
+                <div
+                  style={{
+                    width: '100%',
+                    flex: 1,
+                    minHeight: 0,
+                    display: 'flex',
+                    flexDirection: 'column',
+                    justifyContent: 'space-evenly',
+                    gap: 6,
+                  }}
+                >
+                  {[0, 1, 2, 3].map((rowIdx) => {
+                    const rowItems = idleMenu.filter((_, i) => i % 4 === rowIdx);
+                    const list = rowItems.length > 0 ? rowItems : idleMenu;
+                    const durations = ['46s', '58s', '52s', '64s'];
+                    return (
+                      <div key={rowIdx} className="site-marquee-wrap" style={{ width: '100%', padding: '2px 0' }}>
+                        <div
+                          className="site-marquee-track menu"
+                          style={{ animationDuration: durations[rowIdx], gap: 10 }}
+                        >
+                          {[...list, ...list].map((item, idx) => (
+                            <div
+                              key={`cd-r${rowIdx}-${idx}-${item.id}`}
+                              className="site-dish-card cd-3d-card"
+                              style={{ cursor: 'default', flex: '0 0 142px', borderRadius: 11 }}
+                            >
+                              <div className="tile-photo-wrap cd-3d-photo-wrap" style={{ height: 60 }}>
+                                {item.image && (
+                                  <img src={item.image} alt={item.name} className="tile-photo" />
+                                )}
+                                {item.tag && (
+                                  <span
+                                    className={`tile-promo-tag ${
+                                      item.tag === "Today's Special" ? 'special' : 'offer'
+                                    }`}
+                                    style={{ fontSize: 7.5, padding: '1px 0', top: 8, right: -36 }}
+                                  >
+                                    {item.tag === "Today's Special"
+                                      ? "Special"
+                                      : item.offerText || 'Offer'}
+                                  </span>
+                                )}
+                              </div>
+                              <div className="tile-body" style={{ textAlign: 'left', padding: '5px 7px', gap: 2 }}>
+                                <div className="tile-title-row" style={{ gap: 4, alignItems: 'center' }}>
+                                  <span
+                                    className={`fssai-mark ${item.isVeg ? 'veg' : 'nonveg'}`}
+                                    style={{ transform: 'scale(0.72)', marginTop: 0 }}
+                                  />
+                                  <div
+                                    className="tile-name"
+                                    style={{
+                                      fontSize: 10.5,
+                                      lineHeight: 1.2,
+                                      overflow: 'hidden',
+                                      textOverflow: 'ellipsis',
+                                      whiteSpace: 'nowrap',
+                                    }}
+                                  >
+                                    {item.name}
+                                  </div>
+                                </div>
+                                <div className="tile-bottom">
+                                  <span className="tile-price" style={{ fontSize: 11 }}>
+                                    {formatCurrency(item.price)}
+                                  </span>
+                                </div>
+                              </div>
+                            </div>
+                          ))}
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
+          )}
+        </div>
       </div>
     </div>
   );

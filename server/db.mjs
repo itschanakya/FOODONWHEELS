@@ -231,9 +231,9 @@ export function seedIfEmpty(force = false) {
     'INSERT OR IGNORE INTO staff_users (user_id, password, role, display_name) VALUES (?, ?, ?, ?)'
   );
   insUser.run('counter', '123', 'Counter', 'Counter Staff');
-  insUser.run('warehouse', 'wh123', 'Warehouse', 'Frozen Warehouse');
+  insUser.run('warehouse', '456', 'Warehouse', 'Frozen Warehouse');
   insUser.run('manager', '1234', 'Manager', 'Cart Manager');
-  insUser.run('admin', 'admin123', 'Admin', 'Owner / Admin');
+  insUser.run('admin', '9999', 'Admin', 'Owner / Admin');
 
   // Ingredients
   const ingredients = [

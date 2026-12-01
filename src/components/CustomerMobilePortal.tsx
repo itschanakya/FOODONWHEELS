@@ -24,6 +24,7 @@ interface CustomerMobilePortalProps {
   onClose?: () => void;
   onOrderPlaced: (orderNo: string, paidSignal: string) => void;
   standalone?: boolean;
+  initialCart?: Record<string, number>;
 }
 
 const ORDER_STEPS: OnlineOrderStatus[] = [
@@ -42,6 +43,7 @@ export const CustomerMobilePortal: React.FC<CustomerMobilePortalProps> = ({
   onClose,
   onOrderPlaced,
   standalone = false,
+  initialCart,
 }) => {
   const {
     menuItems,
@@ -72,8 +74,12 @@ export const CustomerMobilePortal: React.FC<CustomerMobilePortalProps> = ({
   const [search, setSearch] = useState('');
   const [dietFilter, setDietFilter] = useState<'all' | 'veg' | 'nonveg'>('all');
   const [cat, setCat] = useState<string>('All');
-  const [cart, setCart] = useState<Record<string, number>>({});
-  const [view, setView] = useState<'menu' | 'checkout' | 'tracker' | 'register'>('menu');
+  const [cart, setCart] = useState<Record<string, number>>(() =>
+    initialCart ? { ...initialCart } : {}
+  );
+  const [view, setView] = useState<'menu' | 'checkout' | 'tracker' | 'register'>(() =>
+    initialCart && Object.values(initialCart).some((q) => q > 0) ? 'checkout' : 'menu'
+  );
   const [isRegistered, setIsRegistered] = useState<boolean>(Boolean(savedProfile));
   const [justPlacedOrderNo, setJustPlacedOrderNo] = useState<string | null>(null);
 

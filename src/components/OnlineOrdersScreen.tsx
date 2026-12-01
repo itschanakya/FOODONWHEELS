@@ -1,55 +1,22 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import QRCode from 'qrcode';
 import {
   Bell,
   Check,
   ChefHat,
   ChevronDown,
   ChevronRight,
-  Copy,
-  Download,
-  ExternalLink,
   MapPin,
   Plus,
-  QrCode,
   Search,
-  Smartphone,
   Truck,
-  Volume2,
   X,
 } from 'lucide-react';
-import { CustomerMobilePortal } from './CustomerMobilePortal';
 import { usePos } from '../store/PosContext';
 import type { OnlineOrderStatus, OnlineSource } from '../types';
 import { formatCurrency } from '../utils/inventory';
 
 interface OnlineOrdersScreenProps {
   onShowToast: (msg: string) => void;
-}
-
-function playOrderChime() {
-  try {
-    const AudioCtx =
-      window.AudioContext ||
-      (window as unknown as { webkitAudioContext: typeof AudioContext })
-        .webkitAudioContext;
-    const ctx = new AudioCtx();
-    const now = ctx.currentTime;
-    [523.25, 659.25, 783.99].forEach((freq, idx) => {
-      const osc = ctx.createOscillator();
-      const gain = ctx.createGain();
-      osc.type = 'sine';
-      osc.frequency.setValueAtTime(freq, now + idx * 0.12);
-      gain.gain.setValueAtTime(0.18, now + idx * 0.12);
-      gain.gain.exponentialRampToValueAtTime(0.001, now + idx * 0.12 + 0.25);
-      osc.connect(gain);
-      gain.connect(ctx.destination);
-      osc.start(now + idx * 0.12);
-      osc.stop(now + idx * 0.12 + 0.26);
-    });
-  } catch {
-    // ignore audio restrictions
-  }
 }
 
 const NEXT_STAGE: Partial<
@@ -104,144 +71,6 @@ export const OnlineOrdersScreen: React.FC<OnlineOrdersScreenProps> = ({
   const [orderSearch, setOrderSearch] = useState('');
   const [expandedOrderId, setExpandedOrderId] = useState<string | null>(null);
   const [showSimModal, setShowSimModal] = useState(false);
-  const [showMobilePortal, setShowMobilePortal] = useState(false);
-  const [showQrModal, setShowQrModal] = useState(false);
-  const [portalUrl, setPortalUrl] = useState(() =>
-    typeof window !== 'undefined'
-      ? `${window.location.origin}/?portal=1`
-      : 'http://127.0.0.1:5173/?portal=1'
-  );
-  const [qrDataUrl, setQrDataUrl] = useState<string>('');
-
-  useEffect(() => {
-    if (!showQrModal) return;
-    fetch('/api/network-info')
-      .then((r) => r.json())
-      .then((data) => {
-        if (data?.ip && data.ip !== '127.0.0.1') {
-          setPortalUrl(`http://${data.ip}:5173/?portal=1`);
-        }
-      })
-      .catch(() => {});
-  }, [showQrModal]);
-
-  useEffect(() => {
-    if (!showQrModal) return;
-    let cancelled = false;
-
-    const generateBrandedQr = async () => {
-      try {
-        const qrCanvas = document.createElement('canvas');
-        await QRCode.toCanvas(qrCanvas, portalUrl, {
-          width: 320,
-          margin: 2,
-          errorCorrectionLevel: 'H',
-          color: {
-            dark: '#2c100d',
-            light: '#ffffff',
-          },
-        });
-
-        // Build colorful branded poster canvas
-        const out = document.createElement('canvas');
-        out.width = 400;
-        out.height = 490;
-        const ctx = out.getContext('2d');
-        if (!ctx) return;
-
-        // Colorful gradient background
-        const grad = ctx.createLinearGradient(0, 0, 400, 490);
-        grad.addColorStop(0, '#2c100d');
-        grad.addColorStop(0.55, '#7c2d12');
-        grad.addColorStop(1, '#d9822b');
-        ctx.fillStyle = grad;
-        ctx.beginPath();
-        ctx.roundRect(0, 0, 400, 490, 24);
-        ctx.fill();
-
-        // Top header text
-        ctx.fillStyle = '#fde68a';
-        ctx.font = 'bold 13px Inter, sans-serif';
-        ctx.textAlign = 'center';
-        ctx.fillText('SCAN TO ORDER ONLINE', 200, 34);
-
-        const activeCounterLabel = (
-          locations.find((l) => l.id === activeCounterId)?.name || 'Counter A'
-        )
-          .split(' (')[0]
-          .toUpperCase();
-        ctx.fillStyle = '#ffffff';
-        ctx.font = '800 22px Inter, sans-serif';
-        ctx.fillText(`FOOD ON WHEELS • ${activeCounterLabel}`, 200, 62);
-
-        // White QR container card
-        ctx.fillStyle = '#ffffff';
-        ctx.beginPath();
-        ctx.roundRect(36, 80, 328, 328, 18);
-        ctx.fill();
-
-        // Draw QR code inside white card
-        ctx.drawImage(qrCanvas, 40, 84, 320, 320);
-
-        // Draw center white badge for FOW Logo
-        const cx = 200;
-        const cy = 244;
-        ctx.fillStyle = '#ffffff';
-        ctx.beginPath();
-        ctx.roundRect(cx - 44, cy - 30, 88, 60, 12);
-        ctx.fill();
-        ctx.strokeStyle = '#d9822b';
-        ctx.lineWidth = 3;
-        ctx.stroke();
-
-        // Draw crisp FOW SVG logo in center
-        const logoSvg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 180 114">
-          <path d="M72 34 C64 24, 65 14, 74 4 C72 13, 74 21, 79 27 C77 30, 74 32, 72 34 Z" fill="#d9822b"/>
-          <path d="M84 34 C78 26, 79 18, 85 10 C84 18, 86 24, 90 29 C88 31, 86 33, 84 34 Z" fill="#d9822b"/>
-          <path d="M28 90 L28 50 Q28 40 38 40 L84 40 Q94 40 97 50 L108 86 Q110 90 113 86 L121 56 Q123 50 126 56 L134 86 Q137 90 140 84 L152 46 Q155 40 164 40" fill="none" stroke="#2c100d" stroke-width="7.5" stroke-linecap="round" stroke-linejoin="round"/>
-          <line x1="28" y1="64" x2="48" y2="64" stroke="#2c100d" stroke-width="7.5" stroke-linecap="round"/>
-          <circle cx="72" cy="73" r="17.5" fill="none" stroke="#2c100d" stroke-width="7.5"/>
-          <rect x="24" y="101" width="16" height="3" fill="#d9822b"/>
-          <text x="90" y="106" text-anchor="middle" font-size="10.5" font-weight="800" letter-spacing="1.4" fill="#2c100d" font-family="sans-serif">FOOD ON WHEELS</text>
-          <rect x="140" y="101" width="16" height="3" fill="#d9822b"/>
-        </svg>`;
-
-        const img = new Image();
-        const svgBlob = new Blob([logoSvg], { type: 'image/svg+xml;charset=utf-8' });
-        const svgUrl = URL.createObjectURL(svgBlob);
-        await new Promise<void>((resolve) => {
-          img.onload = () => {
-            ctx.drawImage(img, cx - 39, cy - 25, 78, 50);
-            URL.revokeObjectURL(svgUrl);
-            resolve();
-          };
-          img.onerror = () => {
-            URL.revokeObjectURL(svgUrl);
-            resolve();
-          };
-          img.src = svgUrl;
-        });
-
-        // Bottom footer pill
-        ctx.fillStyle = 'rgba(255,255,255,0.18)';
-        ctx.beginPath();
-        ctx.roundRect(36, 424, 328, 42, 999);
-        ctx.fill();
-        ctx.fillStyle = '#ffffff';
-        ctx.font = 'bold 13px Inter, sans-serif';
-        ctx.fillText('PhonePe  •  GPay  •  Paytm  •  Instant Pickup', 200, 450);
-
-        if (!cancelled) setQrDataUrl(out.toDataURL('image/png'));
-      } catch {
-        if (!cancelled) setQrDataUrl('');
-      }
-    };
-
-    generateBrandedQr();
-    return () => {
-      cancelled = true;
-    };
-  }, [showQrModal, portalUrl, activeCounterId, locations]);
 
   // Incoming Online Order Simulator state
   const liveMenu = useMemo(
@@ -403,7 +232,6 @@ export const OnlineOrdersScreen: React.FC<OnlineOrdersScreenProps> = ({
       deliveryAddress: simAddr,
       items: valid,
     });
-    playOrderChime();
     onShowToast(
       `🔔 New ${created.source} order ${created.orderNo} received (${created.paidSignal})`
     );
@@ -1086,28 +914,9 @@ export const OnlineOrdersScreen: React.FC<OnlineOrdersScreenProps> = ({
           </span>
         </div>
         <div className="row-actions">
-          <button
-            className="btn btn-secondary btn-sm"
-            onClick={() => setShowQrModal(true)}
-          >
-            <QrCode size={14} /> Cart QR Code
-          </button>
-          <button
-            className="btn btn-secondary btn-sm"
-            onClick={() => setShowMobilePortal(true)}
-          >
-            <Smartphone size={14} /> Mobile Portal
-          </button>
-          <button
-            className="btn btn-secondary btn-sm"
-            onClick={() => {
-              playOrderChime();
-              onShowToast('Order alert chime tested');
-            }}
-          >
-            <Volume2 size={14} /> Sound
-          </button>
-          {role !== 'Manager' && (
+          {role === 'Manager' ? (
+            <span className="pill pill-slate">Read-Only</span>
+          ) : (
             <button
               className="btn btn-primary btn-sm"
               onClick={() => setShowSimModal(true)}
@@ -1374,87 +1183,6 @@ export const OnlineOrdersScreen: React.FC<OnlineOrdersScreenProps> = ({
               >
                 <Bell size={14} /> Trigger Incoming Order
               </button>
-            </div>
-          </div>
-        </div>
-      )}
-
-      {/* Customer-Facing Online Portal Mobile View */}
-      {showMobilePortal && (
-        <CustomerMobilePortal
-          onClose={() => setShowMobilePortal(false)}
-          onOrderPlaced={(orderNo, paidSignal) => {
-            playOrderChime();
-            onShowToast(`🔔 Website order ${orderNo} received (${paidSignal})!`);
-          }}
-        />
-      )}
-
-      {/* Scannable QR Code Modal for Direct Mobile Portal Access */}
-      {showQrModal && (
-        <div className="modal-backdrop" onClick={() => setShowQrModal(false)}>
-          <div className="modal-card" onClick={(e) => e.stopPropagation()}>
-            <div className="modal-header">
-              <div>
-                <h3>Scan to Order — Customer Mobile Portal</h3>
-                <p className="muted">
-                  Customers scanning this QR go straight to your Mobile Ordering Portal.
-                </p>
-              </div>
-              <button
-                className="icon-btn"
-                onClick={() => setShowQrModal(false)}
-              >
-                <X size={16} />
-              </button>
-            </div>
-
-            <div className="qr-portal-box" style={{ background: 'transparent', border: 'none', padding: 0 }}>
-              {qrDataUrl && (
-                <img
-                  src={qrDataUrl}
-                  alt="Food on Wheels Mobile Portal QR Code"
-                  style={{ width: 290, height: 'auto', borderRadius: 16, boxShadow: '0 12px 30px rgba(0,0,0,0.2)' }}
-                />
-              )}
-            </div>
-
-            <label className="field">
-              <span>Portal URL (edit host/IP if scanning from another phone on Wi-Fi)</span>
-              <input
-                className="input input-sm"
-                value={portalUrl}
-                onChange={(e) => setPortalUrl(e.target.value)}
-              />
-            </label>
-
-            <div className="modal-actions">
-              <button
-                className="btn btn-secondary btn-sm"
-                onClick={() => {
-                  navigator.clipboard?.writeText(portalUrl);
-                  onShowToast('Portal URL copied!');
-                }}
-              >
-                <Copy size={14} /> Copy Link
-              </button>
-              <a
-                href={portalUrl}
-                target="_blank"
-                rel="noopener noreferrer"
-                className="btn btn-secondary btn-sm"
-              >
-                <ExternalLink size={14} /> Open Direct Link
-              </a>
-              {qrDataUrl && (
-                <a
-                  href={qrDataUrl}
-                  download="food-on-wheels-mobile-portal-qr.png"
-                  className="btn btn-primary btn-sm"
-                >
-                  <Download size={14} /> Download QR PNG
-                </a>
-              )}
             </div>
           </div>
         </div>

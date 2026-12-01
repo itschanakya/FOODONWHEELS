@@ -336,14 +336,14 @@ kbd {
 
 .menu-tiles {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(185px, 1fr));
-  gap: 14px;
+  grid-template-columns: repeat(auto-fill, minmax(128px, 1fr));
+  gap: 10px;
 }
 
 .menu-tile {
   background: var(--surface);
   border: 1px solid var(--border);
-  border-radius: 14px;
+  border-radius: 10px;
   padding: 0;
   overflow: hidden;
   text-align: left;
@@ -353,6 +353,48 @@ kbd {
   justify-content: space-between;
   box-shadow: var(--shadow);
   transition: transform 0.12s, border-color 0.15s, box-shadow 0.15s;
+}
+
+.menu-tiles .tile-photo-wrap {
+  height: 74px;
+}
+
+.menu-tiles .tile-body {
+  padding: 8px 9px 9px;
+  gap: 5px;
+}
+
+.menu-tiles .fssai-mark {
+  width: 11px;
+  height: 11px;
+  margin-top: 2px;
+}
+
+.menu-tiles .fssai-mark::after {
+  width: 5px;
+  height: 5px;
+}
+
+.menu-tiles .tile-name {
+  font-size: 12px;
+  line-height: 1.25;
+}
+
+.menu-tiles .tile-price {
+  font-size: 13px;
+}
+
+.menu-tiles .tile-stock {
+  font-size: 10px;
+  padding: 1px 5px;
+}
+
+.menu-tiles .tile-promo-tag {
+  top: 10px;
+  right: -34px;
+  width: 105px;
+  font-size: 8px;
+  padding: 2px 0;
 }
 
 .menu-tile:hover {
@@ -964,10 +1006,10 @@ kbd {
 
 /* Generic Pages */
 .page-container {
-  max-width: 1400px;
+  max-width: 100%;
   width: 100%;
   margin: 0 auto;
-  padding: 20px 16px;
+  padding: 16px 14px;
   display: flex;
   flex-direction: column;
   gap: 16px;
@@ -2954,7 +2996,7 @@ kbd {
 .site-hero {
   background: linear-gradient(135deg, #0f172a 0%, #1e293b 65%, #1d4ed8 140%);
   color: #fff;
-  padding: 44px 20px;
+  padding: 28px 20px;
 }
 
 .site-hero-inner {
@@ -3013,32 +3055,43 @@ kbd {
   gap: 5px;
 }
 
-.site-hero-card {
-  position: relative;
-  border-radius: 18px;
-  overflow: hidden;
+.site-hero-login-card {
+  background: var(--surface);
+  color: var(--text);
+  border: 1px solid var(--border);
+  border-radius: 16px;
+  padding: 18px;
   box-shadow: 0 24px 50px rgba(0, 0, 0, 0.35);
-}
-
-.site-hero-img {
-  width: 100%;
-  height: 290px;
-  object-fit: cover;
-  display: block;
-}
-
-.site-hero-float {
-  position: absolute;
-  bottom: 14px;
-  left: 14px;
-  background: rgba(15, 23, 42, 0.88);
-  backdrop-filter: blur(6px);
-  color: #fff;
-  padding: 10px 14px;
-  border-radius: 10px;
   display: flex;
   flex-direction: column;
-  font-size: 13px;
+  gap: 12px;
+}
+
+.site-hero-login-head {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.site-hero-login-head h3 {
+  margin: 0;
+  font-size: 16px;
+}
+
+.site-hero-login-head p {
+  margin: 2px 0 0;
+  font-size: 12px;
+}
+
+.site-hero-login-card .pos-keypad-btn {
+  height: 52px;
+  font-size: 26px;
+  font-weight: 800;
+}
+
+.site-hero-login-card .pos-keypad-btn.action {
+  font-size: 14px;
+  font-weight: 700;
 }
 
 .site-section {
@@ -3064,6 +3117,44 @@ kbd {
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(220px, 1fr));
   gap: 16px;
+}
+
+@keyframes site-marquee-ltr {
+  0% {
+    transform: translateX(-50%);
+  }
+  100% {
+    transform: translateX(0%);
+  }
+}
+
+.site-marquee-wrap {
+  overflow: hidden;
+  width: 100%;
+  padding: 4px 0 10px;
+}
+
+.site-marquee-track {
+  display: flex;
+  gap: 16px;
+  width: max-content;
+  will-change: transform;
+}
+
+.site-marquee-track.specials {
+  animation: site-marquee-ltr 30s linear infinite;
+}
+
+.site-marquee-track.menu {
+  animation: site-marquee-ltr 75s linear infinite;
+}
+
+.site-marquee-wrap:hover .site-marquee-track {
+  animation-play-state: paused;
+}
+
+.site-marquee-track .site-dish-card {
+  flex: 0 0 220px;
 }
 
 .site-dish-card {
@@ -3114,6 +3205,165 @@ kbd {
   position: relative;
   font-size: 11px;
   color: var(--muted);
+}
+
+.pos-pin-input {
+  font-size: 20px;
+  letter-spacing: 0.28em;
+  font-weight: 800;
+}
+
+.pos-keypad {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 8px;
+}
+
+.pos-keypad-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  height: 54px;
+  border-radius: 10px;
+  border: 1px solid var(--border);
+  background: var(--surface-2);
+  color: var(--text);
+  font-size: 26px;
+  font-weight: 800;
+  cursor: pointer;
+  user-select: none;
+  transition: background 0.12s, border-color 0.12s, transform 0.08s;
+}
+
+.pos-keypad-btn:hover {
+  background: var(--surface);
+  border-color: var(--primary);
+}
+
+.pos-keypad-btn:active {
+  transform: scale(0.97);
+}
+
+.pos-keypad-btn.action {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--muted);
+}
+
+.pos-keypad-btn.action:hover {
+  color: var(--danger);
+  border-color: var(--danger);
+}
+
+/* Colorful Bill (2nd Customer Display Screen Only — Thermal Print stays B&W) */
+.cd-colorful-bill {
+  font-family: inherit;
+  background: linear-gradient(180deg, #ffffff 0%, #f8fafc 100%);
+  border: 1px solid #cbd5e1;
+  border-top: 4px solid #2563eb;
+  border-radius: 12px;
+  color: #0f172a;
+  box-shadow: 0 8px 24px rgba(15, 23, 42, 0.08);
+}
+
+.cd-colorful-bill .receipt-title {
+  color: #1e3a8a;
+  font-weight: 900;
+}
+
+.cd-colorful-bill .receipt-divider {
+  border-top-color: #cbd5e1;
+}
+
+.cd-colorful-bill .receipt-meta {
+  background: #eff6ff;
+  border: 1px solid #bfdbfe;
+  border-radius: 8px;
+  padding: 6px 10px;
+  color: #1e293b;
+}
+
+.cd-colorful-bill .receipt-table thead tr {
+  background: #1e293b;
+  color: #ffffff;
+}
+
+.cd-colorful-bill .receipt-table th {
+  padding: 4px 6px;
+}
+
+.cd-colorful-bill .receipt-table td {
+  padding: 3px 6px;
+  border-bottom: 1px dashed #e2e8f0;
+}
+
+.cd-colorful-bill .receipt-table tbody tr:nth-child(even) {
+  background: #f8fafc;
+}
+
+.cd-colorful-bill .receipt-table tbody td:first-child {
+  color: #2563eb;
+  font-weight: 700;
+}
+
+.cd-colorful-bill .receipt-mod-row td {
+  color: #7c3aed;
+}
+
+.cd-colorful-bill .receipt-grand {
+  background: linear-gradient(135deg, #ecfdf5 0%, #d1fae5 100%);
+  border: 1px solid #6ee7b7;
+  color: #065f46;
+  border-radius: 8px;
+  padding: 5px 8px;
+  margin-top: 4px;
+}
+
+.cd-colorful-bill .receipt-payments {
+  background: #faf5ff;
+  border: 1px solid #e9d5ff;
+  border-radius: 8px;
+  padding: 5px 8px;
+  color: #6b21a8;
+  font-weight: 700;
+}
+
+/* 3D Dish Cards & Rich Background for 2nd Customer Display */
+.cd-3d-card {
+  background: linear-gradient(180deg, #ffffff 0%, #f8fafc 100%);
+  border: 1px solid rgba(255, 255, 255, 0.95);
+  box-shadow:
+    0 10px 20px -6px rgba(15, 23, 42, 0.22),
+    0 4px 8px -2px rgba(37, 99, 235, 0.1),
+    inset 0 1px 0 rgba(255, 255, 255, 0.9);
+  transform: perspective(700px) rotateX(3deg) rotateY(-2deg);
+  transition: transform 0.25s ease, box-shadow 0.25s ease;
+}
+
+.cd-3d-card:hover {
+  transform: perspective(700px) rotateX(0deg) rotateY(0deg) translateY(-3px) scale(1.03);
+  box-shadow:
+    0 16px 28px -6px rgba(15, 23, 42, 0.28),
+    0 6px 12px -2px rgba(16, 185, 129, 0.18);
+}
+
+.cd-3d-photo-wrap {
+  position: relative;
+  overflow: hidden;
+  box-shadow: inset 0 -10px 18px rgba(15, 23, 42, 0.16);
+}
+
+.cd-3d-photo-wrap::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(
+    135deg,
+    rgba(255, 255, 255, 0.34) 0%,
+    rgba(255, 255, 255, 0.05) 40%,
+    rgba(15, 23, 42, 0.18) 100%
+  );
+  pointer-events: none;
 }
 
 .user-badge-pill {
@@ -4451,8 +4701,8 @@ kbd {
 .zoho-nav-tabs {
   display: flex;
   align-items: flex-end;
-  justify-content: space-between;
-  gap: 6px;
+  justify-content: flex-start;
+  gap: 8px;
   flex: 1;
   min-width: 0;
   overflow-x: auto;
@@ -4468,6 +4718,7 @@ kbd {
   align-items: center;
   justify-content: center;
   flex: 1 1 auto;
+  max-width: 190px;
   gap: 7px;
   padding: 9px 12px;
   border: 1px solid transparent;

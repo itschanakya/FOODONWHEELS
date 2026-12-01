@@ -20,12 +20,31 @@ const PosShell: React.FC = () => {
   const [activeTab, setActiveTab] = useState<ScreenTab>('billing');
   const [toast, setToast] = useState<string | null>(null);
   const [showPortalFromLogin, setShowPortalFromLogin] = useState(false);
+  const [portalCart, setPortalCart] = useState<Record<string, number>>({});
 
-  // Manager does not use Billing; default to Online Orders when Manager signs in
+  const updatePortalCart = (menuItemId: string, delta: number) => {
+    setPortalCart((prev) => {
+      const nextQty = (prev[menuItemId] || 0) + delta;
+      if (nextQty <= 0) {
+        const copy = { ...prev };
+        delete copy[menuItemId];
+        return copy;
+      }
+      return { ...prev, [menuItemId]: nextQty };
+    });
+  };
+
+  // Manager does not use Billing; Warehouse only uses Demand, Stock, Inventory
   useEffect(() => {
     if (isAuthenticated && role === 'Manager' && activeTab === 'billing') {
       setActiveTab('online');
-    } else if (isAuthenticated && role === 'Warehouse' && activeTab === 'billing') {
+    } else if (
+      isAuthenticated &&
+      role === 'Warehouse' &&
+      activeTab !== 'demand' &&
+      activeTab !== 'stock' &&
+      activeTab !== 'reports'
+    ) {
       setActiveTab('demand');
     }
   }, [isAuthenticated, role, activeTab]);
@@ -40,9 +59,22 @@ const PosShell: React.FC = () => {
     return () => clearTimeout(t);
   }, [toast]);
 
-  // Global F1-F5 screen shortcuts
+  // Global F1-F7 screen shortcuts
   useEffect(() => {
     const handler = (e: KeyboardEvent) => {
+      if (role === 'Warehouse') {
+        if (e.key === 'F3') {
+          e.preventDefault();
+          setActiveTab('demand');
+        } else if (e.key === 'F4') {
+          e.preventDefault();
+          setActiveTab('stock');
+        } else if (e.key === 'F5') {
+          e.preventDefault();
+          setActiveTab('reports');
+        }
+        return;
+      }
       if (e.key === 'F1') {
         e.preventDefault();
         setActiveTab('billing');
@@ -71,18 +103,24 @@ const PosShell: React.FC = () => {
     };
     window.addEventListener('keydown', handler);
     return () => window.removeEventListener('keydown', handler);
-  }, []);
+  }, [role]);
 
   if (!isAuthenticated) {
     return (
       <>
         <LoginScreen
           onOpenCustomerPortal={() => setShowPortalFromLogin(true)}
+          cartCounts={portalCart}
+          onUpdateCart={updatePortalCart}
         />
         {showPortalFromLogin && (
           <CustomerMobilePortal
+            initialCart={portalCart}
             onClose={() => setShowPortalFromLogin(false)}
-            onOrderPlaced={() => setShowPortalFromLogin(false)}
+            onOrderPlaced={() => {
+              setPortalCart({});
+              setShowPortalFromLogin(false);
+            }}
           />
         )}
       </>

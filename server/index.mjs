@@ -353,11 +353,13 @@ app.post('/api/send-owner-report', (req, res) => {
   res.json({ ok: true, sentAt: ts, recipient: ownerEmail });
 });
 
-// Ensure warehouse user exists on existing DBs
+// Ensure warehouse user exists and migrate legacy non-numeric default passwords to numeric PINs
 try {
   db.prepare(
     'INSERT OR IGNORE INTO staff_users (user_id, password, role, display_name) VALUES (?, ?, ?, ?)'
-  ).run('warehouse', 'wh123', 'Warehouse', 'Frozen Warehouse');
+  ).run('warehouse', '456', 'Warehouse', 'Frozen Warehouse');
+  db.prepare("UPDATE staff_users SET password = '456' WHERE LOWER(user_id) = 'warehouse' AND password = 'wh123'").run();
+  db.prepare("UPDATE staff_users SET password = '9999' WHERE LOWER(user_id) = 'admin' AND password = 'admin123'").run();
 } catch {
   // ignore
 }

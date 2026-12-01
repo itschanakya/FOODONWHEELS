@@ -62,15 +62,21 @@ export const TopBar: React.FC<TopBarProps> = ({ activeTab, setActiveTab }) => {
   };
 
   const activeCounterName =
-    locations.find((l) => l.id === activeCounterId)?.name ?? 'Counter A';
+    role === 'Warehouse'
+      ? 'Frozen Warehouse'
+      : locations.find((l) => l.id === activeCounterId)?.name ?? 'Counter A';
   const trimmedCounterName = activeCounterName.split(' (')[0];
 
+  const scopedLoc = role === 'Warehouse' ? 'warehouse' : undefined;
   const lowStockCount = ingredients.filter(
-    (ing) => getUsableStock(batches, ing.id) <= ing.reorderLevel
+    (ing) => getUsableStock(batches, ing.id, scopedLoc) <= ing.reorderLevel
   ).length;
 
   const expiryAlertCount = batches.filter(
-    (b) => b.qtyRemaining > 0 && getExpiryStatus(b.expiryDate) !== 'ok'
+    (b) =>
+      (!scopedLoc || (b.locationId || 'counter-a') === scopedLoc) &&
+      b.qtyRemaining > 0 &&
+      getExpiryStatus(b.expiryDate) !== 'ok'
   ).length;
 
   const pendingApprovals = menuItems.filter(
@@ -172,7 +178,17 @@ export const TopBar: React.FC<TopBarProps> = ({ activeTab, setActiveTab }) => {
 
         <nav className="zoho-nav-tabs" aria-label="Main navigation">
           {navItems
-            .filter((item) => !(role === 'Manager' && item.id === 'billing'))
+            .filter((item) => {
+              if (role === 'Manager' && item.id === 'billing') return false;
+              if (role === 'Warehouse') {
+                return (
+                  item.id === 'demand' ||
+                  item.id === 'stock' ||
+                  item.id === 'reports'
+                );
+              }
+              return true;
+            })
             .map((item) => (
               <button
                 key={item.id}
