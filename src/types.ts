@@ -230,9 +230,11 @@ export interface ExpenseEntry {
   amount: number;
   purchaseBillNo?: string;
   billImage?: string;
-  paidBy: 'Cash Drawer' | 'Self Paid';
+  paidBy: 'Cash Drawer' | 'Self Paid' | 'Manager Cash';
   note?: string;
   actorRole: Role;
+  editedBy?: string;
+  editedAt?: string;
 }
 
 export type OnlineSource = 'Website' | 'Swiggy' | 'Zomato';
@@ -316,14 +318,22 @@ export interface InterTransferRequest {
 export interface CashDeposit {
   id: string;
   timestamp: string;
+  type?: 'Deposit' | 'Received';
   to: 'Manager' | 'Bank';
+  source?: 'Counter' | 'Manager';
   amount: number;
+  originalAmount?: number;
   note?: string;
   counterId?: string;
   actorRole: Role;
-  status?: 'Pending' | 'Approved';
+  status?: 'Pending' | 'Approved' | 'Rejected';
   approvedAt?: string;
   approvedBy?: Role;
+  rejectedAt?: string;
+  rejectedBy?: Role;
+  rejectReason?: string;
+  editedBy?: string;
+  editedAt?: string;
 }
 
 export interface ShiftState {

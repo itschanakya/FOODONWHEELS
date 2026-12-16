@@ -4,6 +4,7 @@ import type {
   AuditLog,
   Bill,
   CartItem,
+  CashDeposit,
   CustomerProfile,
   DemandLine,
   DemandOrder,
@@ -354,6 +355,16 @@ interface PosContextValue extends PersistedState {
   deleteCounterLocation: (id: string) => void;
   addVendor: (name: string, phone: string, category: string) => void;
   addExpense: (exp: Omit<ExpenseEntry, 'id' | 'timestamp' | 'actorRole'>) => void;
+  editExpense: (
+    expenseId: string,
+    updates: {
+      title: string;
+      amount: number;
+      paidBy: ExpenseEntry['paidBy'];
+      purchaseBillNo?: string;
+    }
+  ) => void;
+  deleteExpense: (expenseId: string) => void;
   approveCounterTransfer: (
     fromLocationId: string,
     toLocationId: string,
@@ -391,8 +402,14 @@ interface PosContextValue extends PersistedState {
   reopenShift: (openingCash: number, handedOverBy?: string, takenOverBy?: string) => void;
   shiftCheckPending: boolean;
   dismissShiftCheckOnLogin: () => void;
-  addCashDeposit: (deposit: { to: 'Manager' | 'Bank'; amount: number; note?: string }) => void;
-  approveCashDeposit: (depositId: string) => void;
+  addCashDeposit: (deposit: { to: 'Manager' | 'Bank'; amount: number; note?: string; source?: 'Counter' | 'Manager'; type?: 'Deposit' | 'Received' }) => void;
+  approveCashDeposit: (depositId: string, receivedAmount?: number) => void;
+  rejectCashDeposit: (depositId: string, reason?: string) => void;
+  editCashDeposit: (
+    depositId: string,
+    updates: { amount: number; to: 'Manager' | 'Bank'; note?: string }
+  ) => void;
+  deleteCashDeposit: (depositId: string) => void;
   updateAppSettings: (settings: AppSettings) => void;
   updateStaffUsers: (users: StaffUser[]) => void;
   resetDemoData: () => void;
@@ -1737,6 +1754,61 @@ export const PosProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     }));
   };
 
+  const editExpense = (
+    expenseId: string,
+    updates: {
+      title: string;
+      amount: number;
+      paidBy: ExpenseEntry['paidBy'];
+      purchaseBillNo?: string;
+    }
+  ) => {
+    if (!updates.title.trim() || !(updates.amount > 0)) return;
+    setState((prev) => {
+      const target = prev.expenses.find((e) => e.id === expenseId);
+      if (!target) return prev;
+      const now = new Date().toISOString();
+      const editor = loggedInDisplayName || prev.loggedInUser || prev.role;
+      return {
+        ...prev,
+        expenses: prev.expenses.map((e) =>
+          e.id === expenseId
+            ? {
+                ...e,
+                title: updates.title.trim(),
+                amount: updates.amount,
+                paidBy: updates.paidBy,
+                purchaseBillNo: updates.purchaseBillNo?.trim() || undefined,
+                editedBy: editor,
+                editedAt: now,
+              }
+            : e
+        ),
+        auditLogs: appendAudit(
+          prev,
+          'Expense Edited',
+          `Edited "${target.title}" ₹${target.amount} → "${updates.title.trim()}" ₹${updates.amount} by ${editor}`
+        ),
+      };
+    });
+  };
+
+  const deleteExpense = (expenseId: string) => {
+    setState((prev) => {
+      const target = prev.expenses.find((e) => e.id === expenseId);
+      if (!target) return prev;
+      return {
+        ...prev,
+        expenses: prev.expenses.filter((e) => e.id !== expenseId),
+        auditLogs: appendAudit(
+          prev,
+          'Expense Deleted',
+          `Deleted expense "${target.title}" ₹${target.amount} by ${loggedInDisplayName || prev.loggedInUser || prev.role}`
+        ),
+      };
+    });
+  };
+
   // Simultaneous charge-off from Source Counter & stock-in to Target Counter
   const approveCounterTransfer = (
     fromLocationId: string,
@@ -2052,18 +2124,29 @@ export const PosProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     to: 'Manager' | 'Bank';
     amount: number;
     note?: string;
+    source?: 'Counter' | 'Manager';
+    type?: 'Deposit' | 'Received';
   }) => {
     if (!(deposit.amount > 0)) return;
+    const source = deposit.source || 'Counter';
+    const txType = deposit.type || 'Deposit';
     setState((prev) => {
-      const entry = {
+      const entry: CashDeposit = {
         id: `dep-${Date.now()}`,
         timestamp: new Date().toISOString(),
+        type: txType,
         to: deposit.to,
+        source,
         amount: deposit.amount,
         note: deposit.note?.trim() || undefined,
-        counterId: prev.activeCounterId,
+        counterId: source === 'Manager' ? undefined : prev.activeCounterId,
         actorRole: prev.role,
-        status: (deposit.to === 'Manager' ? 'Pending' : 'Approved') as 'Pending' | 'Approved',
+        status:
+          txType === 'Received'
+            ? 'Approved'
+            : deposit.to === 'Manager'
+              ? 'Pending'
+              : 'Approved',
       };
       const prevDeposits = prev.shift.deposits || [];
       return {
@@ -2074,32 +2157,143 @@ export const PosProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         },
         auditLogs: appendAudit(
           prev,
-          `Cash Deposit to ${deposit.to}`,
-          `₹${deposit.amount} deposited to ${deposit.to}${entry.note ? ` (${entry.note})` : ''}`
+          txType === 'Received'
+            ? `Cash Received from ${deposit.to}`
+            : `Cash Deposit to ${deposit.to}`,
+          txType === 'Received'
+            ? `₹${deposit.amount} received from ${deposit.to}${entry.note ? ` (${entry.note})` : ''}`
+            : `₹${deposit.amount} deposited to ${deposit.to} (${source})${entry.note ? ` (${entry.note})` : ''}`
         ),
       };
     });
   };
 
-  const approveCashDeposit = (depositId: string) => {
+  const approveCashDeposit = (depositId: string, receivedAmount?: number) => {
     setState((prev) => {
+      if (prev.role !== 'Manager') return prev;
       const target = (prev.shift.deposits || []).find((d) => d.id === depositId);
       if (!target || target.status === 'Approved') return prev;
       const now = new Date().toISOString();
+      const finalAmt =
+        receivedAmount !== undefined && receivedAmount > 0
+          ? receivedAmount
+          : target.amount;
+      const wasEdited = Math.abs(finalAmt - target.amount) > 0.009;
+      const editor = loggedInDisplayName || prev.loggedInUser || prev.role;
       return {
         ...prev,
         shift: {
           ...prev.shift,
           deposits: (prev.shift.deposits || []).map((d) =>
             d.id === depositId
-              ? { ...d, status: 'Approved' as const, approvedAt: now, approvedBy: prev.role }
+              ? {
+                  ...d,
+                  originalAmount: wasEdited
+                    ? d.originalAmount ?? d.amount
+                    : d.originalAmount,
+                  amount: finalAmt,
+                  editedBy: wasEdited ? editor : d.editedBy,
+                  editedAt: wasEdited ? now : d.editedAt,
+                  status: 'Approved' as const,
+                  approvedAt: now,
+                  approvedBy: prev.role,
+                }
               : d
           ),
         },
         auditLogs: appendAudit(
           prev,
           'Cash Deposit Approved',
-          `Approved ₹${target.amount} deposit to ${target.to}${target.note ? ` (${target.note})` : ''}`
+          wasEdited
+            ? `Approved ₹${finalAmt} (sent ₹${target.amount}) deposit to ${target.to} by ${editor}${target.note ? ` (${target.note})` : ''}`
+            : `Approved ₹${finalAmt} deposit to ${target.to}${target.note ? ` (${target.note})` : ''}`
+        ),
+      };
+    });
+  };
+
+  const rejectCashDeposit = (depositId: string, reason?: string) => {
+    setState((prev) => {
+      if (prev.role !== 'Manager') return prev;
+      const target = (prev.shift.deposits || []).find((d) => d.id === depositId);
+      if (!target || target.status !== 'Pending') return prev;
+      const now = new Date().toISOString();
+      const editor = loggedInDisplayName || prev.loggedInUser || prev.role;
+      return {
+        ...prev,
+        shift: {
+          ...prev.shift,
+          deposits: (prev.shift.deposits || []).map((d) =>
+            d.id === depositId
+              ? {
+                  ...d,
+                  status: 'Rejected' as const,
+                  rejectedAt: now,
+                  rejectedBy: prev.role,
+                  rejectReason: reason?.trim() || undefined,
+                }
+              : d
+          ),
+        },
+        auditLogs: appendAudit(
+          prev,
+          'Cash Deposit Rejected',
+          `Rejected ₹${target.amount} deposit to ${target.to} by ${editor}${reason?.trim() ? ` (${reason.trim()})` : ''}`
+        ),
+      };
+    });
+  };
+
+  const editCashDeposit = (
+    depositId: string,
+    updates: { amount: number; to: 'Manager' | 'Bank'; note?: string }
+  ) => {
+    if (!(updates.amount > 0)) return;
+    setState((prev) => {
+      const target = (prev.shift.deposits || []).find((d) => d.id === depositId);
+      if (!target) return prev;
+      const now = new Date().toISOString();
+      const editor = loggedInDisplayName || prev.loggedInUser || prev.role;
+      return {
+        ...prev,
+        shift: {
+          ...prev.shift,
+          deposits: (prev.shift.deposits || []).map((d) =>
+            d.id === depositId
+              ? {
+                  ...d,
+                  amount: updates.amount,
+                  to: updates.to,
+                  note: updates.note?.trim() || undefined,
+                  editedBy: editor,
+                  editedAt: now,
+                }
+              : d
+          ),
+        },
+        auditLogs: appendAudit(
+          prev,
+          'Cash Entry Edited',
+          `Edited ₹${target.amount} → ₹${updates.amount} (${updates.to}) by ${editor}`
+        ),
+      };
+    });
+  };
+
+  const deleteCashDeposit = (depositId: string) => {
+    setState((prev) => {
+      const target = (prev.shift.deposits || []).find((d) => d.id === depositId);
+      if (!target) return prev;
+      return {
+        ...prev,
+        shift: {
+          ...prev.shift,
+          deposits: (prev.shift.deposits || []).filter((d) => d.id !== depositId),
+        },
+        auditLogs: appendAudit(
+          prev,
+          'Cash Entry Deleted',
+          `Deleted ${target.type === 'Received' ? 'Cash Recd' : 'Cash Deposit'} ₹${target.amount} (${target.to}) by ${loggedInDisplayName || prev.loggedInUser || prev.role}`
         ),
       };
     });
@@ -2560,6 +2754,8 @@ export const PosProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         deleteCounterLocation,
         addVendor,
         addExpense,
+        editExpense,
+        deleteExpense,
         approveCounterTransfer,
         requestInterTransfer,
         acceptInterTransfer,
@@ -2575,6 +2771,9 @@ export const PosProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         reopenShift,
         addCashDeposit,
         approveCashDeposit,
+        rejectCashDeposit,
+        editCashDeposit,
+        deleteCashDeposit,
         updateAppSettings,
         updateStaffUsers,
         resetDemoData,

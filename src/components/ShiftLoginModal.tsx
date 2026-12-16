@@ -102,6 +102,21 @@ export const ShiftLoginModal: React.FC<ShiftLoginModalProps> = ({
     return (shift.deposits || [])
       .filter(
         (d) =>
+          d.source !== 'Manager' &&
+          (d.type || 'Deposit') === 'Deposit' &&
+          d.status !== 'Rejected' &&
+          (d.counterId || 'counter-a') === activeCounterId &&
+          new Date(d.timestamp).getTime() >= shiftOpenedMs
+      )
+      .reduce((s, d) => s + d.amount, 0);
+  }, [shift.deposits, activeCounterId, shiftOpenedMs]);
+
+  const shiftCashReceivedTotal = useMemo(() => {
+    return (shift.deposits || [])
+      .filter(
+        (d) =>
+          d.source !== 'Manager' &&
+          d.type === 'Received' &&
           (d.counterId || 'counter-a') === activeCounterId &&
           new Date(d.timestamp).getTime() >= shiftOpenedMs
       )
@@ -109,7 +124,12 @@ export const ShiftLoginModal: React.FC<ShiftLoginModalProps> = ({
   }, [shift.deposits, activeCounterId, shiftOpenedMs]);
 
   const expectedDrawerCash =
-    shift.openingCash + shiftCashSales - shiftDrawerExpenses - shiftDepositsTotal;
+    shift.openingCash +
+    shiftCashSales +
+    shiftCashReceivedTotal -
+    shiftDrawerExpenses -
+    shiftDepositsTotal;
+  const canDepositFromDrawer = expectedDrawerCash > 0.009;
 
   // Show immediately on Counter login, when shift is closed, or when opened by a different counter manager
   const isSameManagerShift =
@@ -148,8 +168,16 @@ export const ShiftLoginModal: React.FC<ShiftLoginModalProps> = ({
 
   const handleDeposit = (e: React.FormEvent) => {
     e.preventDefault();
+    if (!canDepositFromDrawer) {
+      onShowToast('Cash drawer is ₹0.00 — no cash available to deposit.');
+      return;
+    }
     const amt = parseFloat(depositAmount);
     if (!(amt > 0)) return;
+    if (amt > expectedDrawerCash + 0.01) {
+      onShowToast(`Cannot deposit more than drawer balance (${formatCurrency(expectedDrawerCash)}).`);
+      return;
+    }
     addCashDeposit({ to: depositTo, amount: amt, note: depositNote });
     onShowToast(
       `Deposited ${formatCurrency(amt)} to ${depositTo}${
@@ -294,6 +322,12 @@ export const ShiftLoginModal: React.FC<ShiftLoginModalProps> = ({
                     <span>+ Cash Sales (Shift)</span>
                     <strong>{formatCurrency(shiftCashSales)}</strong>
                   </div>
+                  {shiftCashReceivedTotal > 0 && (
+                    <div className="split-stat">
+                      <span>+ Cash Recd (Manager / Bank)</span>
+                      <strong className="text-green">+{formatCurrency(shiftCashReceivedTotal)}</strong>
+                    </div>
+                  )}
                   <div className="split-stat">
                     <span>− Drawer Expenses</span>
                     <strong className="text-red">-{formatCurrency(shiftDrawerExpenses)}</strong>
@@ -310,15 +344,18 @@ export const ShiftLoginModal: React.FC<ShiftLoginModalProps> = ({
                   </div>
                 </div>
 
-                <form onSubmit={handleDeposit} className="stack-xs" style={{ border: '1px dashed var(--border)', padding: '8px 10px', borderRadius: 8 }}>
+                <form onSubmit={handleDeposit} className="stack-xs" style={{ border: '1px dashed var(--border)', padding: '8px 10px', borderRadius: 8, opacity: canDepositFromDrawer ? 1 : 0.65 }}>
                   <div className="muted" style={{ fontSize: 11, fontWeight: 600 }}>
-                    Optional: Deposit Cash before closing
+                    {canDepositFromDrawer
+                      ? 'Optional: Deposit Cash before closing'
+                      : 'Cash drawer is ₹0.00 — deposit disabled'}
                   </div>
                   <div className="grid-2" style={{ gap: 6 }}>
                     <select
                       className="input input-sm"
                       value={depositTo}
                       onChange={(e) => setDepositTo(e.target.value as 'Manager' | 'Bank')}
+                      disabled={!canDepositFromDrawer}
                     >
                       <option value="Manager">Deposit to Manager</option>
                       <option value="Bank">Deposit to Bank</option>
@@ -329,6 +366,7 @@ export const ShiftLoginModal: React.FC<ShiftLoginModalProps> = ({
                       placeholder="Amount (₹)"
                       value={depositAmount}
                       onChange={(e) => setDepositAmount(e.target.value)}
+                      disabled={!canDepositFromDrawer}
                     />
                   </div>
                   <div className="row-actions" style={{ gap: 6 }}>
@@ -337,8 +375,9 @@ export const ShiftLoginModal: React.FC<ShiftLoginModalProps> = ({
                       placeholder="Note (e.g. Shift handover)"
                       value={depositNote}
                       onChange={(e) => setDepositNote(e.target.value)}
+                      disabled={!canDepositFromDrawer}
                     />
-                    <button type="submit" className="btn btn-secondary btn-sm">
+                    <button type="submit" className="btn btn-secondary btn-sm" disabled={!canDepositFromDrawer}>
                       <Plus size={13} /> Deposit
                     </button>
                   </div>

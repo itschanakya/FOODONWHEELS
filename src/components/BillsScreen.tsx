@@ -1,5 +1,6 @@
 import React, { useMemo, useRef, useState } from 'react';
 import {
+  Check,
   ChevronDown,
   ChevronRight,
   ChevronUp,
@@ -8,6 +9,7 @@ import {
   Eye,
   Globe,
   ImagePlus,
+  Pencil,
   Plus,
   Printer,
   RotateCcw,
@@ -30,6 +32,15 @@ type ChannelFilter = 'All' | 'Offline' | 'Online';
 
 const ONLINE_MODES: PaymentMode[] = ['Website', 'Swiggy', 'Zomato'];
 
+function toLocalDateKey(input: string | Date): string {
+  const d = typeof input === 'string' ? new Date(input) : input;
+  if (Number.isNaN(d.getTime())) return '';
+  const y = d.getFullYear();
+  const m = String(d.getMonth() + 1).padStart(2, '0');
+  const day = String(d.getDate()).padStart(2, '0');
+  return `${y}-${m}-${day}`;
+}
+
 export const BillsScreen: React.FC<BillsScreenProps> = ({ onShowToast }) => {
   const {
     role,
@@ -39,12 +50,15 @@ export const BillsScreen: React.FC<BillsScreenProps> = ({ onShowToast }) => {
     locations,
     expenses,
     addExpense,
+    editExpense,
     shift,
     auditLogs,
     closeShift,
     reopenShift,
     addCashDeposit,
     approveCashDeposit,
+    rejectCashDeposit,
+    editCashDeposit,
     menuItems,
     ingredients,
     voidBill,
@@ -52,6 +66,8 @@ export const BillsScreen: React.FC<BillsScreenProps> = ({ onShowToast }) => {
   } = usePos();
   const isCounterRole = role === 'Counter';
   const isManager = role === 'Manager' || role === 'Admin';
+  const isDedicatedManager = role === 'Manager';
+  const isAdmin = role === 'Admin';
 
   const [counterSlicer, setCounterSlicer] = useState<string>('All');
   const [period, setPeriod] = useState<PeriodFilter>('day');
@@ -74,7 +90,9 @@ export const BillsScreen: React.FC<BillsScreenProps> = ({ onShowToast }) => {
   const [expTitle, setExpTitle] = useState('');
   const [expAmount, setExpAmount] = useState('');
   const [expBillNo, setExpBillNo] = useState('');
-  const [expPaidBy, setExpPaidBy] = useState<ExpenseEntry['paidBy']>('Cash Drawer');
+  const [expPaidBy, setExpPaidBy] = useState<ExpenseEntry['paidBy']>(() =>
+    role === 'Manager' || role === 'Admin' ? 'Manager Cash' : 'Cash Drawer'
+  );
   const [expBillImage, setExpBillImage] = useState('');
   const [previewBillImg, setPreviewBillImg] = useState<string | null>(null);
 
@@ -82,18 +100,35 @@ export const BillsScreen: React.FC<BillsScreenProps> = ({ onShowToast }) => {
   const [depositTo, setDepositTo] = useState<'Manager' | 'Bank'>('Manager');
   const [depositAmount, setDepositAmount] = useState('');
   const [depositNote, setDepositNote] = useState('');
+  const [mgrBankAmount, setMgrBankAmount] = useState('');
+  const [mgrBankNote, setMgrBankNote] = useState('');
+  const [recdFrom, setRecdFrom] = useState<'Manager' | 'Bank'>('Manager');
+  const [recdAmount, setRecdAmount] = useState('');
+  const [recdNote, setRecdNote] = useState('');
+  const [editingExpId, setEditingExpId] = useState<string | null>(null);
+  const [editExpTitle, setEditExpTitle] = useState('');
+  const [editExpAmount, setEditExpAmount] = useState('');
+  const [editExpPaidBy, setEditExpPaidBy] = useState<ExpenseEntry['paidBy']>('Cash Drawer');
+  const [editExpBillNo, setEditExpBillNo] = useState('');
+  const [editingDepId, setEditingDepId] = useState<string | null>(null);
+  const [editDepTo, setEditDepTo] = useState<'Manager' | 'Bank'>('Manager');
+  const [editDepAmount, setEditDepAmount] = useState('');
+  const [editDepNote, setEditDepNote] = useState('');
+  const [mgrEditRecdId, setMgrEditRecdId] = useState<string | null>(null);
+  const [mgrEditRecdAmt, setMgrEditRecdAmt] = useState('');
   const [nextOpeningCash, setNextOpeningCash] = useState(
     String(shift.countedCash ?? 2000)
   );
   const [showCashDrawer, setShowCashDrawer] = useState(true);
+  const [showManagerConsole, setShowManagerConsole] = useState(false);
   const cashDrawerRef = useRef<HTMLDivElement | null>(null);
   const shiftInputRef = useRef<HTMLInputElement | null>(null);
 
   // Daily / Monthly Account Statement state
   const [summaryView, setSummaryView] = useState<'bills' | 'statement'>('bills');
   const [stmtPeriodType, setStmtPeriodType] = useState<'daily' | 'monthly'>('daily');
-  const [stmtDate, setStmtDate] = useState(() => new Date().toISOString().slice(0, 10));
-  const [stmtMonth, setStmtMonth] = useState(() => new Date().toISOString().slice(0, 7));
+  const [stmtDate, setStmtDate] = useState(() => toLocalDateKey(new Date()));
+  const [stmtMonth, setStmtMonth] = useState(() => toLocalDateKey(new Date()).slice(0, 7));
   const [stmtFilter, setStmtFilter] = useState<'all' | 'electronic' | 'cash' | 'bank' | 'manager'>('all');
 
   const isOnlineBill = (b: Bill) =>
@@ -215,9 +250,13 @@ export const BillsScreen: React.FC<BillsScreenProps> = ({ onShowToast }) => {
 
     return expenses.filter((e) => {
       const eCounter = e.counterId || 'counter-a';
-      if (isCounterRole && eCounter !== activeCounterId) return false;
-      if (!isCounterRole && allowedCounterIds && !allowedCounterIds.includes(eCounter)) return false;
-      if (!isCounterRole && counterSlicer !== 'All' && eCounter !== counterSlicer) return false;
+      if (eCounter === 'manager') {
+        if (isCounterRole) return false;
+      } else {
+        if (isCounterRole && eCounter !== activeCounterId) return false;
+        if (!isCounterRole && allowedCounterIds && !allowedCounterIds.includes(eCounter)) return false;
+        if (!isCounterRole && counterSlicer !== 'All' && eCounter !== counterSlicer) return false;
+      }
       const dt = new Date(e.timestamp);
       if (period === 'day' && dt < startOfDay) return false;
       if (period === 'week' && dt < startOfWeek) return false;
@@ -225,7 +264,7 @@ export const BillsScreen: React.FC<BillsScreenProps> = ({ onShowToast }) => {
       if (period === 'year' && dt < startOfYear) return false;
       return true;
     });
-  }, [expenses, isCounterRole, activeCounterId, counterSlicer, period]);
+  }, [expenses, isCounterRole, activeCounterId, allowedCounterIds, counterSlicer, period]);
 
   const totalExpenses = filteredExpenses.reduce((s, e) => s + e.amount, 0);
 
@@ -285,7 +324,7 @@ export const BillsScreen: React.FC<BillsScreenProps> = ({ onShowToast }) => {
   }, [expenses, isCounterRole, activeCounterId, counterSlicer, shiftOpenedMs]);
 
   const allDeposits = useMemo(() => {
-    const list = shift.deposits || [];
+    const list = (shift.deposits || []).filter((d) => d.source !== 'Manager');
     if (isCounterRole) {
       return list.filter((d) => (d.counterId || 'counter-a') === activeCounterId);
     }
@@ -299,12 +338,65 @@ export const BillsScreen: React.FC<BillsScreenProps> = ({ onShowToast }) => {
     return baseList;
   }, [shift.deposits, isCounterRole, activeCounterId, allowedCounterIds, counterSlicer]);
 
+  const managerDepositsToBank = useMemo(() => {
+    return (shift.deposits || []).filter(
+      (d) => d.source === 'Manager' && d.to === 'Bank'
+    );
+  }, [shift.deposits]);
+
+  const managerCashSummary = useMemo(() => {
+    const counterHandovers = (shift.deposits || []).filter((d) => {
+      if (d.source === 'Manager' || d.to !== 'Manager' || (d.type || 'Deposit') !== 'Deposit') return false;
+      if (allowedCounterIds && !allowedCounterIds.includes(d.counterId || 'counter-a')) {
+        return false;
+      }
+      return true;
+    });
+    const acceptedFromCounters = counterHandovers
+      .filter((d) => (d.status || 'Approved') === 'Approved')
+      .reduce((s, d) => s + d.amount, 0);
+    const pendingFromCounters = counterHandovers
+      .filter((d) => d.status === 'Pending')
+      .reduce((s, d) => s + d.amount, 0);
+    const cashGivenToCounters = (shift.deposits || [])
+      .filter((d) => d.type === 'Received' && d.to === 'Manager')
+      .reduce((s, d) => s + d.amount, 0);
+    const managerCashExpenses = expenses
+      .filter((e) => e.paidBy === 'Manager Cash')
+      .reduce((s, e) => s + e.amount, 0);
+    const managerSelfExpenses = expenses
+      .filter(
+        (e) =>
+          (e.actorRole === 'Manager' || e.actorRole === 'Admin') &&
+          e.paidBy === 'Self Paid'
+      )
+      .reduce((s, e) => s + e.amount, 0);
+    const bankDepositedByManager = managerDepositsToBank.reduce(
+      (s, d) => s + d.amount,
+      0
+    );
+    const cashWithManager =
+      acceptedFromCounters - managerCashExpenses - bankDepositedByManager - cashGivenToCounters;
+
+    return {
+      acceptedFromCounters,
+      pendingFromCounters,
+      cashGivenToCounters,
+      managerCashExpenses,
+      managerSelfExpenses,
+      bankDepositedByManager,
+      cashWithManager,
+    };
+  }, [shift.deposits, expenses, allowedCounterIds, managerDepositsToBank]);
+
   const accountStatement = useMemo(() => {
     const matchesPeriod = (iso: string) => {
       if (!iso) return false;
+      const localKey = toLocalDateKey(iso);
+      if (!localKey) return false;
       return stmtPeriodType === 'daily'
-        ? iso.slice(0, 10) === stmtDate
-        : iso.slice(0, 7) === stmtMonth;
+        ? localKey === stmtDate
+        : localKey.slice(0, 7) === stmtMonth;
     };
     const matchesCounter = (cid?: string) => {
       const c = cid || 'counter-a';
@@ -316,6 +408,8 @@ export const BillsScreen: React.FC<BillsScreenProps> = ({ onShowToast }) => {
 
     interface StatementRow {
       id: string;
+      entityType?: 'expense' | 'deposit';
+      entityId?: string;
       timestamp: string;
       dateMs: number;
       particulars: string;
@@ -331,7 +425,9 @@ export const BillsScreen: React.FC<BillsScreenProps> = ({ onShowToast }) => {
     let electronicSales = 0;
     let cashSales = 0;
     let drawerExpenses = 0;
-    let bankDeposits = 0;
+    let counterBankDeposits = 0;
+    let managerBankDeposits = 0;
+    let managerCashExp = 0;
     let managerApproved = 0;
     let managerPending = 0;
 
@@ -382,19 +478,30 @@ export const BillsScreen: React.FC<BillsScreenProps> = ({ onShowToast }) => {
     }
 
     for (const e of expenses) {
-      if (!matchesCounter(e.counterId) || !matchesPeriod(e.timestamp)) continue;
+      if (!matchesPeriod(e.timestamp)) continue;
+      if (e.counterId !== 'manager' && !matchesCounter(e.counterId)) {
+        continue;
+      }
       const isDrawer = e.paidBy === 'Cash Drawer';
+      const isMgrCash = e.paidBy === 'Manager Cash';
       if (isDrawer) drawerExpenses += e.amount;
+      if (isMgrCash) managerCashExp += e.amount;
       rows.push({
         id: `exp-${e.id}`,
+        entityType: 'expense',
+        entityId: e.id,
         timestamp: e.timestamp,
         dateMs: new Date(e.timestamp).getTime(),
-        particulars: `Expense: ${e.title}${e.purchaseBillNo ? ` (${e.purchaseBillNo})` : ''}`,
+        particulars: `Expense: ${e.title}${e.purchaseBillNo ? ` (${e.purchaseBillNo})` : ''}${e.editedBy ? ` • Edited by ${e.editedBy}` : ''}`,
         modeLabel: e.paidBy,
         cashDelta: isDrawer ? -e.amount : 0,
         bankDelta: 0,
-        managerDelta: 0,
-        status: isDrawer ? 'Paid from Drawer' : e.paidBy,
+        managerDelta: isMgrCash ? -e.amount : 0,
+        status: isDrawer
+          ? 'Paid from Drawer'
+          : isMgrCash
+            ? 'Paid by Manager'
+            : e.paidBy,
         pillClass: 'pill-red',
       });
     }
@@ -402,13 +509,53 @@ export const BillsScreen: React.FC<BillsScreenProps> = ({ onShowToast }) => {
     for (const d of allDeposits) {
       if (!matchesPeriod(d.timestamp)) continue;
       const depStatus = d.status || 'Approved';
-      if (d.to === 'Bank') {
-        bankDeposits += d.amount;
+      const isRecd = d.type === 'Received';
+      const editNote = d.editedBy ? ` • Edited by ${d.editedBy}` : '';
+      const origNote =
+        d.originalAmount && Math.abs(d.originalAmount - d.amount) > 0.009
+          ? ` (Sent ₹${d.originalAmount})`
+          : '';
+      if (depStatus === 'Rejected') {
         rows.push({
           id: `dep-${d.id}`,
+          entityType: 'deposit',
+          entityId: d.id,
           timestamp: d.timestamp,
           dateMs: new Date(d.timestamp).getTime(),
-          particulars: `Cash Deposit → Bank${d.note ? ` (${d.note})` : ''}`,
+          particulars: `Cash Deposit → ${d.to} (Rejected)${d.rejectReason ? ` — ${d.rejectReason}` : ''}${d.note ? ` (${d.note})` : ''}`,
+          modeLabel: `Cash → ${d.to}`,
+          cashDelta: 0,
+          bankDelta: 0,
+          managerDelta: 0,
+          status: 'Rejected',
+          pillClass: 'pill-red',
+        });
+      } else if (isRecd) {
+        if (d.to === 'Bank') counterBankDeposits -= d.amount;
+        else managerApproved -= d.amount;
+        rows.push({
+          id: `dep-${d.id}`,
+          entityType: 'deposit',
+          entityId: d.id,
+          timestamp: d.timestamp,
+          dateMs: new Date(d.timestamp).getTime(),
+          particulars: `Cash Recd from ${d.to}${d.note ? ` (${d.note})` : ''}${editNote}`,
+          modeLabel: `Recd ← ${d.to}`,
+          cashDelta: d.amount,
+          bankDelta: d.to === 'Bank' ? -d.amount : 0,
+          managerDelta: d.to === 'Manager' ? -d.amount : 0,
+          status: `Cash Recd (${d.to})`,
+          pillClass: 'pill-blue',
+        });
+      } else if (d.to === 'Bank') {
+        counterBankDeposits += d.amount;
+        rows.push({
+          id: `dep-${d.id}`,
+          entityType: 'deposit',
+          entityId: d.id,
+          timestamp: d.timestamp,
+          dateMs: new Date(d.timestamp).getTime(),
+          particulars: `Cash Deposit → Bank${d.note ? ` (${d.note})` : ''}${editNote}`,
           modeLabel: 'Cash → Bank',
           cashDelta: -d.amount,
           bankDelta: d.amount,
@@ -421,9 +568,11 @@ export const BillsScreen: React.FC<BillsScreenProps> = ({ onShowToast }) => {
         else managerPending += d.amount;
         rows.push({
           id: `dep-${d.id}`,
+          entityType: 'deposit',
+          entityId: d.id,
           timestamp: d.timestamp,
           dateMs: new Date(d.timestamp).getTime(),
-          particulars: `Cash Deposit → Manager${d.note ? ` (${d.note})` : ''}`,
+          particulars: `Cash Deposit → Manager${origNote}${d.note ? ` (${d.note})` : ''}${editNote}`,
           modeLabel: 'Cash → Manager',
           cashDelta: -d.amount,
           bankDelta: 0,
@@ -434,7 +583,27 @@ export const BillsScreen: React.FC<BillsScreenProps> = ({ onShowToast }) => {
       }
     }
 
+    for (const d of managerDepositsToBank) {
+      if (!matchesPeriod(d.timestamp)) continue;
+      managerBankDeposits += d.amount;
+      rows.push({
+        id: `dep-${d.id}`,
+        entityType: 'deposit',
+        entityId: d.id,
+        timestamp: d.timestamp,
+        dateMs: new Date(d.timestamp).getTime(),
+        particulars: `Manager Deposit → Bank${d.note ? ` (${d.note})` : ''}${d.editedBy ? ` • Edited by ${d.editedBy}` : ''}`,
+        modeLabel: 'Manager → Bank',
+        cashDelta: 0,
+        bankDelta: d.amount,
+        managerDelta: -d.amount,
+        status: 'Credited to Bank',
+        pillClass: 'pill-green',
+      });
+    }
+
     rows.sort((a, b) => b.dateMs - a.dateMs);
+    const bankDeposits = counterBankDeposits + managerBankDeposits;
 
     return {
       rows,
@@ -445,14 +614,18 @@ export const BillsScreen: React.FC<BillsScreenProps> = ({ onShowToast }) => {
       bankDeposits,
       managerApproved,
       managerPending,
+      managerCashExp,
+      managerBankDeposits,
+      netCashWithManager: managerApproved - managerCashExp - managerBankDeposits,
       totalBankCredit: electronicSales + bankDeposits,
       netCashInDrawer:
-        cashSales - drawerExpenses - bankDeposits - managerApproved - managerPending,
+        cashSales - drawerExpenses - counterBankDeposits - managerApproved - managerPending,
     };
   }, [
     bills,
     expenses,
     allDeposits,
+    managerDepositsToBank,
     stmtPeriodType,
     stmtDate,
     stmtMonth,
@@ -493,7 +666,7 @@ export const BillsScreen: React.FC<BillsScreenProps> = ({ onShowToast }) => {
     onShowToast('Account statement exported to CSV');
   };
 
-  const shiftDeposits = useMemo(
+  const shiftCashEntries = useMemo(
     () =>
       allDeposits.filter(
         (d) => new Date(d.timestamp).getTime() >= shiftOpenedMs
@@ -501,15 +674,29 @@ export const BillsScreen: React.FC<BillsScreenProps> = ({ onShowToast }) => {
     [allDeposits, shiftOpenedMs]
   );
 
+  const shiftDeposits = useMemo(
+    () =>
+      shiftCashEntries.filter(
+        (d) => (d.type || 'Deposit') === 'Deposit' && d.status !== 'Rejected'
+      ),
+    [shiftCashEntries]
+  );
+
+  const shiftCashReceived = useMemo(
+    () => shiftCashEntries.filter((d) => d.type === 'Received'),
+    [shiftCashEntries]
+  );
+
   const totalDeposits = shiftDeposits.reduce((s, d) => s + d.amount, 0);
+  const totalCashReceived = shiftCashReceived.reduce((s, d) => s + d.amount, 0);
 
   const todayNetDrawerCash = useMemo(() => {
-    const todayStr = new Date().toISOString().slice(0, 10);
+    const todayStr = toLocalDateKey(new Date());
     let cashIn = 0;
     let drawerOut = 0;
     let depOut = 0;
     for (const b of bills) {
-      if (b.status !== 'Paid' || b.createdAt.slice(0, 10) !== todayStr) continue;
+      if (b.status !== 'Paid' || toLocalDateKey(b.createdAt) !== todayStr) continue;
       const bc = b.counterId || 'counter-a';
       if (isCounterRole && bc !== activeCounterId) continue;
       if (!isCounterRole && allowedCounterIds && !allowedCounterIds.includes(bc)) continue;
@@ -519,7 +706,7 @@ export const BillsScreen: React.FC<BillsScreenProps> = ({ onShowToast }) => {
       }
     }
     for (const e of expenses) {
-      if (e.paidBy !== 'Cash Drawer' || e.timestamp.slice(0, 10) !== todayStr) continue;
+      if (e.paidBy !== 'Cash Drawer' || toLocalDateKey(e.timestamp) !== todayStr) continue;
       const ec = e.counterId || 'counter-a';
       if (isCounterRole && ec !== activeCounterId) continue;
       if (!isCounterRole && allowedCounterIds && !allowedCounterIds.includes(ec)) continue;
@@ -527,36 +714,100 @@ export const BillsScreen: React.FC<BillsScreenProps> = ({ onShowToast }) => {
       drawerOut += e.amount;
     }
     for (const d of allDeposits) {
-      if (d.timestamp.slice(0, 10) !== todayStr) continue;
-      depOut += d.amount;
+      if (toLocalDateKey(d.timestamp) !== todayStr) continue;
+      if (d.status === 'Rejected') continue;
+      if (d.type === 'Received') cashIn += d.amount;
+      else depOut += d.amount;
     }
     return cashIn - drawerOut - depOut;
-  }, [bills, expenses, allDeposits, isCounterRole, activeCounterId, counterSlicer]);
+  }, [bills, expenses, allDeposits, isCounterRole, activeCounterId, allowedCounterIds, counterSlicer]);
 
   const netProfit = stats.totalSales - totalGst - totalCogs - totalExpenses;
   const expectedDrawerCash =
-    shift.openingCash + shiftCashSales - shiftDrawerExpenses - totalDeposits;
+    shift.openingCash +
+    shiftCashSales +
+    totalCashReceived -
+    shiftDrawerExpenses -
+    totalDeposits;
+  const canDepositFromDrawer = expectedDrawerCash > 0.009;
 
   const handleAddDeposit = (e: React.FormEvent) => {
     e.preventDefault();
+    if (!canDepositFromDrawer) {
+      onShowToast('Cash drawer is ₹0.00 — no cash available to deposit.');
+      return;
+    }
     const amt = parseFloat(depositAmount);
     if (!(amt > 0)) return;
+    if (amt > expectedDrawerCash + 0.01) {
+      onShowToast(`Cannot deposit more than drawer balance (${formatCurrency(expectedDrawerCash)}).`);
+      return;
+    }
     addCashDeposit({
       to: depositTo,
       amount: amt,
       note: depositNote.trim() || undefined,
+      type: 'Deposit',
     });
     onShowToast(`Cash ₹${amt} deposited to ${depositTo}`);
     setDepositAmount('');
     setDepositNote('');
   };
 
+  const handleAddCashReceived = (e: React.FormEvent) => {
+    e.preventDefault();
+    const amt = parseFloat(recdAmount);
+    if (!(amt > 0)) return;
+    addCashDeposit({
+      to: recdFrom,
+      amount: amt,
+      note: recdNote.trim() || undefined,
+      type: 'Received',
+    });
+    onShowToast(`Cash Recd ₹${amt} from ${recdFrom}`);
+    setRecdAmount('');
+    setRecdNote('');
+  };
+
+  const canManagerDepositBank = managerCashSummary.cashWithManager > 0.009;
+
+  const handleManagerBankDeposit = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!canManagerDepositBank) {
+      onShowToast('Cash with Manager is ₹0.00 — no cash available to deposit.');
+      return;
+    }
+    const amt = parseFloat(mgrBankAmount);
+    if (!(amt > 0)) return;
+    if (amt > managerCashSummary.cashWithManager + 0.01) {
+      onShowToast(
+        `Cannot deposit more than Cash with Manager (${formatCurrency(managerCashSummary.cashWithManager)}).`
+      );
+      return;
+    }
+    addCashDeposit({
+      to: 'Bank',
+      source: 'Manager',
+      amount: amt,
+      note: mgrBankNote.trim() || undefined,
+    });
+    onShowToast(`Manager deposited ₹${amt} to Bank`);
+    setMgrBankAmount('');
+    setMgrBankNote('');
+  };
+
   const handleAddExpense = (e: React.FormEvent) => {
     e.preventDefault();
     const amt = parseFloat(expAmount);
     if (!expTitle.trim() || !(amt > 0)) return;
+    if (expPaidBy === 'Manager Cash' && amt > managerCashSummary.cashWithManager + 0.01) {
+      onShowToast(
+        `Insufficient Manager Cash (${formatCurrency(managerCashSummary.cashWithManager)}). Use Self Paid instead.`
+      );
+      return;
+    }
     addExpense({
-      counterId: activeCounterId,
+      counterId: isManager ? 'manager' : activeCounterId,
       title: expTitle.trim(),
       amount: amt,
       purchaseBillNo: expBillNo.trim() || undefined,
@@ -960,15 +1211,15 @@ export const BillsScreen: React.FC<BillsScreenProps> = ({ onShowToast }) => {
                     setStmtFilter((f) => (f === 'manager' ? 'all' : 'manager'))
                   }
                 >
-                  <div className="muted">Manager Handover &amp; Cash</div>
+                  <div className="muted">Cash with Manager (Period)</div>
                   <div className="kpi-value" style={{ color: '#d97706' }}>
-                    {formatCurrency(
-                      accountStatement.managerApproved + accountStatement.managerPending
-                    )}
+                    {formatCurrency(accountStatement.netCashWithManager)}
                   </div>
                   <div className="muted" style={{ fontSize: 11.5 }}>
-                    Approved: {formatCurrency(accountStatement.managerApproved)} • Net Drawer:{' '}
-                    {formatCurrency(accountStatement.netCashInDrawer)}{' '}
+                    Accepted: {formatCurrency(accountStatement.managerApproved)} • Exp:{' '}
+                    {formatCurrency(accountStatement.managerCashExp)} • Bank:{' '}
+                    {formatCurrency(accountStatement.managerBankDeposits)} • Bal:{' '}
+                    {formatCurrency(Math.max(0, managerCashSummary.cashWithManager))}{' '}
                     {stmtFilter === 'manager' ? '• Filtered' : ''}
                   </div>
                 </button>
@@ -1010,7 +1261,7 @@ export const BillsScreen: React.FC<BillsScreenProps> = ({ onShowToast }) => {
                         }
                         if (stmtFilter === 'cash') return r.cashDelta !== 0;
                         if (stmtFilter === 'bank') return r.bankDelta > 0;
-                        if (stmtFilter === 'manager') return r.managerDelta > 0;
+                        if (stmtFilter === 'manager') return r.managerDelta !== 0;
                         return true;
                       });
                       if (visibleRows.length === 0) {
@@ -1050,9 +1301,17 @@ export const BillsScreen: React.FC<BillsScreenProps> = ({ onShowToast }) => {
                           </td>
                           <td
                             align="right"
-                            className={r.managerDelta > 0 ? 'text-amber' : 'muted'}
+                            className={
+                              r.managerDelta > 0
+                                ? 'text-amber'
+                                : r.managerDelta < 0
+                                  ? 'text-red'
+                                  : 'muted'
+                            }
                           >
-                            {r.managerDelta === 0 ? '—' : formatCurrency(r.managerDelta)}
+                            {r.managerDelta === 0
+                              ? '—'
+                              : `${r.managerDelta > 0 ? '+' : ''}${formatCurrency(r.managerDelta)}`}
                           </td>
                           <td>
                             <span className={`pill ${r.pillClass}`}>{r.status}</span>
@@ -1354,17 +1613,166 @@ export const BillsScreen: React.FC<BillsScreenProps> = ({ onShowToast }) => {
           )}
         </div>
 
-        {/* Left Sidebar: Local Expenses, Cash Drawer & Top Items */}
+        {/* Left Sidebar: Manager Cash Console, Local Expenses, Cash Drawer & Top Items */}
         <aside className="sales-summary-sidebar">
-          <div className="card pad-md stack-md">
-            <div className="row-actions" style={{ justifyContent: 'space-between' }}>
-              <h3>Local Expenses ({filteredExpenses.length})</h3>
-              {isManager && (
-                <span className="pill pill-slate">Read-Only</span>
+          {isManager && (
+            <div className="card pad-md" style={{ borderColor: '#f59e0b' }}>
+              <div
+                className="row-actions"
+                style={{ justifyContent: 'space-between', cursor: 'pointer' }}
+                onClick={() => setShowManagerConsole((prev) => !prev)}
+              >
+                <h3 style={{ margin: 0 }}>Manager Cash Console</h3>
+                <div className="row-actions" style={{ gap: 6 }}>
+                  <span className="pill pill-amber">
+                    {formatCurrency(managerCashSummary.cashWithManager)}
+                  </span>
+                  <button
+                    type="button"
+                    className="icon-btn"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      setShowManagerConsole((prev) => !prev);
+                    }}
+                    title={showManagerConsole ? 'Hide Manager Cash Console' : 'Expand Manager Cash Console'}
+                    aria-label={showManagerConsole ? 'Hide Manager Cash Console' : 'Expand Manager Cash Console'}
+                    aria-expanded={showManagerConsole}
+                  >
+                    {showManagerConsole ? <ChevronUp size={16} /> : <ChevronDown size={16} />}
+                  </button>
+                </div>
+              </div>
+
+              {showManagerConsole && (
+              <div className="stack-md" style={{ marginTop: 12 }}>
+              <div
+                className="stack-xs"
+                style={{
+                  background: '#fffbeb',
+                  border: '1px solid #fde68a',
+                  borderRadius: 8,
+                  padding: '10px 12px',
+                }}
+              >
+                <div className="split-stat">
+                  <span style={{ fontWeight: 700, color: '#92400e' }}>Cash with Manager</span>
+                  <strong style={{ fontSize: 16, color: '#b45309' }}>
+                    {formatCurrency(managerCashSummary.cashWithManager)}
+                  </strong>
+                </div>
+                <div className="split-stat" style={{ fontSize: 12 }}>
+                  <span className="muted">+ Accepted from Counters</span>
+                  <strong>{formatCurrency(managerCashSummary.acceptedFromCounters)}</strong>
+                </div>
+                <div className="split-stat" style={{ fontSize: 12 }}>
+                  <span className="muted">− Manager Expenses (Cash)</span>
+                  <strong className="text-red">
+                    -{formatCurrency(managerCashSummary.managerCashExpenses)}
+                  </strong>
+                </div>
+                {managerCashSummary.managerSelfExpenses > 0 && (
+                  <div className="split-stat" style={{ fontSize: 12 }}>
+                    <span className="muted">Manager Self-Paid Expenses</span>
+                    <span>{formatCurrency(managerCashSummary.managerSelfExpenses)}</span>
+                  </div>
+                )}
+                <div className="split-stat" style={{ fontSize: 12 }}>
+                  <span className="muted">− Deposited to Bank (Manager)</span>
+                  <strong className="text-green">
+                    -{formatCurrency(managerCashSummary.bankDepositedByManager)}
+                  </strong>
+                </div>
+                {managerCashSummary.cashGivenToCounters > 0 && (
+                  <div className="split-stat" style={{ fontSize: 12 }}>
+                    <span className="muted">− Given to Counters</span>
+                    <strong className="text-red">
+                      -{formatCurrency(managerCashSummary.cashGivenToCounters)}
+                    </strong>
+                  </div>
+                )}
+              </div>
+
+              <div
+                className="stack-xs"
+                style={{
+                  background: '#f8fafc',
+                  border: '1px solid var(--border)',
+                  borderRadius: 8,
+                  padding: '8px 12px',
+                  fontSize: 12.5,
+                }}
+              >
+                <div className="split-stat">
+                  <span style={{ fontWeight: 700 }}>Unsettled Cash (Total)</span>
+                  <strong className="text-amber">
+                    {formatCurrency(
+                      todayNetDrawerCash + managerCashSummary.pendingFromCounters
+                    )}
+                  </strong>
+                </div>
+                <div className="split-stat" style={{ fontSize: 12 }}>
+                  <span className="muted">In Counter Drawers (Today)</span>
+                  <strong>{formatCurrency(todayNetDrawerCash)}</strong>
+                </div>
+                <div className="split-stat" style={{ fontSize: 12 }}>
+                  <span className="muted">Pending Manager Approval</span>
+                  <strong>{formatCurrency(managerCashSummary.pendingFromCounters)}</strong>
+                </div>
+              </div>
+
+              <form
+                onSubmit={handleManagerBankDeposit}
+                className="stack-sm no-print"
+                style={{
+                  borderTop: '1px dashed var(--border)',
+                  paddingTop: 10,
+                  opacity: canManagerDepositBank ? 1 : 0.6,
+                }}
+              >
+                <div className="muted" style={{ fontSize: 11.5, fontWeight: 700 }}>
+                  {canManagerDepositBank
+                    ? 'Deposit Manager Cash to Bank'
+                    : 'Deposit to Bank (Disabled — Cash with Manager is ₹0.00)'}
+                </div>
+                <div className="grid-2">
+                  <input
+                    type="number"
+                    className="input input-sm"
+                    placeholder="Amount (₹)"
+                    value={mgrBankAmount}
+                    onChange={(e) => setMgrBankAmount(e.target.value)}
+                    disabled={!canManagerDepositBank}
+                    required
+                  />
+                  <input
+                    className="input input-sm"
+                    placeholder="Bank Ref / Note"
+                    value={mgrBankNote}
+                    onChange={(e) => setMgrBankNote(e.target.value)}
+                    disabled={!canManagerDepositBank}
+                  />
+                </div>
+                <button
+                  type="submit"
+                  className="btn btn-primary btn-sm"
+                  disabled={!canManagerDepositBank}
+                >
+                  <Plus size={14} /> Deposit to Bank
+                </button>
+              </form>
+              </div>
               )}
             </div>
-            {!isManager && (
-              <form onSubmit={handleAddExpense} className="stack-sm no-print">
+          )}
+
+          <div className="card pad-md stack-md">
+            <div className="row-actions" style={{ justifyContent: 'space-between' }}>
+              <h3>{isManager ? `Expenses (${filteredExpenses.length})` : `Local Expenses (${filteredExpenses.length})`}</h3>
+              {isManager && (
+                <span className="pill pill-blue">Manager + Counter</span>
+              )}
+            </div>
+            <form onSubmit={handleAddExpense} className="stack-sm no-print">
                 <input
                   className="input input-sm"
                   placeholder="Expense / Purchase Item"
@@ -1396,8 +1804,17 @@ export const BillsScreen: React.FC<BillsScreenProps> = ({ onShowToast }) => {
                       setExpPaidBy(e.target.value as ExpenseEntry['paidBy'])
                     }
                   >
-                    <option value="Cash Drawer">Cash Drawer</option>
-                    <option value="Self Paid">Self Paid</option>
+                    {isManager ? (
+                      <>
+                        <option value="Manager Cash">Manager Cash</option>
+                        <option value="Self Paid">Self Paid</option>
+                      </>
+                    ) : (
+                      <>
+                        <option value="Cash Drawer">Cash Drawer</option>
+                        <option value="Self Paid">Self Paid</option>
+                      </>
+                    )}
                   </select>
                   <label
                     className="btn btn-secondary btn-sm upload-btn"
@@ -1427,7 +1844,6 @@ export const BillsScreen: React.FC<BillsScreenProps> = ({ onShowToast }) => {
                   </button>
                 </div>
               </form>
-            )}
 
             <div className="stack-sm">
               {filteredExpenses.length === 0 ? (
@@ -1436,27 +1852,114 @@ export const BillsScreen: React.FC<BillsScreenProps> = ({ onShowToast }) => {
                 </p>
               ) : (
                 filteredExpenses.map((ex) => (
-                  <div key={ex.id} className="split-stat" style={{ alignItems: 'center' }}>
-                    <div style={{ minWidth: 0 }}>
-                      <div style={{ fontWeight: 600, fontSize: 13 }}>{ex.title}</div>
-                      <div className="muted" style={{ fontSize: 11.5 }}>
-                        {ex.paidBy}
-                        {ex.purchaseBillNo ? ` • ${ex.purchaseBillNo}` : ''}
+                  <div key={ex.id} className="stack-xs" style={{ borderBottom: '1px solid var(--border)', paddingBottom: 6 }}>
+                    {editingExpId === ex.id ? (
+                      <div className="stack-xs no-print">
+                        <input
+                          className="input input-sm"
+                          value={editExpTitle}
+                          onChange={(e) => setEditExpTitle(e.target.value)}
+                          placeholder="Title"
+                        />
+                        <div className="grid-2">
+                          <input
+                            type="number"
+                            className="input input-sm"
+                            value={editExpAmount}
+                            onChange={(e) => setEditExpAmount(e.target.value)}
+                            placeholder="Amount"
+                          />
+                          <input
+                            className="input input-sm"
+                            value={editExpBillNo}
+                            onChange={(e) => setEditExpBillNo(e.target.value)}
+                            placeholder="Bill No"
+                          />
+                        </div>
+                        <div className="row-actions" style={{ gap: 4 }}>
+                          <select
+                            className="input input-sm"
+                            value={editExpPaidBy}
+                            onChange={(e) => setEditExpPaidBy(e.target.value as ExpenseEntry['paidBy'])}
+                          >
+                            <option value="Cash Drawer">Cash Drawer</option>
+                            <option value="Manager Cash">Manager Cash</option>
+                            <option value="Self Paid">Self Paid</option>
+                          </select>
+                          <button
+                            type="button"
+                            className="btn btn-success btn-sm"
+                            onClick={() => {
+                              const amt = parseFloat(editExpAmount);
+                              if (!editExpTitle.trim() || !(amt > 0)) return;
+                              editExpense(ex.id, {
+                                title: editExpTitle,
+                                amount: amt,
+                                paidBy: editExpPaidBy,
+                                purchaseBillNo: editExpBillNo,
+                              });
+                              setEditingExpId(null);
+                              onShowToast('Expense updated');
+                            }}
+                            title="Save"
+                          >
+                            <Check size={12} />
+                          </button>
+                          <button
+                            type="button"
+                            className="btn btn-ghost btn-sm"
+                            onClick={() => setEditingExpId(null)}
+                            title="Cancel"
+                          >
+                            <X size={12} />
+                          </button>
+                        </div>
                       </div>
-                    </div>
-                    <div className="row-actions" style={{ gap: 6 }}>
-                      {ex.billImage && (
-                        <button
-                          type="button"
-                          className="btn btn-secondary btn-sm"
-                          onClick={() => setPreviewBillImg(ex.billImage!)}
-                          title="View Bill Photo"
-                        >
-                          <Eye size={12} />
-                        </button>
-                      )}
-                      <strong className="text-red">{formatCurrency(ex.amount)}</strong>
-                    </div>
+                    ) : (
+                      <div className="split-stat" style={{ alignItems: 'center' }}>
+                        <div style={{ minWidth: 0 }}>
+                          <div style={{ fontWeight: 600, fontSize: 13 }}>{ex.title}</div>
+                          <div className="muted" style={{ fontSize: 11.5 }}>
+                            {ex.paidBy}
+                            {ex.purchaseBillNo ? ` • ${ex.purchaseBillNo}` : ''}
+                          </div>
+                          {ex.editedBy && ex.editedAt && (
+                            <div className="muted" style={{ fontSize: 10.5, color: '#b45309' }}>
+                              Edited by {ex.editedBy} • {formatDateTime(ex.editedAt)}
+                            </div>
+                          )}
+                        </div>
+                        <div className="row-actions" style={{ gap: 4, flexShrink: 0 }}>
+                          {ex.billImage && (
+                            <button
+                              type="button"
+                              className="btn btn-secondary btn-sm"
+                              onClick={() => setPreviewBillImg(ex.billImage!)}
+                              title="View Bill Photo"
+                            >
+                              <Eye size={12} />
+                            </button>
+                          )}
+                          <strong className="text-red">{formatCurrency(ex.amount)}</strong>
+                          {isAdmin && (
+                            <button
+                              type="button"
+                              className="btn btn-ghost btn-sm no-print"
+                              onClick={() => {
+                                setEditingExpId(ex.id);
+                                setEditExpTitle(ex.title);
+                                setEditExpAmount(String(ex.amount));
+                                setEditExpPaidBy(ex.paidBy);
+                                setEditExpBillNo(ex.purchaseBillNo || '');
+                              }}
+                              title="Edit Expense (Admin)"
+                            >
+                              <Pencil size={12} />
+                            </button>
+                          )}
+                        </div>
+                      </div>
+                    )}
                   </div>
                 ))
               )}
@@ -1522,6 +2025,12 @@ export const BillsScreen: React.FC<BillsScreenProps> = ({ onShowToast }) => {
                 <span>+ Cash Sales (This Shift)</span>
                 <strong>{formatCurrency(shiftCashSales)}</strong>
               </div>
+              {totalCashReceived > 0 && (
+                <div className="split-stat">
+                  <span>+ Cash Recd (Manager / Bank)</span>
+                  <strong className="text-green">+{formatCurrency(totalCashReceived)}</strong>
+                </div>
+              )}
               <div className="split-stat">
                 <span>− Drawer Expenses (This Shift)</span>
                 <strong className="text-red">-{formatCurrency(shiftDrawerExpenses)}</strong>
@@ -1542,83 +2051,310 @@ export const BillsScreen: React.FC<BillsScreenProps> = ({ onShowToast }) => {
               )}
 
               {shift.isOpen && !isManager && (
-                <form onSubmit={handleAddDeposit} className="stack-sm no-print" style={{ borderTop: '1px dashed var(--border)', paddingTop: 10, marginTop: 4 }}>
-                  <div className="muted" style={{ fontSize: 11.5, fontWeight: 700 }}>
-                    Cash Deposit (To Manager / Bank)
-                  </div>
-                  <div className="grid-2">
-                    <select
-                      className="input input-sm"
-                      value={depositTo}
-                      onChange={(e) => setDepositTo(e.target.value as 'Manager' | 'Bank')}
-                    >
-                      <option value="Manager">Deposit to Manager</option>
-                      <option value="Bank">Deposit to Bank</option>
-                    </select>
-                    <input
-                      type="number"
-                      className="input input-sm"
-                      placeholder="Amount (₹)"
-                      value={depositAmount}
-                      onChange={(e) => setDepositAmount(e.target.value)}
-                      required
-                    />
-                  </div>
-                  <div className="row-actions">
-                    <input
-                      className="input input-sm"
-                      placeholder="Ref / Note (optional)"
-                      value={depositNote}
-                      onChange={(e) => setDepositNote(e.target.value)}
-                    />
-                    <button type="submit" className="btn btn-secondary btn-sm">
-                      <Plus size={14} /> Deposit
-                    </button>
-                  </div>
-                </form>
+                <>
+                  <form
+                    onSubmit={handleAddDeposit}
+                    className="stack-sm no-print"
+                    style={{
+                      borderTop: '1px dashed var(--border)',
+                      paddingTop: 10,
+                      marginTop: 4,
+                      opacity: canDepositFromDrawer ? 1 : 0.6,
+                    }}
+                  >
+                    <div className="muted" style={{ fontSize: 11.5, fontWeight: 700 }}>
+                      {canDepositFromDrawer
+                        ? 'Cash Deposit (To Manager / Bank)'
+                        : 'Cash Deposit (Disabled — Drawer is ₹0.00)'}
+                    </div>
+                    <div className="grid-2">
+                      <select
+                        className="input input-sm"
+                        value={depositTo}
+                        onChange={(e) => setDepositTo(e.target.value as 'Manager' | 'Bank')}
+                        disabled={!canDepositFromDrawer}
+                      >
+                        <option value="Manager">Deposit to Manager</option>
+                        <option value="Bank">Deposit to Bank</option>
+                      </select>
+                      <input
+                        type="number"
+                        className="input input-sm"
+                        placeholder="Amount (₹)"
+                        value={depositAmount}
+                        onChange={(e) => setDepositAmount(e.target.value)}
+                        disabled={!canDepositFromDrawer}
+                        required
+                      />
+                    </div>
+                    <div className="row-actions">
+                      <input
+                        className="input input-sm"
+                        placeholder="Ref / Note (optional)"
+                        value={depositNote}
+                        onChange={(e) => setDepositNote(e.target.value)}
+                        disabled={!canDepositFromDrawer}
+                      />
+                      <button
+                        type="submit"
+                        className="btn btn-secondary btn-sm"
+                        disabled={!canDepositFromDrawer}
+                      >
+                        <Plus size={14} /> Deposit
+                      </button>
+                    </div>
+                  </form>
+
+                  <form
+                    onSubmit={handleAddCashReceived}
+                    className="stack-sm no-print"
+                    style={{ borderTop: '1px dashed var(--border)', paddingTop: 10, marginTop: 4 }}
+                  >
+                    <div className="muted" style={{ fontSize: 11.5, fontWeight: 700 }}>
+                      Cash Received (From Manager / Bank)
+                    </div>
+                    <div className="grid-2">
+                      <select
+                        className="input input-sm"
+                        value={recdFrom}
+                        onChange={(e) => setRecdFrom(e.target.value as 'Manager' | 'Bank')}
+                      >
+                        <option value="Manager">Cash Recd from Manager</option>
+                        <option value="Bank">Cash Recd from Bank</option>
+                      </select>
+                      <input
+                        type="number"
+                        className="input input-sm"
+                        placeholder="Amount (₹)"
+                        value={recdAmount}
+                        onChange={(e) => setRecdAmount(e.target.value)}
+                        required
+                      />
+                    </div>
+                    <div className="row-actions">
+                      <input
+                        className="input input-sm"
+                        placeholder="Ref / Note (optional)"
+                        value={recdNote}
+                        onChange={(e) => setRecdNote(e.target.value)}
+                      />
+                      <button type="submit" className="btn btn-primary btn-sm">
+                        <Plus size={14} /> Receive
+                      </button>
+                    </div>
+                  </form>
+                </>
               )}
 
               {(() => {
-                const pendingManagerDeposits = allDeposits.filter(
-                  (d) => d.to === 'Manager' && (d.status || 'Approved') === 'Pending'
-                );
-                if (pendingManagerDeposits.length === 0) return null;
+                const drawerEntries = isAdmin
+                  ? shift.deposits || []
+                  : allDeposits.filter(
+                      (d) =>
+                        (d.type || 'Deposit') === 'Deposit' &&
+                        d.to === 'Manager' &&
+                        ((d.status || 'Approved') === 'Pending' ||
+                          (d.status === 'Rejected' &&
+                            new Date(d.timestamp).getTime() >= shiftOpenedMs))
+                    );
+                if (drawerEntries.length === 0) return null;
                 return (
                 <div className="stack-sm" style={{ borderTop: '1px dashed var(--border)', paddingTop: 8 }}>
                   <div className="muted" style={{ fontSize: 11.5, fontWeight: 700 }}>
-                    Pending Manager Approval ({pendingManagerDeposits.length})
+                    {isAdmin
+                      ? `Cash Entries — Admin (${drawerEntries.length})`
+                      : `Manager Handover Approvals (${drawerEntries.length})`}
                   </div>
-                  <div className="stack-sm" style={{ maxHeight: 190, overflowY: 'auto' }}>
-                    {pendingManagerDeposits.map((d) => {
+                  <div className="stack-sm" style={{ maxHeight: 240, overflowY: 'auto' }}>
+                    {drawerEntries.map((d) => {
                       const depStatus = d.status || 'Approved';
-                      const isPendingMgr = d.to === 'Manager' && depStatus === 'Pending';
+                      const isRecd = d.type === 'Received';
+                      const isPendingMgr =
+                        !isRecd && d.to === 'Manager' && depStatus === 'Pending';
                       return (
-                        <div key={d.id} className="split-stat" style={{ fontSize: 12, alignItems: 'center', gap: 8 }}>
-                          <div style={{ minWidth: 0 }}>
-                            <div style={{ display: 'flex', alignItems: 'center', gap: 4, flexWrap: 'wrap' }}>
-                              <span className="pill pill-amber">To {d.to}</span>
-                              <span className="pill pill-amber">{depStatus}</span>
-                              {d.note ? <span className="muted"> • {d.note}</span> : null}
+                        <div key={d.id} className="stack-xs" style={{ fontSize: 12, borderBottom: '1px solid var(--border)', paddingBottom: 6 }}>
+                          {editingDepId === d.id ? (
+                            <div className="stack-xs no-print">
+                              <div className="grid-2">
+                                <select
+                                  className="input input-sm"
+                                  value={editDepTo}
+                                  onChange={(e) => setEditDepTo(e.target.value as 'Manager' | 'Bank')}
+                                >
+                                  <option value="Manager">Manager</option>
+                                  <option value="Bank">Bank</option>
+                                </select>
+                                <input
+                                  type="number"
+                                  className="input input-sm"
+                                  value={editDepAmount}
+                                  onChange={(e) => setEditDepAmount(e.target.value)}
+                                />
+                              </div>
+                              <div className="row-actions" style={{ gap: 4 }}>
+                                <input
+                                  className="input input-sm"
+                                  placeholder="Note"
+                                  value={editDepNote}
+                                  onChange={(e) => setEditDepNote(e.target.value)}
+                                />
+                                <button
+                                  type="button"
+                                  className="btn btn-success btn-sm"
+                                  onClick={() => {
+                                    const amt = parseFloat(editDepAmount);
+                                    if (!(amt > 0)) return;
+                                    editCashDeposit(d.id, {
+                                      amount: amt,
+                                      to: editDepTo,
+                                      note: editDepNote,
+                                    });
+                                    setEditingDepId(null);
+                                    onShowToast('Cash entry updated');
+                                  }}
+                                >
+                                  <Check size={12} />
+                                </button>
+                                <button
+                                  type="button"
+                                  className="btn btn-ghost btn-sm"
+                                  onClick={() => setEditingDepId(null)}
+                                >
+                                  <X size={12} />
+                                </button>
+                              </div>
                             </div>
-                            <div className="muted" style={{ fontSize: 10.5, marginTop: 2 }}>
-                              {formatDateTime(d.timestamp)}
+                          ) : (
+                            <div className="split-stat" style={{ alignItems: 'center', gap: 8 }}>
+                              <div style={{ minWidth: 0 }}>
+                                <div style={{ display: 'flex', alignItems: 'center', gap: 4, flexWrap: 'wrap' }}>
+                                  <span className={`pill ${isRecd ? 'pill-blue' : 'pill-amber'}`}>
+                                    {isRecd ? `Recd ← ${d.to}` : `${d.source === 'Manager' ? 'Mgr ' : ''}To ${d.to}`}
+                                  </span>
+                                  {!isRecd && (
+                                    <span
+                                      className={`pill ${
+                                        depStatus === 'Approved'
+                                          ? 'pill-green'
+                                          : depStatus === 'Rejected'
+                                            ? 'pill-red'
+                                            : 'pill-amber'
+                                      }`}
+                                    >
+                                      {depStatus}
+                                    </span>
+                                  )}
+                                  {d.note ? <span className="muted"> • {d.note}</span> : null}
+                                  {d.originalAmount && Math.abs(d.originalAmount - d.amount) > 0.009 ? (
+                                    <span className="muted"> (Sent {formatCurrency(d.originalAmount)})</span>
+                                  ) : null}
+                                </div>
+                                <div className="muted" style={{ fontSize: 10.5, marginTop: 2 }}>
+                                  {formatDateTime(d.timestamp)}
+                                </div>
+                                {d.editedBy && d.editedAt && (
+                                  <div className="muted" style={{ fontSize: 10.5, color: '#b45309' }}>
+                                    Edited by {d.editedBy} • {formatDateTime(d.editedAt)}
+                                  </div>
+                                )}
+                              </div>
+                              <div className="row-actions" style={{ gap: 4, flexShrink: 0, flexWrap: 'wrap', justifyContent: 'flex-end' }}>
+                                <strong className={isRecd || depStatus === 'Rejected' ? 'text-green' : 'text-red'}>
+                                  {isRecd || depStatus === 'Rejected' ? '+' : '-'}{formatCurrency(d.amount)}
+                                </strong>
+                                {depStatus === 'Rejected' && (
+                                  <span className="muted" style={{ fontSize: 10.5 }}>
+                                    (In Drawer)
+                                  </span>
+                                )}
+                                {isDedicatedManager && isPendingMgr && (
+                                  mgrEditRecdId === d.id ? (
+                                    <div className="row-actions no-print" style={{ gap: 4 }}>
+                                      <input
+                                        type="number"
+                                        className="input input-sm"
+                                        style={{ width: 78 }}
+                                        placeholder="Recd ₹"
+                                        value={mgrEditRecdAmt}
+                                        onChange={(e) => setMgrEditRecdAmt(e.target.value)}
+                                      />
+                                      <button
+                                        type="button"
+                                        className="btn btn-success btn-sm"
+                                        onClick={() => {
+                                          const recd = parseFloat(mgrEditRecdAmt);
+                                          if (!(recd > 0)) return;
+                                          approveCashDeposit(d.id, recd);
+                                          setMgrEditRecdId(null);
+                                          onShowToast(`Accepted ₹${recd} (sent ₹${d.amount}) from counter.`);
+                                        }}
+                                        title="Save & Accept"
+                                      >
+                                        <Check size={12} /> Accept
+                                      </button>
+                                      <button
+                                        type="button"
+                                        className="btn btn-ghost btn-sm"
+                                        onClick={() => setMgrEditRecdId(null)}
+                                        title="Cancel"
+                                      >
+                                        <X size={12} />
+                                      </button>
+                                    </div>
+                                  ) : (
+                                    <div className="row-actions no-print" style={{ gap: 4 }}>
+                                      <button
+                                        type="button"
+                                        className="btn btn-secondary btn-sm"
+                                        onClick={() => {
+                                          setMgrEditRecdId(d.id);
+                                          setMgrEditRecdAmt(String(d.amount));
+                                        }}
+                                        title="Edit Received Amount"
+                                      >
+                                        <Pencil size={12} />
+                                      </button>
+                                      <button
+                                        type="button"
+                                        className="btn btn-success btn-sm"
+                                        onClick={() => {
+                                          approveCashDeposit(d.id);
+                                          onShowToast(`Accepted ₹${d.amount} cash deposit from counter.`);
+                                        }}
+                                      >
+                                        Accept
+                                      </button>
+                                      <button
+                                        type="button"
+                                        className="btn btn-danger btn-sm"
+                                        onClick={() => {
+                                          rejectCashDeposit(d.id);
+                                          onShowToast(`Rejected ₹${d.amount} cash deposit.`);
+                                        }}
+                                      >
+                                        Reject
+                                      </button>
+                                    </div>
+                                  )
+                                )}
+                                {isAdmin && (
+                                  <button
+                                    type="button"
+                                    className="btn btn-ghost btn-sm no-print"
+                                    onClick={() => {
+                                      setEditingDepId(d.id);
+                                      setEditDepTo(d.to);
+                                      setEditDepAmount(String(d.amount));
+                                      setEditDepNote(d.note || '');
+                                    }}
+                                    title="Edit Entry (Admin)"
+                                  >
+                                    <Pencil size={12} />
+                                  </button>
+                                )}
+                              </div>
                             </div>
-                          </div>
-                          <div className="row-actions" style={{ gap: 6, flexShrink: 0 }}>
-                            <strong className="text-red">-{formatCurrency(d.amount)}</strong>
-                            {isManager && isPendingMgr && (
-                              <button
-                                type="button"
-                                className="btn btn-success btn-sm"
-                                onClick={() => {
-                                  approveCashDeposit(d.id);
-                                  onShowToast(`Accepted ₹${d.amount} cash deposit from counter.`);
-                                }}
-                              >
-                                Accept
-                              </button>
-                            )}
-                          </div>
+                          )}
                         </div>
                       );
                     })}
