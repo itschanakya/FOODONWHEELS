@@ -1,12 +1,16 @@
 import React, { useMemo, useRef, useState } from 'react';
 import {
+  Clock,
   Eye,
   EyeOff,
+  Flame,
   LogIn,
   MapPin,
   Minus,
   Plus,
+  ShieldCheck,
   ShoppingBag,
+  Sparkles,
   UserPlus,
 } from 'lucide-react';
 import { BrandLogo } from './BrandLogo';
@@ -197,6 +201,54 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({
       <section className="site-hero">
         <div className="site-hero-inner">
           <div className="site-hero-text">
+            {/* Top Hero Headline & Highlights */}
+            <div
+              style={{
+                display: 'flex',
+                flexWrap: 'wrap',
+                alignItems: 'center',
+                justifyContent: 'space-between',
+                gap: 10,
+                padding: '10px 14px',
+                marginBottom: 'clamp(6px, 1vh, 12px)',
+                borderRadius: 12,
+                background: 'linear-gradient(135deg, rgba(37, 99, 235, 0.22), rgba(15, 23, 42, 0.72))',
+                border: '1px solid rgba(148, 163, 184, 0.22)',
+              }}
+            >
+              <div style={{ minWidth: 220 }}>
+                <div
+                  style={{
+                    display: 'inline-flex',
+                    alignItems: 'center',
+                    gap: 6,
+                    fontSize: 11,
+                    fontWeight: 700,
+                    color: '#fbbf24',
+                    textTransform: 'uppercase',
+                    letterSpacing: '0.06em',
+                    marginBottom: 2,
+                  }}
+                >
+                  <Flame size={13} /> Freshly Prepared on Wheels
+                </div>
+                <div style={{ fontSize: 'clamp(16px, 1.5vw, 20px)', fontWeight: 800, color: '#f8fafc', lineHeight: 1.2 }}>
+                  {CART_SETTINGS.cartName} &mdash; Hot Burgers, Momos, Wraps &amp; Biryani
+                </div>
+              </div>
+              <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6 }}>
+                <span className="pill" style={{ background: 'rgba(16, 185, 129, 0.18)', color: '#6ee7b7', border: '1px solid rgba(16, 185, 129, 0.35)' }}>
+                  <Clock size={12} /> 15 min Pickup
+                </span>
+                <span className="pill" style={{ background: 'rgba(56, 189, 248, 0.18)', color: '#7dd3fc', border: '1px solid rgba(56, 189, 248, 0.35)' }}>
+                  <Sparkles size={12} /> {liveMenu.length} Live Dishes
+                </span>
+                <span className="pill" style={{ background: 'rgba(245, 158, 11, 0.18)', color: '#fcd34d', border: '1px solid rgba(245, 158, 11, 0.35)' }}>
+                  <ShieldCheck size={12} /> FSSAI Certified
+                </span>
+              </div>
+            </div>
+
             {/* Slow-Motion Floating Specials & Full Menu Strips (Left of Login Box) */}
             {(specials.length > 0 || liveMenu.length > 0) && (
               <div>
@@ -250,6 +302,78 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({
                 </div>
               </div>
             )}
+
+            {/* Bottom Quick Highlights & Order CTA Strip */}
+            <div
+              style={{
+                display: 'grid',
+                gridTemplateColumns: 'repeat(3, minmax(0, 1fr))',
+                gap: 10,
+                marginTop: 'clamp(8px, 1.2vh, 14px)',
+              }}
+            >
+              <div
+                style={{
+                  padding: '10px 12px',
+                  borderRadius: 10,
+                  background: 'rgba(15, 23, 42, 0.65)',
+                  border: '1px solid rgba(148, 163, 184, 0.2)',
+                }}
+              >
+                <div style={{ fontSize: 12, fontWeight: 700, color: '#f8fafc', marginBottom: 3 }}>
+                  Popular Categories
+                </div>
+                <div style={{ fontSize: 11.5, color: '#94a3b8', lineHeight: 1.4 }}>
+                  Burgers &bull; Momos &bull; Wraps &bull; Biryani &bull; Fries &bull; Combos
+                </div>
+              </div>
+
+              <div
+                style={{
+                  padding: '10px 12px',
+                  borderRadius: 10,
+                  background: 'rgba(15, 23, 42, 0.65)',
+                  border: '1px solid rgba(148, 163, 184, 0.2)',
+                }}
+              >
+                <div style={{ fontSize: 12, fontWeight: 700, color: '#f8fafc', marginBottom: 3 }}>
+                  Cart Hours &amp; Pickup
+                </div>
+                <div style={{ fontSize: 11.5, color: '#94a3b8', lineHeight: 1.4 }}>
+                  Open Daily: 11:00 AM &ndash; 11:00 PM &bull; UPI / Cash / Card
+                </div>
+              </div>
+
+              <div
+                style={{
+                  padding: '10px 12px',
+                  borderRadius: 10,
+                  background: 'rgba(37, 99, 235, 0.18)',
+                  border: '1px solid rgba(59, 130, 246, 0.35)',
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'space-between',
+                  gap: 8,
+                }}
+              >
+                <div>
+                  <div style={{ fontSize: 12, fontWeight: 700, color: '#f8fafc' }}>
+                    Skip the Queue
+                  </div>
+                  <div style={{ fontSize: 11, color: '#bfdbfe' }}>
+                    Order online &amp; pay via UPI
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  className="btn btn-primary btn-sm"
+                  onClick={onOpenCustomerPortal}
+                  style={{ whiteSpace: 'nowrap' }}
+                >
+                  Order Now
+                </button>
+              </div>
+            </div>
           </div>
 
           <div
