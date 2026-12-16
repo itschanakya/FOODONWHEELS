@@ -35,14 +35,17 @@ const PosShell: React.FC = () => {
     });
   };
 
-  // Manager does not use Billing; Warehouse only uses Demand, Stock, Inventory
+  // Reset tab on logout; Manager does not use Billing; Warehouse only uses Demand, Stock, Inventory
   useEffect(() => {
-    if (isAuthenticated && role === 'Counter' && activeTab === 'stock') {
+    if (!isAuthenticated) {
       setActiveTab('billing');
-    } else if (isAuthenticated && role === 'Manager' && activeTab === 'billing') {
+      return;
+    }
+    if (role === 'Counter' && activeTab === 'stock') {
+      setActiveTab('billing');
+    } else if (role === 'Manager' && activeTab === 'billing') {
       setActiveTab('online');
     } else if (
-      isAuthenticated &&
       role === 'Warehouse' &&
       activeTab !== 'demand' &&
       activeTab !== 'stock' &&

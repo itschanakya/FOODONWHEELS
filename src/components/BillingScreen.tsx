@@ -135,16 +135,21 @@ export const BillingScreen: React.FC<BillingScreenProps> = ({ onShowToast }) => 
   };
 
   const filteredItems = useMemo(() => {
-    return liveItems.filter((item) => {
-      if (getMaxServings(item) <= 0) return false;
-      const catOk =
-        selectedCategory === 'All' ||
-        (selectedCategory === "Today's Special" && item.tag === "Today's Special") ||
-        (selectedCategory === 'Offers' && item.tag === 'Offer') ||
-        item.category === selectedCategory;
-      const searchOk = item.name.toLowerCase().includes(search.toLowerCase());
-      return catOk && searchOk;
-    });
+    return liveItems
+      .filter((item) => {
+        const catOk =
+          selectedCategory === 'All' ||
+          (selectedCategory === "Today's Special" && item.tag === "Today's Special") ||
+          (selectedCategory === 'Offers' && item.tag === 'Offer') ||
+          item.category === selectedCategory;
+        const searchOk = item.name.toLowerCase().includes(search.toLowerCase());
+        return catOk && searchOk;
+      })
+      .sort((a, b) => {
+        const aInStock = getMaxServings(a) > 0 ? 1 : 0;
+        const bInStock = getMaxServings(b) > 0 ? 1 : 0;
+        return bInStock - aInStock;
+      });
   }, [liveItems, selectedCategory, search, batches, activeCounterId]);
 
   // Calculate live bill totals

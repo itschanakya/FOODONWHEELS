@@ -52,11 +52,32 @@ import {
 } from '../utils/inventory';
 
 const STORAGE_KEY = 'frostbyte_pos_state_v2';
+const EXPIRY_MIGRATION_KEY = 'fow_expiry_extended_2m_v1';
+
+function getTwoMonthsIsoDate(): string {
+  const d = new Date();
+  d.setDate(d.getDate() + 60);
+  return d.toISOString().slice(0, 10);
+}
+
+function extendBatchesToTwoMonths(batches: StockBatch[]): { batches: StockBatch[]; changed: boolean } {
+  const minExpiry = getTwoMonthsIsoDate();
+  let changed = false;
+  const next = batches.map((b) => {
+    if (!b.expiryDate || b.expiryDate < minExpiry) {
+      changed = true;
+      return { ...b, expiryDate: minExpiry };
+    }
+    return b;
+  });
+  return { batches: next, changed };
+}
 
 export const STAFF_CREDENTIALS: Record<
   string,
   { password: string; role: Role; displayName: string; counterId?: string }
 > = {
+  counter: { password: '123', role: 'Counter', displayName: 'Counter A', counterId: 'counter-a' },
   warehouse: { password: '456', role: 'Warehouse', displayName: 'Frozen Warehouse', counterId: 'warehouse' },
   manager: { password: '1234', role: 'Manager', displayName: 'Cart Manager' },
   admin: { password: '9999', role: 'Admin', displayName: 'Owner / Admin' },
@@ -101,7 +122,7 @@ const DEFAULT_STAFF_USERS: StaffUser[] = Object.entries(STAFF_CREDENTIALS).map(
 );
 
 function normalizeNumericStaffUsers(users: StaffUser[]): StaffUser[] {
-  return users.map((u) => {
+  const normalized = users.map((u) => {
     const key = u.userId.trim().toLowerCase();
     const raw = String(u.password ?? '');
     if (/^\d+$/.test(raw)) return u;
@@ -113,6 +134,16 @@ function normalizeNumericStaffUsers(users: StaffUser[]): StaffUser[] {
       password: digitsOnly || STAFF_CREDENTIALS[key]?.password || '123',
     };
   });
+  if (!normalized.some((u) => u.role === 'Counter')) {
+    normalized.unshift({
+      userId: 'counter',
+      password: STAFF_CREDENTIALS.counter.password,
+      role: 'Counter',
+      displayName: STAFF_CREDENTIALS.counter.displayName,
+      counterId: STAFF_CREDENTIALS.counter.counterId,
+    });
+  }
+  return normalized;
 }
 
 function loadInitialState(): PersistedState {
@@ -141,8 +172,10 @@ function loadInitialState(): PersistedState {
       parsed.demands = parsed.demands ?? SEED_DEMANDS;
       parsed.customers = parsed.customers ?? SEED_CUSTOMERS;
       parsed.onlineOrders = parsed.onlineOrders ?? SEED_ONLINE_ORDERS;
-      parsed.isAuthenticated = parsed.isAuthenticated ?? false;
-      parsed.loggedInUser = parsed.loggedInUser ?? '';
+      // Always start unauthenticated so the home page is always the login page
+      // and closing/reopening the browser requires re-login.
+      parsed.isAuthenticated = false;
+      parsed.loggedInUser = '';
       parsed.appSettings = parsed.appSettings ?? {
         cartName: CART_SETTINGS.cartName,
         address: CART_SETTINGS.address,
@@ -170,6 +203,9 @@ function loadInitialState(): PersistedState {
         parsed.role === 'Warehouse'
           ? 'warehouse'
           : parsed.activeCounterId ?? 'counter-a';
+      if (Array.isArray(parsed.batches) && localStorage.getItem(EXPIRY_MIGRATION_KEY) !== '1') {
+        parsed.batches = extendBatchesToTwoMonths(parsed.batches).batches;
+      }
       return parsed;
     }
   } catch {
@@ -431,7 +467,9 @@ export const PosProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         const hasDupOrders =
           Array.isArray(data.onlineOrders) &&
           new Set(data.onlineOrders.map((x: OnlineOrder) => x.id)).size !== data.onlineOrders.length;
-        skipNextSync.current = !hasDupOrders;
+        const shouldExtendExpiry =
+          typeof window !== 'undefined' && localStorage.getItem(EXPIRY_MIGRATION_KEY) !== '1';
+        let expiryChanged = false;
 
         setState((prev) => {
           const dedupById = <T extends { id: string }>(arr: T[]): T[] => {
@@ -445,7 +483,12 @@ export const PosProvider: React.FC<{ children: React.ReactNode }> = ({ children 
           const loadedBills: Bill[] = dedupById(data.bills ?? prev.bills);
           const loadedOrders: OnlineOrder[] = dedupById(data.onlineOrders ?? prev.onlineOrders);
           const loadedExpenses: ExpenseEntry[] = dedupById(data.expenses ?? prev.expenses);
-          const loadedBatches: StockBatch[] = dedupById(data.batches ?? prev.batches);
+          const rawBatches: StockBatch[] = dedupById(data.batches ?? prev.batches);
+          const extended = shouldExtendExpiry
+            ? extendBatchesToTwoMonths(rawBatches)
+            : { batches: rawBatches, changed: false };
+          expiryChanged = extended.changed;
+          const loadedBatches: StockBatch[] = extended.batches;
 
           const rawLocations: StoreLocation[] = data.locations ?? prev.locations;
           const cleanedLocations = rawLocations.filter(
@@ -482,6 +525,14 @@ export const PosProvider: React.FC<{ children: React.ReactNode }> = ({ children 
                 : DEFAULT_STAFF_USERS,
           };
         });
+        if (shouldExtendExpiry) {
+          try {
+            localStorage.setItem(EXPIRY_MIGRATION_KEY, '1');
+          } catch {
+            // ignore
+          }
+        }
+        skipNextSync.current = !hasDupOrders && !expiryChanged;
       } catch {
         if (active) setDbConnected(false);
       }
@@ -496,8 +547,13 @@ export const PosProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   }, []);
 
   useEffect(() => {
+    const stateToPersist: PersistedState = {
+      ...state,
+      isAuthenticated: false,
+      loggedInUser: '',
+    };
     try {
-      localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
+      localStorage.setItem(STORAGE_KEY, JSON.stringify(stateToPersist));
     } catch {
       // ignore storage quota errors
     }
@@ -516,7 +572,7 @@ export const PosProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     fetch('/api/sync-state', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(state),
+      body: JSON.stringify(stateToPersist),
     })
       .then((r) => setDbConnected(r.ok))
       .catch(() => setDbConnected(false))

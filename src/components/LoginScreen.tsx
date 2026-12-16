@@ -74,13 +74,12 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({
   const renderMenuCard = (
     item: (typeof liveMenu)[number],
     keyPrefix: string,
-    photoHeight: number,
     showPromoTag: boolean
   ) => {
     const qty = cartCounts[item.id] || 0;
     return (
       <div key={`${keyPrefix}-${item.id}`} className="site-dish-card">
-        <div className="tile-photo-wrap" style={{ height: photoHeight }}>
+        <div className="tile-photo-wrap site-dish-photo">
           {item.image && (
             <img src={item.image} alt={item.name} className="tile-photo" />
           )}
@@ -198,25 +197,12 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({
       <section className="site-hero">
         <div className="site-hero-inner">
           <div className="site-hero-text">
-            <h1>Crispy Burgers, Loaded Fries &amp; Thick Shakes on Wheels</h1>
-            <div className="row-actions" style={{ marginTop: 18 }}>
-              <button
-                className="btn btn-primary btn-lg"
-                onClick={onOpenCustomerPortal}
-              >
-                <ShoppingBag size={17} /> Order Online / Register
-              </button>
-              <a href="#menu-showcase" className="btn btn-secondary btn-lg">
-                Explore Menu ({liveMenu.length})
-              </a>
-            </div>
-
             {/* Slow-Motion Floating Specials & Full Menu Strips (Left of Login Box) */}
             {(specials.length > 0 || liveMenu.length > 0) && (
-              <div style={{ marginTop: 18 }}>
+              <div>
                 <div
                   className="row-actions"
-                  style={{ justifyContent: 'space-between', marginBottom: 6 }}
+                  style={{ justifyContent: 'space-between', marginBottom: 4 }}
                 >
                   <span style={{ fontSize: 13, fontWeight: 700, color: '#e2e8f0' }}>
                     Today&apos;s Specials &amp; Combos
@@ -233,10 +219,10 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({
                 <div className="site-marquee-wrap" style={{ color: 'var(--text)' }}>
                   <div className="site-marquee-track specials">
                     {(specials.length > 0 ? specials : liveMenu).map((item) =>
-                      renderMenuCard(item, 'hero-sp-a', 115, true)
+                      renderMenuCard(item, 'hero-sp-a', true)
                     )}
                     {(specials.length > 0 ? specials : liveMenu).map((item) =>
-                      renderMenuCard(item, 'hero-sp-b', 115, true)
+                      renderMenuCard(item, 'hero-sp-b', true)
                     )}
                   </div>
                 </div>
@@ -244,10 +230,10 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({
             )}
 
             {liveMenu.length > 0 && (
-              <div id="menu-showcase" style={{ marginTop: 12 }}>
+              <div id="menu-showcase" style={{ marginTop: 'clamp(6px, 1vh, 12px)' }}>
                 <div
                   className="row-actions"
-                  style={{ justifyContent: 'space-between', marginBottom: 6 }}
+                  style={{ justifyContent: 'space-between', marginBottom: 4 }}
                 >
                   <span style={{ fontSize: 13, fontWeight: 700, color: '#e2e8f0' }}>
                     Full Cart Menu ({liveMenu.length})
@@ -258,8 +244,8 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({
                 </div>
                 <div className="site-marquee-wrap" style={{ color: 'var(--text)' }}>
                   <div className="site-marquee-track menu">
-                    {liveMenu.map((item) => renderMenuCard(item, 'hero-mn-a', 110, false))}
-                    {liveMenu.map((item) => renderMenuCard(item, 'hero-mn-b', 110, false))}
+                    {liveMenu.map((item) => renderMenuCard(item, 'hero-mn-a', false))}
+                    {liveMenu.map((item) => renderMenuCard(item, 'hero-mn-b', false))}
                   </div>
                 </div>
               </div>
@@ -279,7 +265,7 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({
               </div>
             </div>
 
-            <form onSubmit={handleSubmit} className="stack-sm" style={{ gap: 12 }}>
+            <form onSubmit={handleSubmit} className="site-hero-login-form">
               <label className="field" style={{ gap: 5 }}>
                 <span style={{ fontSize: 12.5, fontWeight: 700, color: '#1f2937' }}>User ID</span>
                 <input
@@ -369,14 +355,13 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({
               <div className="login-demo-roles-title">Quick demo roles</div>
               <div className="login-demo-roles-list">
                 {(['Counter', 'Warehouse', 'Manager', 'Admin'] as const).map((r) => {
-                  const list =
-                    staffUsers && staffUsers.length > 0
-                      ? staffUsers
-                      : Object.entries(STAFF_CREDENTIALS).map(([uid, info]) => ({
-                          userId: uid,
-                          ...info,
-                        }));
-                  const match = list.find((u) => u.role === r);
+                  const fallbackList = Object.entries(STAFF_CREDENTIALS).map(([uid, info]) => ({
+                    userId: uid,
+                    ...info,
+                  }));
+                  const match =
+                    (staffUsers && staffUsers.find((u) => u.role === r)) ||
+                    fallbackList.find((u) => u.role === r);
                   if (!match) return null;
                   return (
                     <button

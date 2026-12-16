@@ -67,10 +67,21 @@ export const CustomerMobilePortal: React.FC<CustomerMobilePortalProps> = ({
     locations.find((l) => l.id === targetCounterId)?.name ?? 'Counter A';
   const trimmedCounterName = activeCounterName.split(' (')[0];
 
+  const DEFAULT_GEOTAG_URL = 'https://maps.google.com/?q=12.9716,77.6412';
+
   const savedProfile = (() => {
     try {
       const raw = localStorage.getItem(CUST_STORAGE_KEY);
-      return raw ? (JSON.parse(raw) as { name: string; phone: string; email: string; address: string }) : null;
+      return raw
+        ? (JSON.parse(raw) as {
+            name?: string;
+            phone?: string;
+            email?: string;
+            address?: string;
+            geotagUrl?: string;
+            registered?: boolean;
+          })
+        : null;
     } catch {
       return null;
     }
@@ -86,7 +97,12 @@ export const CustomerMobilePortal: React.FC<CustomerMobilePortalProps> = ({
   const [view, setView] = useState<'menu' | 'checkout' | 'tracker' | 'register'>(() =>
     initialCart && Object.values(initialCart).some((q) => q > 0) ? 'checkout' : 'menu'
   );
-  const [isRegistered, setIsRegistered] = useState<boolean>(Boolean(savedProfile));
+  const [isRegistered, setIsRegistered] = useState<boolean>(
+    Boolean(
+      savedProfile?.registered ??
+        (savedProfile?.name && savedProfile?.phone && savedProfile?.email)
+    )
+  );
   const [justPlacedOrderNo, setJustPlacedOrderNo] = useState<string | null>(null);
 
   const [custName, setCustName] = useState(savedProfile?.name || '');
@@ -100,7 +116,9 @@ export const CustomerMobilePortal: React.FC<CustomerMobilePortalProps> = ({
   );
   const [custOptIn, setCustOptIn] = useState(true);
   const [regError, setRegError] = useState('');
-  const [geotagUrl, setGeotagUrl] = useState('https://maps.google.com/?q=12.9716,77.6412');
+  const [geotagUrl, setGeotagUrl] = useState(
+    savedProfile?.geotagUrl || DEFAULT_GEOTAG_URL
+  );
   const [locating, setLocating] = useState(false);
   const [activeOrderId, setActiveOrderId] = useState<string | null>(() => {
     try {
@@ -116,6 +134,33 @@ export const CustomerMobilePortal: React.FC<CustomerMobilePortalProps> = ({
   const [compliments, setCompliments] = useState<string[]>(['⚡ Fast Served']);
   const [nowMs, setNowMs] = useState(() => Date.now());
   const frozenAtRef = React.useRef<Record<string, number>>({});
+
+  // Auto-save entered customer details (name, phone, address, geotag) as default
+  useEffect(() => {
+    const hasDetails =
+      custName.trim() !== '' ||
+      custPhone.trim() !== '' ||
+      custEmail.trim() !== '' ||
+      custAddr.trim() !== '' ||
+      atCartOrTakeaway ||
+      geotagUrl !== DEFAULT_GEOTAG_URL;
+    if (!hasDetails) return;
+    try {
+      localStorage.setItem(
+        CUST_STORAGE_KEY,
+        JSON.stringify({
+          name: custName,
+          phone: custPhone,
+          email: custEmail,
+          address: atCartOrTakeaway ? 'At Cart / Takeaway' : custAddr,
+          geotagUrl,
+          registered: isRegistered,
+        })
+      );
+    } catch {
+      // ignore
+    }
+  }, [custName, custPhone, custEmail, custAddr, atCartOrTakeaway, geotagUrl, isRegistered]);
 
   const liveMenu = useMemo(
     () => menuItems.filter((m) => m.status === 'Live'),
@@ -271,6 +316,8 @@ export const CustomerMobilePortal: React.FC<CustomerMobilePortalProps> = ({
           phone: clean,
           email: custEmail.trim(),
           address: finalAddr,
+          geotagUrl,
+          registered: true,
         })
       );
     } catch {

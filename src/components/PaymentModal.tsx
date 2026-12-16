@@ -257,7 +257,7 @@ export const PaymentModal: React.FC<PaymentModalProps> = ({
     };
 
     return (
-      <div className="pos-keypad" style={{ gap: 10 }} role="group" aria-label="Cash Numeric Keypad">
+      <div className="pos-keypad" role="group" aria-label="Cash Numeric Keypad">
         {['1', '2', '3', '4', '5', '6', '7', '8', '9', 'C', '0', 'BACK'].map(
           (key) => (
             <button
@@ -266,12 +266,6 @@ export const PaymentModal: React.FC<PaymentModalProps> = ({
               className={`pos-keypad-btn ${
                 key === 'C' || key === 'BACK' ? 'action' : ''
               }`}
-              style={{
-                height: 64,
-                fontSize: key === 'C' ? 16 : 30,
-                fontWeight: 800,
-                borderRadius: 12,
-              }}
               onClick={() => pressKey(key)}
               aria-label={
                 key === 'C'
@@ -323,7 +317,7 @@ export const PaymentModal: React.FC<PaymentModalProps> = ({
           >
             <div
               style={{
-                padding: '10px 14px',
+                padding: 'clamp(6px, 1vh, 10px) 12px',
                 borderRadius: 12,
                 border: '2px solid',
                 ...(isExactCash || isMoreCash
@@ -342,14 +336,14 @@ export const PaymentModal: React.FC<PaymentModalProps> = ({
               <div style={{ fontSize: 11, fontWeight: 800, letterSpacing: '0.05em', textTransform: 'uppercase' }}>
                 Total Bill
               </div>
-              <div style={{ fontSize: 26, fontWeight: 900, lineHeight: 1.15, marginTop: 2, fontVariantNumeric: 'tabular-nums' }}>
+              <div style={{ fontSize: 'clamp(19px, 2.5vh, 26px)', fontWeight: 900, lineHeight: 1.15, marginTop: 2, fontVariantNumeric: 'tabular-nums' }}>
                 {formatCurrency(grandTotal)}
               </div>
             </div>
 
             <div
               style={{
-                padding: '10px 14px',
+                padding: 'clamp(6px, 1vh, 10px) 12px',
                 borderRadius: 12,
                 border: '2px solid',
                 ...(isExactCash
@@ -378,7 +372,7 @@ export const PaymentModal: React.FC<PaymentModalProps> = ({
                     ? 'Change to Return'
                     : 'Balance Left'}
               </div>
-              <div style={{ fontSize: 26, fontWeight: 900, lineHeight: 1.15, marginTop: 2, fontVariantNumeric: 'tabular-nums' }}>
+              <div style={{ fontSize: 'clamp(19px, 2.5vh, 26px)', fontWeight: 900, lineHeight: 1.15, marginTop: 2, fontVariantNumeric: 'tabular-nums' }}>
                 {isMoreCash
                   ? formatCurrency(changeDue)
                   : formatCurrency(balanceToCollect)}

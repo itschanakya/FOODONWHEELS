@@ -2,6 +2,7 @@ import React, { useMemo, useRef, useState } from 'react';
 import {
   ChevronDown,
   ChevronRight,
+  ChevronUp,
   Clock,
   Download,
   Eye,
@@ -84,6 +85,7 @@ export const BillsScreen: React.FC<BillsScreenProps> = ({ onShowToast }) => {
   const [nextOpeningCash, setNextOpeningCash] = useState(
     String(shift.countedCash ?? 2000)
   );
+  const [showCashDrawer, setShowCashDrawer] = useState(true);
   const cashDrawerRef = useRef<HTMLDivElement | null>(null);
   const shiftInputRef = useRef<HTMLInputElement | null>(null);
 
@@ -775,8 +777,11 @@ export const BillsScreen: React.FC<BillsScreenProps> = ({ onShowToast }) => {
                     type="button"
                     className={`btn btn-sm ${shift.isOpen ? 'btn-success' : 'btn-secondary'}`}
                     onClick={() => {
-                      cashDrawerRef.current?.scrollIntoView({ behavior: 'smooth', block: 'center' });
-                      shiftInputRef.current?.focus();
+                      setShowCashDrawer(true);
+                      setTimeout(() => {
+                        cashDrawerRef.current?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+                        shiftInputRef.current?.focus();
+                      }, 0);
                     }}
                     title="Jump to Cash Drawer Shift Controls"
                   >
@@ -789,8 +794,11 @@ export const BillsScreen: React.FC<BillsScreenProps> = ({ onShowToast }) => {
                       type="button"
                       className="btn btn-primary btn-sm"
                       onClick={() => {
-                        cashDrawerRef.current?.scrollIntoView({ behavior: 'smooth', block: 'center' });
-                        shiftInputRef.current?.focus();
+                        setShowCashDrawer(true);
+                        setTimeout(() => {
+                          cashDrawerRef.current?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+                          shiftInputRef.current?.focus();
+                        }, 0);
                       }}
                     >
                       {shift.isOpen ? 'Close Shift' : 'Open Next Shift'}
@@ -1456,11 +1464,31 @@ export const BillsScreen: React.FC<BillsScreenProps> = ({ onShowToast }) => {
           </div>
 
           <div ref={cashDrawerRef} className="card pad-md">
-            <div className="row-actions" style={{ justifyContent: 'space-between' }}>
+            <div
+              className="row-actions"
+              style={{ justifyContent: 'space-between', cursor: 'pointer' }}
+              onClick={() => setShowCashDrawer((prev) => !prev)}
+            >
               <h3>Cash Drawer</h3>
-              {isManager && <span className="pill pill-slate">Read-Only</span>}
+              <div className="row-actions" style={{ gap: 6 }}>
+                {isManager && <span className="pill pill-slate">Read-Only</span>}
+                <button
+                  type="button"
+                  className="icon-btn"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    setShowCashDrawer((prev) => !prev);
+                  }}
+                  title={showCashDrawer ? 'Hide Cash Drawer' : 'Show Cash Drawer'}
+                  aria-label={showCashDrawer ? 'Hide Cash Drawer' : 'Show Cash Drawer'}
+                  aria-expanded={showCashDrawer}
+                >
+                  {showCashDrawer ? <ChevronUp size={16} /> : <ChevronDown size={16} />}
+                </button>
+              </div>
             </div>
-            <div className="stack-sm" style={{ marginTop: 10 }}>
+            {showCashDrawer && (
+              <div className="stack-sm" style={{ marginTop: 10 }}>
               {(shift.handedOverBy || shift.closedBy || shift.takenOverBy || shift.openedBy) && (
                 <div
                   className="stack-xs"
@@ -1664,7 +1692,8 @@ export const BillsScreen: React.FC<BillsScreenProps> = ({ onShowToast }) => {
                   )}
                 </div>
               )}
-            </div>
+              </div>
+            )}
           </div>
 
           <div className="card pad-md">

@@ -1011,7 +1011,7 @@ export const SEED_BATCHES: StockBatch[] = SEED_INGREDIENTS.flatMap((ing, idx) =>
   const code = ing.id.replace('ing-', '').toUpperCase().slice(0, 6);
   const counterQty = ing.unit === 'g' || ing.unit === 'ml' ? Math.max(ing.reorderLevel * 3, 1500) : Math.max(ing.reorderLevel * 2, 40);
   const warehouseQty = ing.unit === 'g' || ing.unit === 'ml' ? counterQty * 4 : counterQty * 5;
-  const expiryDays = ing.category === 'Veggies' || ing.category === 'Bakery' ? 5 + (idx % 4) : ing.category === 'Packaging' ? 365 : 30 + (idx % 30);
+  const expiryDays = ing.category === 'Packaging' ? 365 : 60 + (idx % 15);
 
   const batches: StockBatch[] = [
     {
@@ -1212,7 +1212,7 @@ export const SEED_DEMANDS: DemandOrder[] = [
         approvedQty: 30,
         dispatchedQty: 30,
         batchNo: 'BURGER-MS2',
-        expiryDate: offsetDate(5),
+        expiryDate: offsetDate(60),
       },
     ],
     managerNote: 'Dispatched with morning van',
