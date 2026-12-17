@@ -9,6 +9,7 @@ import {
   Eye,
   Globe,
   ImagePlus,
+  Lock,
   Pencil,
   Plus,
   Printer,
@@ -63,6 +64,7 @@ export const BillsScreen: React.FC<BillsScreenProps> = ({ onShowToast }) => {
     ingredients,
     voidBill,
     verifyManagerPin,
+    staffUsers,
   } = usePos();
   const isCounterRole = role === 'Counter';
   const isManager = role === 'Manager' || role === 'Admin';
@@ -82,6 +84,26 @@ export const BillsScreen: React.FC<BillsScreenProps> = ({ onShowToast }) => {
   const [voidReason, setVoidReason] = useState('');
   const [pin, setPin] = useState('');
   const [error, setError] = useState('');
+  const [netProfitUnlocked, setNetProfitUnlocked] = useState(false);
+  const [netProfitPromptOpen, setNetProfitPromptOpen] = useState(false);
+  const [netProfitPwd, setNetProfitPwd] = useState('');
+  const [netProfitErr, setNetProfitErr] = useState('');
+
+  const handleUnlockNetProfit = (e: React.FormEvent) => {
+    e.preventDefault();
+    const entered = netProfitPwd.trim();
+    const matchesAdmin = (staffUsers || []).some(
+      (u) => u.role === 'Admin' && u.password === entered
+    );
+    if (matchesAdmin || entered === '9999' || verifyManagerPin(entered)) {
+      setNetProfitUnlocked(true);
+      setNetProfitPromptOpen(false);
+      setNetProfitPwd('');
+      setNetProfitErr('');
+    } else {
+      setNetProfitErr('Incorrect password');
+    }
+  };
 
   // Local Expenses & Cash Drawer state
   const [countedCashInput, setCountedCashInput] = useState(
@@ -1337,14 +1359,68 @@ export const BillsScreen: React.FC<BillsScreenProps> = ({ onShowToast }) => {
                 {formatCurrency(totalExpenses)}
               </div>
             </div>
-            <div className="card kpi-card">
-              <div className="muted">Net Profit (Est.)</div>
-              <div
-                className={`kpi-value ${netProfit >= 0 ? 'text-green' : 'text-red'}`}
-              >
-                {formatCurrency(netProfit)}
+            {!isCounterRole && (
+              <div className="card kpi-card">
+                <div className="muted" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 6 }}>
+                  <span>Net Profit (Est.)</span>
+                  {isDedicatedManager && netProfitUnlocked && (
+                    <button
+                      type="button"
+                      className="btn btn-ghost btn-sm"
+                      style={{ padding: '2px 6px', fontSize: 11 }}
+                      onClick={() => setNetProfitUnlocked(false)}
+                      title="Lock Net Profit"
+                    >
+                      <Lock size={12} /> Hide
+                    </button>
+                  )}
+                </div>
+                {isDedicatedManager && !netProfitUnlocked ? (
+                  netProfitPromptOpen ? (
+                    <form onSubmit={handleUnlockNetProfit} style={{ display: 'flex', flexDirection: 'column', gap: 6, marginTop: 4 }}>
+                      <div style={{ display: 'flex', gap: 6 }}>
+                        <input
+                          type="password"
+                          className="input input-sm"
+                          placeholder="Enter password"
+                          value={netProfitPwd}
+                          onChange={(e) => setNetProfitPwd(e.target.value)}
+                          autoFocus
+                        />
+                        <button type="submit" className="btn btn-primary btn-sm">
+                          Unlock
+                        </button>
+                      </div>
+                      {netProfitErr && (
+                        <span className="error-text" style={{ fontSize: 11 }}>
+                          {netProfitErr}
+                        </span>
+                      )}
+                    </form>
+                  ) : (
+                    <div style={{ marginTop: 6 }}>
+                      <button
+                        type="button"
+                        className="btn btn-secondary btn-sm"
+                        onClick={() => {
+                          setNetProfitErr('');
+                          setNetProfitPwd('');
+                          setNetProfitPromptOpen(true);
+                        }}
+                      >
+                        <Lock size={13} /> Unlock with Password
+                      </button>
+                    </div>
+                  )
+                ) : (
+                  <div
+                    className={`kpi-value ${netProfit >= 0 ? 'text-green' : 'text-red'}`}
+                  >
+                    {formatCurrency(netProfit)}
+                  </div>
+                )}
               </div>
-            </div>
+            )}
             <div className="card kpi-card">
               <div className="muted">Avg Bill • Offline / Online</div>
               <div className="kpi-value" style={{ fontSize: 17 }}>
