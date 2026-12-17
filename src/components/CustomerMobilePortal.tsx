@@ -377,9 +377,11 @@ export const CustomerMobilePortal: React.FC<CustomerMobilePortalProps> = ({
       } catch (err) {
         resetFirebaseRecaptcha();
         const rawMsg = err instanceof Error ? err.message : '';
-        const isBillingOrQuota =
-          /billing-not-enabled|quota-exceeded|operation-not-allowed/i.test(rawMsg);
-        if (!isBillingOrQuota) {
+        const isFallbackable =
+          /billing-not-enabled|quota-exceeded|operation-not-allowed|already been rendered|captcha-check-failed|invalid-app-credential/i.test(
+            rawMsg
+          );
+        if (!isFallbackable) {
           setWelcomeError(
             rawMsg || 'Could not send SMS OTP. Please try again.'
           );

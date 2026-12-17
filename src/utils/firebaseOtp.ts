@@ -38,7 +38,7 @@ function getFirebaseAuth(): Auth {
   return cachedAuth;
 }
 
-export function resetFirebaseRecaptcha(): void {
+export function resetFirebaseRecaptcha(recaptchaContainerId = 'fow-firebase-recaptcha'): void {
   if (activeVerifier) {
     try {
       activeVerifier.clear();
@@ -47,6 +47,12 @@ export function resetFirebaseRecaptcha(): void {
     }
     activeVerifier = null;
   }
+  if (typeof document !== 'undefined') {
+    const el = document.getElementById(recaptchaContainerId);
+    if (el) {
+      el.innerHTML = '';
+    }
+  }
 }
 
 export async function sendFirebasePhoneOtp(
@@ -54,7 +60,7 @@ export async function sendFirebasePhoneOtp(
   recaptchaContainerId: string
 ): Promise<ConfirmationResult> {
   const auth = getFirebaseAuth();
-  resetFirebaseRecaptcha();
+  resetFirebaseRecaptcha(recaptchaContainerId);
 
   activeVerifier = new RecaptchaVerifier(auth, recaptchaContainerId, {
     size: 'invisible',
