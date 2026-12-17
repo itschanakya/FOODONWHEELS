@@ -2297,6 +2297,589 @@ input[type='number'] {
   box-shadow: 0 4px 14px rgba(15, 23, 42, 0.06);
 }
 
+/* QR Scanned Welcome Screen */
+.mob-welcome-topbar {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  text-align: center;
+  gap: 5px;
+}
+
+.mob-welcome-brand {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 2px;
+  min-width: 0;
+}
+
+.mob-welcome-title-row {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  flex-wrap: wrap;
+}
+
+.mob-welcome-brand-name {
+  font-size: 15px;
+  font-weight: 800;
+  color: #ffffff;
+  line-height: 1.15;
+}
+
+.mob-welcome-cart-pill {
+  display: inline-block;
+  padding: 2px 7px;
+  border-radius: 999px;
+  border: 1px solid rgba(251, 146, 60, 0.55);
+  background: rgba(234, 88, 12, 0.16);
+  color: #fdba74;
+  font-size: 9px;
+  font-weight: 800;
+  letter-spacing: 0.05em;
+}
+
+.mob-welcome-hours,
+.mob-welcome-loc {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  font-size: 10.5px;
+  color: rgba(255, 255, 255, 0.94);
+  font-weight: 600;
+}
+
+.mob-welcome-hero-meta {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 2px;
+  margin-top: 8px;
+}
+
+.mob-welcome-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: #4ade80;
+  flex-shrink: 0;
+}
+
+.mob-welcome-actions {
+  display: flex;
+  justify-content: center;
+  gap: 6px;
+  margin-top: 8px;
+  flex-shrink: 0;
+}
+
+.mob-welcome-action-btn.on-orange {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 4px 10px;
+  border-radius: 999px;
+  border: 1px solid rgba(255, 255, 255, 0.35);
+  background: rgba(255, 255, 255, 0.16);
+  color: #ffffff;
+  font-size: 10px;
+  font-weight: 700;
+  text-decoration: none;
+  cursor: pointer;
+  line-height: 1.2;
+  white-space: nowrap;
+}
+
+.mob-welcome-action-btn.on-orange:hover {
+  background: rgba(255, 255, 255, 0.25);
+}
+
+.mob-welcome-wrap {
+  padding: 10px 12px 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.mob-welcome-help-banner {
+  background: #ecfdf5;
+  border: 1px solid #a7f3d0;
+  color: #065f46;
+  border-radius: 12px;
+  padding: 10px 12px;
+  font-size: 12px;
+  line-height: 1.4;
+}
+
+.mob-welcome-link-btn {
+  background: none;
+  border: none;
+  padding: 0;
+  color: #047857;
+  font-weight: 800;
+  text-decoration: underline;
+  cursor: pointer;
+  font-size: inherit;
+}
+
+.mob-welcome-card {
+  background: #ffffff;
+  border-radius: 22px;
+  overflow: hidden;
+  border: 1px solid #e2e8f0;
+  box-shadow: 0 14px 32px rgba(15, 23, 42, 0.1);
+}
+
+.mob-welcome-hero {
+  background: linear-gradient(160deg, #f97316 0%, #ea580c 55%, #c2410c 100%);
+  padding: 16px 16px 14px;
+  text-align: center;
+  color: #ffffff;
+}
+
+.mob-welcome-qr-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  margin: 0 auto 8px;
+  padding: 4px;
+  border-radius: 12px;
+  background: rgba(255, 255, 255, 0.22);
+  border: 1px solid rgba(255, 255, 255, 0.35);
+  box-shadow: 0 4px 12px rgba(15, 23, 42, 0.14);
+}
+
+.mob-welcome-kicker {
+  font-size: 10px;
+  font-weight: 800;
+  letter-spacing: 0.08em;
+  color: rgba(255, 255, 255, 0.9);
+  text-transform: uppercase;
+}
+
+.mob-welcome-title {
+  margin: 4px 0 3px;
+  font-size: 19px;
+  font-weight: 900;
+  line-height: 1.2;
+  color: #ffffff;
+}
+
+.mob-welcome-sub {
+  margin: 0;
+  font-size: 12px;
+  line-height: 1.35;
+  color: rgba(255, 255, 255, 0.92);
+}
+
+.mob-welcome-form {
+  padding: 14px 14px 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.mob-welcome-field {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.mob-welcome-label {
+  font-size: 10.5px;
+  font-weight: 800;
+  letter-spacing: 0.06em;
+  color: #64748b;
+  text-transform: uppercase;
+}
+
+.mob-welcome-input-wrap,
+.mob-welcome-phone-group {
+  display: flex;
+  align-items: center;
+  border: 1.5px solid #cbd5e1;
+  border-radius: 12px;
+  background: #ffffff;
+  overflow: hidden;
+  transition: border-color 0.15s ease;
+}
+
+.mob-welcome-input-wrap:focus-within,
+.mob-welcome-phone-group:focus-within {
+  border-color: #ea580c;
+}
+
+.mob-welcome-input-ico {
+  margin-left: 12px;
+  color: #94a3b8;
+  flex-shrink: 0;
+}
+
+.mob-welcome-prefix {
+  padding: 9px 10px;
+  background: #f8fafc;
+  border-right: 1px solid #e2e8f0;
+  font-size: 13px;
+  font-weight: 700;
+  color: #334155;
+  flex-shrink: 0;
+}
+
+.mob-welcome-input {
+  width: 100%;
+  border: none;
+  outline: none;
+  padding: 9px 10px;
+  font-size: 13.5px;
+  color: #0f172a;
+  background: transparent;
+}
+
+.mob-welcome-input::placeholder {
+  color: #94a3b8;
+}
+
+.mob-welcome-otp-input {
+  text-align: center;
+  font-size: 20px;
+  font-weight: 800;
+  letter-spacing: 0.35em;
+}
+
+.mob-welcome-otp-info {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 12px;
+  color: #334155;
+  background: #f8fafc;
+  border: 1px solid #e2e8f0;
+  border-radius: 10px;
+  padding: 8px 10px;
+}
+
+.mob-welcome-demo-otp {
+  font-size: 11px;
+  font-weight: 800;
+  color: #c2410c;
+  background: #ffedd5;
+  padding: 3px 8px;
+  border-radius: 999px;
+}
+
+.mob-welcome-submit {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  width: 100%;
+  padding: 11px 14px;
+  border-radius: 12px;
+  border: none;
+  background: #0f172a;
+  color: #ffffff;
+  font-size: 14px;
+  font-weight: 800;
+  cursor: pointer;
+  box-shadow: 0 6px 16px rgba(15, 23, 42, 0.22);
+}
+
+.mob-welcome-submit:hover {
+  background: #1e293b;
+}
+
+.mob-welcome-skip {
+  background: none;
+  border: none;
+  color: #64748b;
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+  padding: 4px;
+  text-align: center;
+}
+
+.mob-welcome-skip:hover {
+  color: #0f172a;
+  text-decoration: underline;
+}
+
+.mob-welcome-otp-actions {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+}
+
+/* Welcome Bottom Perks, Preview & Trust */
+.mob-welcome-perks {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 8px;
+}
+
+.mob-welcome-perk {
+  background: #ffffff;
+  border: 1px solid #e2e8f0;
+  border-radius: 14px;
+  padding: 10px 6px;
+  text-align: center;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 2px;
+  box-shadow: 0 4px 10px rgba(15, 23, 42, 0.04);
+}
+
+.mob-welcome-perk-ico {
+  font-size: 16px;
+  line-height: 1.1;
+}
+
+.mob-welcome-perk strong {
+  font-size: 11px;
+  font-weight: 800;
+  color: #0f172a;
+}
+
+.mob-welcome-perk span:last-child {
+  font-size: 9.5px;
+  color: #64748b;
+  font-weight: 600;
+}
+
+.mob-welcome-preview {
+  background: #ffffff;
+  border: 1px solid #fed7aa;
+  border-radius: 16px;
+  padding: 11px 12px;
+  box-shadow: 0 4px 12px rgba(234, 88, 12, 0.06);
+}
+
+.mob-welcome-preview-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 8px;
+  font-size: 12px;
+  font-weight: 800;
+  color: #0f172a;
+}
+
+.mob-welcome-preview-tag {
+  font-size: 9.5px;
+  font-weight: 800;
+  color: #c2410c;
+  background: #ffedd5;
+  padding: 2px 8px;
+  border-radius: 999px;
+}
+
+.mob-welcome-preview-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.mob-welcome-preview-item {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 8px;
+  border-radius: 10px;
+  background: #f8fafc;
+  font-size: 12px;
+}
+
+.mob-welcome-preview-name {
+  flex: 1;
+  color: #1e293b;
+  font-weight: 600;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.mob-welcome-preview-price {
+  color: #ea580c;
+  font-size: 12.5px;
+  font-weight: 800;
+}
+
+.mob-welcome-trust {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  font-size: 10.5px;
+  color: #64748b;
+  font-weight: 600;
+  padding-top: 2px;
+}
+
+/* Prominent Top Dine-In & Takeaway Buttons */
+.mob-top-ordertype-row {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+  margin-top: 8px;
+}
+
+.mob-top-ordertype-btn {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  padding: 10px 12px;
+  border-radius: 12px;
+  border: 1.5px solid rgba(148, 163, 184, 0.35);
+  background: rgba(30, 41, 59, 0.85);
+  color: #cbd5e1;
+  font-size: 13.5px;
+  font-weight: 800;
+  cursor: pointer;
+  transition: background 0.15s ease, color 0.15s ease, border-color 0.15s ease;
+}
+
+.mob-top-ordertype-btn.active {
+  background: linear-gradient(135deg, #f97316 0%, #ea580c 100%);
+  border-color: #fdba74;
+  color: #ffffff;
+  box-shadow: 0 4px 12px rgba(234, 88, 12, 0.35);
+}
+
+/* Pictured UPI App Grid & Counter Pay CTA */
+.mob-upi-grid {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 8px;
+}
+
+.mob-upi-app-card {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  padding: 10px 6px;
+  border-radius: 12px;
+  border: 1.5px solid #e2e8f0;
+  background: #ffffff;
+  cursor: pointer;
+  transition: border-color 0.15s ease, box-shadow 0.15s ease, transform 0.1s ease;
+}
+
+.mob-upi-app-card:hover {
+  transform: translateY(-1px);
+  border-color: #cbd5e1;
+}
+
+.mob-upi-app-card.selected {
+  border-color: #ea580c;
+  background: #fff7ed;
+  box-shadow: 0 4px 12px rgba(234, 88, 12, 0.16);
+}
+
+.mob-upi-logo {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.mob-upi-app-name {
+  font-size: 11.5px;
+  font-weight: 800;
+  color: #0f172a;
+}
+
+.mob-upi-confirm-box {
+  background: #f8fafc;
+  border: 1.5px solid #fdba74;
+  border-radius: 12px;
+  padding: 10px 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.mob-upi-confirm-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 12.5px;
+  color: #0f172a;
+}
+
+.mob-upi-launch-link {
+  font-size: 11px;
+  font-weight: 700;
+  color: #2563eb;
+  text-decoration: underline;
+  white-space: nowrap;
+}
+
+.mob-upi-complete-btn {
+  width: 100%;
+  padding: 12px 14px;
+  border-radius: 12px;
+  border: none;
+  background: linear-gradient(135deg, #16a34a 0%, #15803d 100%);
+  color: #ffffff;
+  font-size: 13.5px;
+  font-weight: 800;
+  cursor: pointer;
+  box-shadow: 0 6px 14px rgba(22, 163, 74, 0.25);
+}
+
+.mob-or-divider {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin: 4px 0;
+  color: #94a3b8;
+  font-size: 11px;
+  font-weight: 800;
+}
+
+.mob-or-divider::before,
+.mob-or-divider::after {
+  content: '';
+  flex: 1;
+  height: 1px;
+  background: #e2e8f0;
+}
+
+.mob-counter-pay-btn {
+  width: 100%;
+  padding: 14px 16px;
+  border-radius: 14px;
+  border: none;
+  background: #0f172a;
+  color: #ffffff;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 3px;
+  cursor: pointer;
+  box-shadow: 0 8px 18px rgba(15, 23, 42, 0.22);
+}
+
+.mob-counter-pay-btn strong {
+  font-size: 14.5px;
+  font-weight: 800;
+}
+
+.mob-counter-pay-btn span {
+  font-size: 11px;
+  color: #cbd5e1;
+  font-weight: 600;
+}
+
 .mob-optin-box {
   display: flex;
   align-items: flex-start;

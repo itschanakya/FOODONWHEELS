@@ -2,16 +2,19 @@ import React, { useEffect, useMemo, useState } from 'react';
 import { createPortal } from 'react-dom';
 import {
   ArrowLeft,
+  ArrowRight,
   CheckCircle2,
   Clock,
   MapPin,
+  MessageCircle,
   Minus,
   Plus,
   Search,
   ShoppingBag,
   Sparkles,
   Star,
-  UserCheck,
+  User,
+  UtensilsCrossed,
   X,
 } from 'lucide-react';
 import { BrandLogo } from './BrandLogo';
@@ -19,6 +22,13 @@ import { usePos } from '../store/PosContext';
 import type { OnlineOrderStatus } from '../types';
 import { formatCurrency, formatDateTime } from '../utils/inventory';
 import { downloadCustomerBillPdf } from '../utils/pdfBill';
+import type { ConfirmationResult } from 'firebase/auth';
+import {
+  isFirebaseOtpEnabled,
+  resetFirebaseRecaptcha,
+  sendFirebasePhoneOtp,
+  verifyFirebasePhoneOtp,
+} from '../utils/firebaseOtp';
 
 interface CustomerMobilePortalProps {
   onClose?: () => void;
@@ -63,11 +73,28 @@ export const CustomerMobilePortal: React.FC<CustomerMobilePortalProps> = ({
       : '';
   const targetCounterId = dedicatedCartId || activeCounterId;
 
-  const activeCounterName =
-    locations.find((l) => l.id === targetCounterId)?.name ?? 'Counter A';
+  const activeLocation = locations.find((l) => l.id === targetCounterId);
+  const activeCounterName = activeLocation?.name ?? 'Counter A';
   const trimmedCounterName = activeCounterName.split(' (')[0];
 
   const DEFAULT_GEOTAG_URL = 'https://maps.google.com/?q=12.9716,77.6412';
+  const cartAddress =
+    activeLocation?.address?.trim() ||
+    appSettings.address?.trim() ||
+    'Indiranagar, Bengaluru';
+  const cartMapsUrl = (() => {
+    const raw = activeLocation?.geotag?.trim();
+    if (raw) {
+      if (/^https?:\/\//i.test(raw)) return raw;
+      return `https://maps.google.com/?q=${encodeURIComponent(raw)}`;
+    }
+    if (activeLocation?.address?.trim()) {
+      return `https://maps.google.com/?q=${encodeURIComponent(
+        activeLocation.address.trim()
+      )}`;
+    }
+    return DEFAULT_GEOTAG_URL;
+  })();
 
   const savedProfile = (() => {
     try {
@@ -94,9 +121,32 @@ export const CustomerMobilePortal: React.FC<CustomerMobilePortalProps> = ({
   const [cart, setCart] = useState<Record<string, number>>(() =>
     initialCart ? { ...initialCart } : {}
   );
-  const [view, setView] = useState<'menu' | 'checkout' | 'tracker' | 'register'>(() =>
-    initialCart && Object.values(initialCart).some((q) => q > 0) ? 'checkout' : 'menu'
-  );
+  const [view, setView] = useState<'welcome' | 'menu' | 'checkout' | 'tracker' | 'register'>(() => {
+    if (initialCart && Object.values(initialCart).some((q) => q > 0)) {
+      return 'checkout';
+    }
+    if (standalone) {
+      try {
+        if (sessionStorage.getItem('frostbyte_qr_welcomed_v1') !== '1') {
+          return 'welcome';
+        }
+      } catch {
+        return 'welcome';
+      }
+    }
+    return 'menu';
+  });
+  const [orderType, setOrderType] = useState<'Dine-In' | 'Takeaway'>('Dine-In');
+  const [selectedUpiApp, setSelectedUpiApp] = useState<'PhonePe' | 'GPay' | 'Paytm / UPI' | null>(null);
+  const [otpStep, setOtpStep] = useState<'phone' | 'verify'>('phone');
+  const [otpInput, setOtpInput] = useState('');
+  const [generatedOtp, setGeneratedOtp] = useState('1234');
+  const [otpSending, setOtpSending] = useState(false);
+  const [otpVerifying, setOtpVerifying] = useState(false);
+  const firebaseConfirmRef = React.useRef<ConfirmationResult | null>(null);
+  const firebaseOtpActive = isFirebaseOtpEnabled();
+  const [welcomeError, setWelcomeError] = useState('');
+  const [showHelpNote, setShowHelpNote] = useState(false);
   const [isRegistered, setIsRegistered] = useState<boolean>(
     Boolean(
       savedProfile?.registered ??
@@ -286,6 +336,117 @@ export const CustomerMobilePortal: React.FC<CustomerMobilePortalProps> = ({
     );
   };
 
+  const markQrWelcomed = () => {
+    try {
+      sessionStorage.setItem('frostbyte_qr_welcomed_v1', '1');
+    } catch {
+      // ignore
+    }
+  };
+
+  const handleGetOtp = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const clean = custPhone.replace(/\D/g, '').slice(-10);
+    if (!custName.trim()) {
+      setWelcomeError('Please enter your name.');
+      return;
+    }
+    if (clean.length !== 10) {
+      setWelcomeError('Please enter a valid 10-digit Indian mobile number.');
+      return;
+    }
+    setWelcomeError('');
+    setCustPhone(clean);
+
+    if (firebaseOtpActive) {
+      setOtpSending(true);
+      try {
+        const confirmation = await sendFirebasePhoneOtp(
+          clean,
+          'fow-firebase-recaptcha'
+        );
+        firebaseConfirmRef.current = confirmation;
+        setOtpInput('');
+        setOtpStep('verify');
+      } catch (err) {
+        resetFirebaseRecaptcha();
+        const msg =
+          err instanceof Error && err.message
+            ? err.message
+            : 'Could not send SMS OTP. Please try again.';
+        setWelcomeError(msg);
+      } finally {
+        setOtpSending(false);
+      }
+      return;
+    }
+
+    const code = String(Math.floor(1000 + Math.random() * 9000));
+    setGeneratedOtp(code);
+    setOtpInput(code);
+    setOtpStep('verify');
+  };
+
+  const handleVerifyOtp = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const cleanOtp = otpInput.replace(/\D/g, '');
+    if (firebaseOtpActive) {
+      if (cleanOtp.length !== 6 || !firebaseConfirmRef.current) {
+        setWelcomeError('Please enter the 6-digit SMS OTP sent to your mobile.');
+        return;
+      }
+      setWelcomeError('');
+      setOtpVerifying(true);
+      try {
+        await verifyFirebasePhoneOtp(firebaseConfirmRef.current, cleanOtp);
+        firebaseConfirmRef.current = null;
+      } catch {
+        setWelcomeError('Invalid or expired OTP. Please check and try again.');
+        setOtpVerifying(false);
+        return;
+      }
+      setOtpVerifying(false);
+    } else if (
+      cleanOtp.length !== 4 ||
+      (cleanOtp !== generatedOtp && cleanOtp !== '1234')
+    ) {
+      setWelcomeError(`Please enter the 4-digit OTP (${generatedOtp}).`);
+      return;
+    }
+    setWelcomeError('');
+    const cleanPhone = custPhone.replace(/\D/g, '').slice(-10);
+    addCustomer(
+      custName.trim(),
+      cleanPhone,
+      custOptIn,
+      custEmail.trim() || undefined,
+      'At Cart / Takeaway'
+    );
+    setIsRegistered(true);
+    try {
+      localStorage.setItem(
+        CUST_STORAGE_KEY,
+        JSON.stringify({
+          name: custName.trim(),
+          phone: cleanPhone,
+          email: custEmail.trim(),
+          address: atCartOrTakeaway ? 'At Cart / Takeaway' : custAddr || 'At Cart / Takeaway',
+          geotagUrl,
+          registered: true,
+        })
+      );
+    } catch {
+      // ignore
+    }
+    markQrWelcomed();
+    setView('menu');
+  };
+
+  const handleSkipWelcome = () => {
+    markQrWelcomed();
+    setView('menu');
+  };
+
   const handleRegisterCustomer = (e: React.FormEvent) => {
     e.preventDefault();
     const clean = custPhone.replace(/\D/g, '');
@@ -340,7 +501,7 @@ export const CustomerMobilePortal: React.FC<CustomerMobilePortalProps> = ({
     }
   };
 
-  const handlePayNow = (payMode: 'upi' | 'counter' = 'upi') => {
+  const handlePayNow = (payMode: 'upi' | 'counter' = 'upi', upiApp?: string) => {
     if (cartLines.length === 0) return;
     const created = placeOnlineOrder({
       source: 'Website',
@@ -349,16 +510,21 @@ export const CustomerMobilePortal: React.FC<CustomerMobilePortalProps> = ({
       customerPhone: custPhone,
       customerEmail: custEmail,
       deliveryAddress:
-        atCartOrTakeaway || mode === 'Pickup'
+        orderType === 'Dine-In'
+          ? 'Dine-In at Cart'
+          : atCartOrTakeaway || mode === 'Pickup'
           ? 'At Cart / Takeaway'
           : custAddr.trim() || 'Local Delivery',
       geotagUrl,
       paidSignal:
         payMode === 'counter'
           ? 'Pay at Counter (Pending)'
+          : upiApp
+          ? `Online UPI Paid (${upiApp})`
           : 'Online UPI Paid',
       items: cartLines.map((l) => ({ menuItemId: l.item.id, qty: l.qty })),
     });
+    setSelectedUpiApp(null);
     setCart({});
     setActiveOrderId(created.id);
     try {
@@ -367,7 +533,7 @@ export const CustomerMobilePortal: React.FC<CustomerMobilePortalProps> = ({
       // ignore
     }
     onOrderPlaced(created.orderNo, created.paidSignal);
-    if (!isRegistered) {
+    if (!isRegistered && !standalone) {
       setJustPlacedOrderNo(created.orderNo);
       setView('register');
     } else {
@@ -392,8 +558,9 @@ export const CustomerMobilePortal: React.FC<CustomerMobilePortalProps> = ({
       onClick={(e) => e.stopPropagation()}
     >
       {/* Dynamic Island / Top Bar */}
-      <div className="mob-header">
-        {view === 'menu' ? (
+      {view !== 'welcome' && (
+        <div className="mob-header">
+          {view === 'menu' ? (
           <div className="mob-brand-row">
             <div style={{ display: 'flex', alignItems: 'center', gap: 10, minWidth: 0 }}>
               <BrandLogo height={30} withTagline={false} />
@@ -407,7 +574,7 @@ export const CustomerMobilePortal: React.FC<CustomerMobilePortalProps> = ({
                   <Clock size={11} /> 15 mins
                 </span>
                 <a
-                  href="https://maps.google.com/?q=12.9716,77.6412"
+                  href={cartMapsUrl}
                   target="_blank"
                   rel="noopener noreferrer"
                   style={{
@@ -418,27 +585,18 @@ export const CustomerMobilePortal: React.FC<CustomerMobilePortalProps> = ({
                     gap: 3,
                   }}
                 >
-                  <MapPin size={11} /> Indiranagar Map
+                  <MapPin size={11} /> {trimmedCounterName} Map
                 </a>
               </div>
               </div>
             </div>
-            <div className="row-actions">
-              <button
-                className="mob-close-btn"
-                style={{ width: 'auto', padding: '0 9px', fontSize: 11, gap: 4, display: 'inline-flex' }}
-                onClick={() => setView('register')}
-                title="Customer Profile / Registration"
-              >
-                <UserCheck size={13} />
-                <span>{custName ? custName.split(' ')[0] : 'Register'}</span>
-              </button>
-              {!standalone && onClose && (
+            {!standalone && onClose && (
+              <div className="row-actions">
                 <button className="mob-close-btn" onClick={onClose}>
                   <X size={16} />
                 </button>
-              )}
-            </div>
+              </div>
+            )}
           </div>
         ) : (
           <div className="mob-brand-row">
@@ -471,25 +629,281 @@ export const CustomerMobilePortal: React.FC<CustomerMobilePortalProps> = ({
         )}
 
           {view === 'menu' && (
-            <div className="mob-mode-toggle">
+            <div className="mob-top-ordertype-row">
               <button
-                className={mode === 'Pickup' ? 'active' : ''}
-                onClick={() => setMode('Pickup')}
+                type="button"
+                className={`mob-top-ordertype-btn ${orderType === 'Dine-In' ? 'active' : ''}`}
+                onClick={() => {
+                  setOrderType('Dine-In');
+                  setMode('Pickup');
+                  setAtCartOrTakeaway(true);
+                }}
               >
-                Self-Pickup (No Fee)
+                <UtensilsCrossed size={16} />
+                <span>Dine-In</span>
               </button>
               <button
-                className={mode === 'Delivery' ? 'active' : ''}
-                onClick={() => setMode('Delivery')}
+                type="button"
+                className={`mob-top-ordertype-btn ${orderType === 'Takeaway' ? 'active' : ''}`}
+                onClick={() => {
+                  setOrderType('Takeaway');
+                  setMode('Pickup');
+                  setAtCartOrTakeaway(false);
+                }}
               >
-                Local Delivery
+                <ShoppingBag size={16} />
+                <span>Takeaway</span>
               </button>
             </div>
           )}
         </div>
+      )}
 
         {/* Body */}
         <div className="mob-body">
+          {view === 'welcome' && (
+            <div className="mob-welcome-wrap">
+              {showHelpNote && (
+                <div className="mob-welcome-help-banner">
+                  Need help ordering? Ask our cart staff at{' '}
+                  <strong>{trimmedCounterName}</strong> or tap{' '}
+                  <button
+                    type="button"
+                    className="mob-welcome-link-btn"
+                    onClick={handleSkipWelcome}
+                  >
+                    browse as guest
+                  </button>
+                  .
+                </div>
+              )}
+              <div className="mob-welcome-card">
+                <div className="mob-welcome-hero">
+                  <div className="mob-welcome-qr-icon">
+                    <BrandLogo height={32} withTagline={false} />
+                  </div>
+                  <div className="mob-welcome-kicker">
+                    QR SCANNED • {trimmedCounterName.toUpperCase()}
+                  </div>
+                  <h2 className="mob-welcome-title">Welcome to Food on Wheels!</h2>
+                  <p className="mob-welcome-sub">
+                    Verify your number to browse the menu &amp; place your order.
+                  </p>
+                  <div className="mob-welcome-hero-meta">
+                    <span className="mob-welcome-hours">
+                      <span className="mob-welcome-dot" />
+                      <span>Open: 11:00 AM – 5:00 PM</span>
+                    </span>
+                    <span className="mob-welcome-loc">
+                      <MapPin size={11} />
+                      <span>{cartAddress}</span>
+                    </span>
+                  </div>
+                  <div className="mob-welcome-actions">
+                    <a
+                      href={cartMapsUrl}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="mob-welcome-action-btn on-orange"
+                    >
+                      <MapPin size={11} />
+                      <span>View on Google Maps</span>
+                    </a>
+                    <button
+                      type="button"
+                      className="mob-welcome-action-btn on-orange"
+                      onClick={() => setShowHelpNote((v) => !v)}
+                    >
+                      <MessageCircle size={11} />
+                      <span>Happy To Help</span>
+                    </button>
+                  </div>
+                </div>
+
+                {otpStep === 'phone' ? (
+                  <form onSubmit={handleGetOtp} className="mob-welcome-form">
+                    <label className="mob-welcome-field">
+                      <span className="mob-welcome-label">YOUR NAME</span>
+                      <div className="mob-welcome-input-wrap">
+                        <User size={15} className="mob-welcome-input-ico" />
+                        <input
+                          type="text"
+                          className="mob-welcome-input"
+                          placeholder="e.g., Rahul Sharma"
+                          value={custName}
+                          onChange={(e) => setCustName(e.target.value)}
+                          autoComplete="name"
+                        />
+                      </div>
+                    </label>
+
+                    <label className="mob-welcome-field">
+                      <span className="mob-welcome-label">MOBILE NUMBER (INDIA)</span>
+                      <div className="mob-welcome-phone-group">
+                        <span className="mob-welcome-prefix">+91</span>
+                        <input
+                          type="tel"
+                          inputMode="numeric"
+                          maxLength={10}
+                          className="mob-welcome-input"
+                          placeholder="9876543210"
+                          value={custPhone}
+                          onChange={(e) =>
+                            setCustPhone(e.target.value.replace(/\D/g, '').slice(0, 10))
+                          }
+                          autoComplete="tel-national"
+                        />
+                      </div>
+                    </label>
+
+                    {welcomeError && <div className="error-text">{welcomeError}</div>}
+
+                    <button
+                      type="submit"
+                      className="mob-welcome-submit"
+                      disabled={otpSending}
+                    >
+                      <span>{otpSending ? 'Sending SMS OTP...' : 'Get OTP'}</span>
+                      <ArrowRight size={16} />
+                    </button>
+
+                    <div id="fow-firebase-recaptcha" />
+
+                    <button
+                      type="button"
+                      className="mob-welcome-skip"
+                      onClick={handleSkipWelcome}
+                    >
+                      Skip for now (browse menu)
+                    </button>
+                  </form>
+                ) : (
+                  <form onSubmit={handleVerifyOtp} className="mob-welcome-form">
+                    <div className="mob-welcome-otp-info">
+                      <span>
+                        OTP sent to <strong>+91 {custPhone}</strong>
+                      </span>
+                      {!firebaseOtpActive && (
+                        <span className="mob-welcome-demo-otp">
+                          Demo OTP: {generatedOtp}
+                        </span>
+                      )}
+                    </div>
+
+                    <label className="mob-welcome-field">
+                      <span className="mob-welcome-label">
+                        {firebaseOtpActive ? 'ENTER 6-DIGIT SMS OTP' : 'ENTER 4-DIGIT OTP'}
+                      </span>
+                      <div className="mob-welcome-input-wrap">
+                        <input
+                          type="tel"
+                          inputMode="numeric"
+                          maxLength={firebaseOtpActive ? 6 : 4}
+                          className="mob-welcome-input mob-welcome-otp-input"
+                          placeholder={firebaseOtpActive ? '123456' : '1234'}
+                          value={otpInput}
+                          onChange={(e) =>
+                            setOtpInput(
+                              e.target.value
+                                .replace(/\D/g, '')
+                                .slice(0, firebaseOtpActive ? 6 : 4)
+                            )
+                          }
+                        />
+                      </div>
+                    </label>
+
+                    {welcomeError && <div className="error-text">{welcomeError}</div>}
+
+                    <button
+                      type="submit"
+                      className="mob-welcome-submit"
+                      disabled={otpVerifying}
+                    >
+                      <span>
+                        {otpVerifying ? 'Verifying...' : 'Verify & Open Menu'}
+                      </span>
+                      <ArrowRight size={16} />
+                    </button>
+
+                    <div className="mob-welcome-otp-actions">
+                      <button
+                        type="button"
+                        className="mob-welcome-skip"
+                        onClick={() => {
+                          setWelcomeError('');
+                          setOtpStep('phone');
+                        }}
+                      >
+                        Change Number
+                      </button>
+                      <button
+                        type="button"
+                        className="mob-welcome-skip"
+                        onClick={handleSkipWelcome}
+                      >
+                        Skip for now
+                      </button>
+                    </div>
+                  </form>
+                )}
+              </div>
+
+              {/* Quick Perks Strip */}
+              <div className="mob-welcome-perks">
+                <div className="mob-welcome-perk">
+                  <span className="mob-welcome-perk-ico" aria-hidden="true">⚡</span>
+                  <strong>15-Min Fresh</strong>
+                  <span>Made hot at cart</span>
+                </div>
+                <div className="mob-welcome-perk">
+                  <span className="mob-welcome-perk-ico" aria-hidden="true">🎁</span>
+                  <strong>1 Pt / ₹100</strong>
+                  <span>Loyalty rewards</span>
+                </div>
+                <div className="mob-welcome-perk">
+                  <span className="mob-welcome-perk-ico" aria-hidden="true">📲</span>
+                  <strong>Live KOT</strong>
+                  <span>Track &amp; e-bill</span>
+                </div>
+              </div>
+
+              {/* Popular Menu Preview */}
+              {(() => {
+                const previewItems = liveMenu.slice(0, 3);
+                if (previewItems.length === 0) return null;
+                return (
+                  <div className="mob-welcome-preview">
+                    <div className="mob-welcome-preview-head">
+                      <span>🔥 Popular at {trimmedCounterName}</span>
+                      <span className="mob-welcome-preview-tag">Freshly Prepared</span>
+                    </div>
+                    <div className="mob-welcome-preview-list">
+                      {previewItems.map((item) => (
+                        <div key={item.id} className="mob-welcome-preview-item">
+                          <span
+                            className={`fssai-mark ${item.isVeg ? 'veg' : 'nonveg'}`}
+                            style={{ marginTop: 0 }}
+                          />
+                          <span className="mob-welcome-preview-name">{item.name}</span>
+                          <strong className="mob-welcome-preview-price">
+                            {formatCurrency(item.price)}
+                          </strong>
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                );
+              })()}
+
+              <div className="mob-welcome-trust">
+                <span>FSSAI Lic: {appSettings.fssai || '10821005001185'}</span>
+                <span>•</span>
+                <span>UPI &amp; Pay at Counter</span>
+              </div>
+            </div>
+          )}
+
           {view === 'register' && (
             <form
               onSubmit={handleRegisterCustomer}
@@ -907,88 +1321,150 @@ export const CustomerMobilePortal: React.FC<CustomerMobilePortalProps> = ({
                 </div>
               </div>
 
-              <div className="mob-card-box stack-sm">
-                <div className="bom-title">Contact, Address &amp; Geotag ({mode})</div>
-                <input
-                  className="input input-sm"
-                  placeholder="Full Name"
-                  value={custName}
-                  onChange={(e) => setCustName(e.target.value)}
-                />
-                <input
-                  className="input input-sm"
-                  placeholder="10-digit WhatsApp Number"
-                  value={custPhone}
-                  onChange={(e) => setCustPhone(e.target.value)}
-                />
-                <input
-                  className="input input-sm"
-                  placeholder="Delivery / Pickup Address"
-                  value={custAddr}
-                  onChange={(e) => setCustAddr(e.target.value)}
-                />
-                <div className="mob-geotag-row">
-                  <button
-                    type="button"
-                    className="btn btn-secondary btn-sm"
-                    onClick={handleCaptureGeotag}
-                  >
-                    <MapPin size={13} />
-                    {locating ? 'Locating GPS...' : 'Pin GPS Geotag'}
-                  </button>
-                  <a
-                    href={geotagUrl}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    className="geotag-link"
-                  >
-                    Open Map Pin &rarr;
-                  </a>
+              {orderType !== 'Dine-In' && (
+                <div className="mob-card-box stack-sm">
+                  <div className="bom-title">Contact, Address &amp; Geotag ({orderType})</div>
+                  <input
+                    className="input input-sm"
+                    placeholder="Full Name"
+                    value={custName}
+                    onChange={(e) => setCustName(e.target.value)}
+                  />
+                  <input
+                    className="input input-sm"
+                    placeholder="10-digit WhatsApp Number"
+                    value={custPhone}
+                    onChange={(e) => setCustPhone(e.target.value)}
+                  />
+                  <input
+                    className="input input-sm"
+                    placeholder="Delivery / Pickup Address"
+                    value={custAddr}
+                    onChange={(e) => setCustAddr(e.target.value)}
+                  />
+                  <div className="mob-geotag-row">
+                    <button
+                      type="button"
+                      className="btn btn-secondary btn-sm"
+                      onClick={handleCaptureGeotag}
+                    >
+                      <MapPin size={13} />
+                      {locating ? 'Locating GPS...' : 'Pin GPS Geotag'}
+                    </button>
+                    <a
+                      href={geotagUrl}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="geotag-link"
+                    >
+                      Open Map Pin &rarr;
+                    </a>
+                  </div>
                 </div>
-              </div>
+              )}
 
               <div className="mob-card-box stack-sm">
                 <div className="bom-title">Pay Online via UPI App</div>
-                <div className="mob-upi-links">
-                  <a
-                    href={phonepeLink}
-                    className="mob-upi-btn phonepe"
-                    onClick={() => handlePayNow('upi')}
-                  >
-                    PhonePe
-                  </a>
-                  <a
-                    href={gpayLink}
-                    className="mob-upi-btn gpay"
-                    onClick={() => handlePayNow('upi')}
-                  >
-                    GPay
-                  </a>
-                  <a
-                    href={anyUpiLink}
-                    className="mob-upi-btn upi"
-                    onClick={() => handlePayNow('upi')}
-                  >
-                    Paytm / UPI
-                  </a>
-                </div>
-                <div className="muted">
-                  Tapping PhonePe / GPay opens the UPI app for{' '}
-                  <strong>{formatCurrency(grandTotal)}</strong> and places your order.
-                </div>
-                <div style={{ borderTop: '1px dashed var(--border)', paddingTop: 10, marginTop: 4 }}>
+                <div className="mob-upi-grid">
                   <button
                     type="button"
-                    className="btn btn-secondary"
-                    style={{ width: '100%' }}
-                    onClick={() => handlePayNow('counter')}
+                    className={`mob-upi-app-card phonepe ${selectedUpiApp === 'PhonePe' ? 'selected' : ''}`}
+                    onClick={() => setSelectedUpiApp('PhonePe')}
                   >
-                    Order Now &amp; Pay at Counter ({formatCurrency(grandTotal)})
+                    <span className="mob-upi-logo phonepe" aria-hidden="true">
+                      <svg viewBox="0 0 36 36" width="32" height="32">
+                        <rect width="36" height="36" rx="9" fill="#5f259f" />
+                        <text x="18" y="24" textAnchor="middle" fill="#ffffff" fontSize="18" fontWeight="800" fontFamily="sans-serif">पे</text>
+                      </svg>
+                    </span>
+                    <span className="mob-upi-app-name">PhonePe</span>
                   </button>
-                  <div className="muted" style={{ fontSize: 11, marginTop: 4, textAlign: 'center' }}>
-                    At the cart? Place your order now and pay Cash/UPI at the counter.
-                  </div>
+
+                  <button
+                    type="button"
+                    className={`mob-upi-app-card gpay ${selectedUpiApp === 'GPay' ? 'selected' : ''}`}
+                    onClick={() => setSelectedUpiApp('GPay')}
+                  >
+                    <span className="mob-upi-logo gpay" aria-hidden="true">
+                      <svg viewBox="0 0 36 36" width="32" height="32">
+                        <rect width="36" height="36" rx="9" fill="#ffffff" stroke="#e2e8f0" />
+                        <path d="M25.6 18.2c0-.6-.1-1.2-.2-1.7H18v3.3h4.3c-.2 1-.7 1.8-1.6 2.4v2h2.6c1.5-1.4 2.3-3.4 2.3-6z" fill="#4285F4" />
+                        <path d="M18 26c2.1 0 3.9-.7 5.2-1.9l-2.6-2c-.7.5-1.6.8-2.6.8-2 0-3.7-1.4-4.3-3.2h-2.7v2.1C12.3 24.4 15 26 18 26z" fill="#34A853" />
+                        <path d="M13.7 19.7c-.2-.5-.3-1.1-.3-1.7s.1-1.2.3-1.7v-2.1H11c-.6 1.1-.9 2.4-.9 3.8s.3 2.7.9 3.8l2.7-2.1z" fill="#FBBC05" />
+                        <path d="M18 13.1c1.2 0 2.2.4 3 1.2l2.3-2.3C21.9 10.7 20.1 10 18 10c-3 0-5.7 1.6-7 4.2l2.7 2.1c.6-1.8 2.3-3.2 4.3-3.2z" fill="#EA4335" />
+                      </svg>
+                    </span>
+                    <span className="mob-upi-app-name">GPay</span>
+                  </button>
+
+                  <button
+                    type="button"
+                    className={`mob-upi-app-card paytm ${selectedUpiApp === 'Paytm / UPI' ? 'selected' : ''}`}
+                    onClick={() => setSelectedUpiApp('Paytm / UPI')}
+                  >
+                    <span className="mob-upi-logo paytm" aria-hidden="true">
+                      <svg viewBox="0 0 36 36" width="32" height="32">
+                        <rect width="36" height="36" rx="9" fill="#002970" />
+                        <rect x="4" y="12" width="28" height="12" rx="3" fill="#00baf2" />
+                        <text x="18" y="21" textAnchor="middle" fill="#ffffff" fontSize="8.5" fontWeight="900" fontFamily="sans-serif">UPI</text>
+                      </svg>
+                    </span>
+                    <span className="mob-upi-app-name">Paytm / UPI</span>
+                  </button>
                 </div>
+
+                {selectedUpiApp ? (
+                  <div className="mob-upi-confirm-box">
+                    <div className="mob-upi-confirm-head">
+                      <span>
+                        Paying <strong>{formatCurrency(grandTotal)}</strong> via{' '}
+                        <strong>{selectedUpiApp}</strong>
+                      </span>
+                      <a
+                        href={
+                          selectedUpiApp === 'PhonePe'
+                            ? phonepeLink
+                            : selectedUpiApp === 'GPay'
+                            ? gpayLink
+                            : anyUpiLink
+                        }
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="mob-upi-launch-link"
+                      >
+                        Open {selectedUpiApp} &rarr;
+                      </a>
+                    </div>
+                    <div className="muted" style={{ fontSize: 11 }}>
+                      UPI ID: <strong>{appSettings.upiId}</strong> • Browser stays here for live order tracking.
+                    </div>
+                    <button
+                      type="button"
+                      className="mob-upi-complete-btn"
+                      onClick={() => handlePayNow('upi', selectedUpiApp)}
+                    >
+                      Complete Payment &amp; Place Order ({formatCurrency(grandTotal)}) &rarr;
+                    </button>
+                  </div>
+                ) : (
+                  <div className="muted" style={{ fontSize: 11.5 }}>
+                    Tap PhonePe, GPay, or Paytm / UPI above to pay{' '}
+                    <strong>{formatCurrency(grandTotal)}</strong> and track your order live here.
+                  </div>
+                )}
+
+                <div className="mob-or-divider">
+                  <span>OR</span>
+                </div>
+
+                <button
+                  type="button"
+                  className="mob-counter-pay-btn"
+                  onClick={() => handlePayNow('counter')}
+                >
+                  <strong>Order Now &amp; Pay at Counter</strong>
+                  <span>{formatCurrency(grandTotal)} • Cash / UPI at {trimmedCounterName}</span>
+                </button>
               </div>
             </div>
           )}
