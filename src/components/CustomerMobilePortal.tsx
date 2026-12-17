@@ -1380,8 +1380,8 @@ export const CustomerMobilePortal: React.FC<CustomerMobilePortalProps> = ({
               <div className="mob-card-box stack-sm">
                 <div className="bom-title">Pay Online via UPI App</div>
                 <div className="mob-upi-grid">
-                  <button
-                    type="button"
+                  <a
+                    href={phonepeLink}
                     className={`mob-upi-app-card phonepe ${selectedUpiApp === 'PhonePe' ? 'selected' : ''}`}
                     onClick={() => setSelectedUpiApp('PhonePe')}
                   >
@@ -1392,10 +1392,10 @@ export const CustomerMobilePortal: React.FC<CustomerMobilePortalProps> = ({
                       </svg>
                     </span>
                     <span className="mob-upi-app-name">PhonePe</span>
-                  </button>
+                  </a>
 
-                  <button
-                    type="button"
+                  <a
+                    href={gpayLink}
                     className={`mob-upi-app-card gpay ${selectedUpiApp === 'GPay' ? 'selected' : ''}`}
                     onClick={() => setSelectedUpiApp('GPay')}
                   >
@@ -1409,10 +1409,10 @@ export const CustomerMobilePortal: React.FC<CustomerMobilePortalProps> = ({
                       </svg>
                     </span>
                     <span className="mob-upi-app-name">GPay</span>
-                  </button>
+                  </a>
 
-                  <button
-                    type="button"
+                  <a
+                    href={anyUpiLink}
                     className={`mob-upi-app-card paytm ${selectedUpiApp === 'Paytm / UPI' ? 'selected' : ''}`}
                     onClick={() => setSelectedUpiApp('Paytm / UPI')}
                   >
@@ -1424,7 +1424,7 @@ export const CustomerMobilePortal: React.FC<CustomerMobilePortalProps> = ({
                       </svg>
                     </span>
                     <span className="mob-upi-app-name">Paytm / UPI</span>
-                  </button>
+                  </a>
                 </div>
 
                 {selectedUpiApp ? (
