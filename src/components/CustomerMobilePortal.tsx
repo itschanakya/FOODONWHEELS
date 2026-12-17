@@ -145,6 +145,9 @@ export const CustomerMobilePortal: React.FC<CustomerMobilePortalProps> = ({
   const [otpVerifying, setOtpVerifying] = useState(false);
   const firebaseConfirmRef = React.useRef<ConfirmationResult | null>(null);
   const firebaseOtpActive = isFirebaseOtpEnabled();
+  const [otpMode, setOtpMode] = useState<'firebase' | 'instant'>(() =>
+    isFirebaseOtpEnabled() ? 'firebase' : 'instant'
+  );
   const [welcomeError, setWelcomeError] = useState('');
   const [showHelpNote, setShowHelpNote] = useState(false);
   const [isRegistered, setIsRegistered] = useState<boolean>(
@@ -366,22 +369,31 @@ export const CustomerMobilePortal: React.FC<CustomerMobilePortalProps> = ({
           'fow-firebase-recaptcha'
         );
         firebaseConfirmRef.current = confirmation;
+        setOtpMode('firebase');
         setOtpInput('');
         setOtpStep('verify');
+        setOtpSending(false);
+        return;
       } catch (err) {
         resetFirebaseRecaptcha();
-        const msg =
-          err instanceof Error && err.message
-            ? err.message
-            : 'Could not send SMS OTP. Please try again.';
-        setWelcomeError(msg);
+        const rawMsg = err instanceof Error ? err.message : '';
+        const isBillingOrQuota =
+          /billing-not-enabled|quota-exceeded|operation-not-allowed/i.test(rawMsg);
+        if (!isBillingOrQuota) {
+          setWelcomeError(
+            rawMsg || 'Could not send SMS OTP. Please try again.'
+          );
+          setOtpSending(false);
+          return;
+        }
+        // Graceful fallback to instant 4-digit OTP if Firebase billing is not enabled
       } finally {
         setOtpSending(false);
       }
-      return;
     }
 
     const code = String(Math.floor(1000 + Math.random() * 9000));
+    setOtpMode('instant');
     setGeneratedOtp(code);
     setOtpInput(code);
     setOtpStep('verify');
@@ -390,7 +402,7 @@ export const CustomerMobilePortal: React.FC<CustomerMobilePortalProps> = ({
   const handleVerifyOtp = async (e: React.FormEvent) => {
     e.preventDefault();
     const cleanOtp = otpInput.replace(/\D/g, '');
-    if (firebaseOtpActive) {
+    if (otpMode === 'firebase') {
       if (cleanOtp.length !== 6 || !firebaseConfirmRef.current) {
         setWelcomeError('Please enter the 6-digit SMS OTP sent to your mobile.');
         return;
@@ -783,30 +795,30 @@ export const CustomerMobilePortal: React.FC<CustomerMobilePortalProps> = ({
                       <span>
                         OTP sent to <strong>+91 {custPhone}</strong>
                       </span>
-                      {!firebaseOtpActive && (
+                      {otpMode !== 'firebase' && (
                         <span className="mob-welcome-demo-otp">
-                          Demo OTP: {generatedOtp}
+                          OTP: {generatedOtp}
                         </span>
                       )}
                     </div>
 
                     <label className="mob-welcome-field">
                       <span className="mob-welcome-label">
-                        {firebaseOtpActive ? 'ENTER 6-DIGIT SMS OTP' : 'ENTER 4-DIGIT OTP'}
+                        {otpMode === 'firebase' ? 'ENTER 6-DIGIT SMS OTP' : 'ENTER 4-DIGIT OTP'}
                       </span>
                       <div className="mob-welcome-input-wrap">
                         <input
                           type="tel"
                           inputMode="numeric"
-                          maxLength={firebaseOtpActive ? 6 : 4}
+                          maxLength={otpMode === 'firebase' ? 6 : 4}
                           className="mob-welcome-input mob-welcome-otp-input"
-                          placeholder={firebaseOtpActive ? '123456' : '1234'}
+                          placeholder={otpMode === 'firebase' ? '123456' : '1234'}
                           value={otpInput}
                           onChange={(e) =>
                             setOtpInput(
                               e.target.value
                                 .replace(/\D/g, '')
-                                .slice(0, firebaseOtpActive ? 6 : 4)
+                                .slice(0, otpMode === 'firebase' ? 6 : 4)
                             )
                           }
                         />
