@@ -172,7 +172,9 @@ export const TopBar: React.FC<TopBarProps> = ({ activeTab, setActiveTab }) => {
           <BrandLogo height={30} withTagline={false} />
           <div className="zoho-brand-text">
             <div className="brand-title">Food on Wheels</div>
-            <div className="brand-sub">{trimmedCounterName}</div>
+            <div className="brand-sub">
+              {role === 'Admin' ? 'Admin Panel' : trimmedCounterName}
+            </div>
           </div>
         </div>
 
@@ -180,7 +182,7 @@ export const TopBar: React.FC<TopBarProps> = ({ activeTab, setActiveTab }) => {
           {navItems
             .filter((item) => {
               if (role === 'Counter' && item.id === 'stock') return false;
-              if (role === 'Manager' && item.id === 'billing') return false;
+              if ((role === 'Manager' || role === 'Admin') && item.id === 'billing') return false;
               if (role === 'Warehouse') {
                 return (
                   item.id === 'demand' ||
@@ -274,7 +276,6 @@ export const BottomFooter: React.FC<{
     logoutStaff,
     locations,
     activeCounterId,
-    setActiveCounterId,
     isOffline,
     dbConnected,
     setIsOffline,
@@ -314,30 +315,6 @@ export const BottomFooter: React.FC<{
           <span className="pill pill-slate" title="Logged-in Counter Location">
             {locations.find((l) => l.id === activeCounterId)?.name ?? activeCounterId}
           </span>
-        )}
-        {role === 'Admin' && (
-          <select
-            className="counter-select"
-            value={activeCounterId}
-            onChange={(e) => {
-              setActiveCounterId(e.target.value);
-              onShowToast(
-                `Active Counter: ${
-                  locations.find((l) => l.id === e.target.value)?.name ??
-                  e.target.value
-                }`
-              );
-            }}
-            title="Active Counter Location"
-          >
-            {locations
-              .filter((l) => l.type === 'Counter')
-              .map((loc) => (
-                <option key={loc.id} value={loc.id}>
-                  {loc.name}
-                </option>
-              ))}
-          </select>
         )}
 
         {role !== 'Counter' && (lowStockCount > 0 || expiryAlertCount > 0) && (

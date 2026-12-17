@@ -43,7 +43,7 @@ const PosShell: React.FC = () => {
     }
     if (role === 'Counter' && activeTab === 'stock') {
       setActiveTab('billing');
-    } else if (role === 'Manager' && activeTab === 'billing') {
+    } else if ((role === 'Manager' || role === 'Admin') && activeTab === 'billing') {
       setActiveTab('online');
     } else if (
       role === 'Warehouse' &&
@@ -81,7 +81,7 @@ const PosShell: React.FC = () => {
         }
         return;
       }
-      if (e.key === 'F1') {
+      if (e.key === 'F1' && role !== 'Manager' && role !== 'Admin') {
         e.preventDefault();
         setActiveTab('billing');
       } else if (e.key === 'F2') {
@@ -142,11 +142,17 @@ const PosShell: React.FC = () => {
       />
 
       <main className="main-content">
-        {activeTab === 'billing' && <BillingScreen onShowToast={showToast} />}
+        {activeTab === 'billing' && role !== 'Manager' && role !== 'Admin' && (
+          <BillingScreen onShowToast={showToast} />
+        )}
         {activeTab === 'online' && (
           <OnlineOrdersScreen
             onShowToast={showToast}
-            onOpenBilling={() => setActiveTab('billing')}
+            onOpenBilling={
+              role !== 'Manager' && role !== 'Admin'
+                ? () => setActiveTab('billing')
+                : undefined
+            }
           />
         )}
         {activeTab === 'bills' && <BillsScreen onShowToast={showToast} />}

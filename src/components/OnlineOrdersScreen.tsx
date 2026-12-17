@@ -91,6 +91,7 @@ export const OnlineOrdersScreen: React.FC<OnlineOrdersScreenProps> = ({
 
   const todayIsoDate = new Date().toISOString().slice(0, 10);
   const isCounterRole = role === 'Counter';
+  const isMonitorOnly = role === 'Manager' || role === 'Admin';
   const paidBills = useMemo(
     () =>
       bills.filter((b) => {
@@ -247,7 +248,7 @@ export const OnlineOrdersScreen: React.FC<OnlineOrdersScreenProps> = ({
     setShowSimModal(false);
   };
 
-  const showActionCol = role !== 'Manager' && activeOrderTab === 'balance';
+  const showActionCol = !isMonitorOnly && activeOrderTab === 'balance';
   const tableColSpan =
     7 + (!isCounterRole ? 1 : 0) + (showActionCol ? 1 : 0);
 
@@ -471,7 +472,7 @@ export const OnlineOrdersScreen: React.FC<OnlineOrdersScreenProps> = ({
                             </div>
                           </div>
 
-                          {role !== 'Manager' && (o.status === 'New' || nextStep || (isUnpaid && !o.billNo)) && (
+                          {!isMonitorOnly && (o.status === 'New' || nextStep || (isUnpaid && !o.billNo)) && (
                             <div
                               className="kanban-action-bar"
                               onClick={(e) => e.stopPropagation()}
@@ -879,7 +880,7 @@ export const OnlineOrdersScreen: React.FC<OnlineOrdersScreenProps> = ({
           </span>
         </div>
         <div className="row-actions">
-          {role === 'Manager' ? (
+          {isMonitorOnly ? (
             <span className="pill pill-slate">Read-Only</span>
           ) : (
             <button
@@ -946,8 +947,8 @@ export const OnlineOrdersScreen: React.FC<OnlineOrdersScreenProps> = ({
         </div>
       </div>
 
-      {/* Manager sees Left Counter Sidebar + Right Total Orders Table; Counter/Admin sees 6-column Kanban Board */}
-      {role === 'Manager' ? (
+      {/* Manager/Admin see Left Counter Sidebar + Right Total Orders Table (Read-Only Monitoring); Counter sees 6-column Kanban Board */}
+      {isMonitorOnly ? (
         <div className="demand-layout" style={{ padding: 0 }}>
           <aside className="demand-sidebar card" style={{ height: 'auto', maxHeight: 'calc(100vh - 210px)' }}>
             <div className="demand-sidebar-head">
