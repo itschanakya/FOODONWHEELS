@@ -310,6 +310,18 @@ export const CustomerDisplayScreen: React.FC = () => {
             }}
           >
             <div style={{ display: 'flex', alignItems: 'center', gap: isFullScreen ? 10 : 6, minWidth: 0 }}>
+              <span
+                style={{
+                  fontWeight: 700,
+                  fontSize: isFullScreen ? 14 : 11,
+                  color: '#64748b',
+                  minWidth: isFullScreen ? 22 : 16,
+                  flexShrink: 0,
+                  fontVariantNumeric: 'tabular-nums',
+                }}
+              >
+                {idx + 1}.
+              </span>
               {it.image ? (
                 <img
                   src={it.image}

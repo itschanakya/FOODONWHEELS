@@ -4825,7 +4825,7 @@ input[type='number'] {
   min-height: 0;
   height: 100%;
   display: grid;
-  grid-template-columns: clamp(96px, 8vw, 140px) minmax(0, 1fr) clamp(340px, 26vw, 480px);
+  grid-template-columns: clamp(96px, 8vw, 140px) minmax(0, 1fr) clamp(375px, 29vw, 530px);
   gap: clamp(8px, 0.9vw, 14px);
   padding: clamp(8px, 1vh, 14px) clamp(10px, 1vw, 16px);
   width: 100%;
