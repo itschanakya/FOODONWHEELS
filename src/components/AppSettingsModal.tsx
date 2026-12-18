@@ -457,15 +457,11 @@ export const AppSettingsScreen: React.FC<AppSettingsScreenProps> = ({
                   userId:
                     targetRole === 'Manager'
                       ? `MGR_${prev.length + 1}`
-                      : targetRole === 'Warehouse'
-                        ? `WH_${prev.length + 1}`
-                        : `CM_${prev.length + 1}`,
+                      : `CM_${prev.length + 1}`,
                   displayName:
                     targetRole === 'Manager'
                       ? `MANAGER ${prev.length + 1}`
-                      : targetRole === 'Warehouse'
-                        ? `WAREHOUSE ${prev.length + 1}`
-                        : `COUNTER MANAGER ${prev.length + 1}`,
+                      : `COUNTER MANAGER ${prev.length + 1}`,
                   phone: '',
                   role: targetRole,
                   counterId: targetRole === 'Counter' ? cid : undefined,
@@ -1080,14 +1076,14 @@ export const AppSettingsScreen: React.FC<AppSettingsScreenProps> = ({
                   </div>
                 )}
 
-                {/* 3. Admin Console: Managers, Warehouse & Admin Accounts */}
+                {/* 3. Admin Console: Managers & Admin Accounts */}
                 {isAdmin && (
                   <div className="card pad-md stack-md">
                     <div className="row-actions" style={{ justifyContent: 'space-between', flexWrap: 'wrap' }}>
                       <div>
-                        <h3 style={{ margin: 0 }}>Managers, Warehouse &amp; Admin Accounts</h3>
+                        <h3 style={{ margin: 0 }}>Managers &amp; Admin Accounts</h3>
                         <p className="muted" style={{ margin: '3px 0 0', fontSize: 12.5 }}>
-                          Admin Console: Create Managers and assign specific Counter(s) to each Manager, or manage Warehouse &amp; Admin logins.
+                          Admin Console: Create Managers and assign specific Counter(s) to each Manager, or manage Admin logins.
                         </p>
                       </div>
                       <div className="row-actions" style={{ gap: 8, flexWrap: 'wrap' }}>
@@ -1097,13 +1093,6 @@ export const AppSettingsScreen: React.FC<AppSettingsScreenProps> = ({
                           onClick={() => addUserWithRole('Manager')}
                         >
                           <Plus size={14} /> Add Manager
-                        </button>
-                        <button
-                          type="button"
-                          className="btn btn-secondary btn-sm"
-                          onClick={() => addUserWithRole('Warehouse')}
-                        >
-                          <Plus size={14} /> Add Warehouse
                         </button>
                         <button
                           type="button"
@@ -1201,7 +1190,6 @@ export const AppSettingsScreen: React.FC<AppSettingsScreenProps> = ({
                                     }}
                                   >
                                     <option value="Manager">MANAGER</option>
-                                    <option value="Warehouse">WAREHOUSE</option>
                                     <option value="Admin">ADMIN</option>
                                     <option value="Counter">COUNTER MANAGER</option>
                                   </select>

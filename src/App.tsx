@@ -9,6 +9,7 @@ import { DayEndReportScreen } from './components/DayEndReportScreen';
 import { DemandScreen } from './components/DemandScreen';
 import { LoginScreen } from './components/LoginScreen';
 import { OnlineOrdersScreen } from './components/OnlineOrdersScreen';
+import { OrdersScreen } from './components/OrdersScreen';
 import { RecipesScreen } from './components/RecipesScreen';
 import { ShiftLoginModal } from './components/ShiftLoginModal';
 import { StockScreen } from './components/StockScreen';
@@ -35,7 +36,7 @@ const PosShell: React.FC = () => {
     });
   };
 
-  // Reset tab on logout; Manager does not use Billing; Warehouse only uses Demand, Stock, Inventory
+  // Reset tab on logout; Manager & Admin do not use Billing
   useEffect(() => {
     if (!isAuthenticated) {
       setActiveTab('billing');
@@ -45,13 +46,6 @@ const PosShell: React.FC = () => {
       setActiveTab('billing');
     } else if ((role === 'Manager' || role === 'Admin') && activeTab === 'billing') {
       setActiveTab('online');
-    } else if (
-      role === 'Warehouse' &&
-      activeTab !== 'demand' &&
-      activeTab !== 'stock' &&
-      activeTab !== 'reports'
-    ) {
-      setActiveTab('demand');
     }
   }, [isAuthenticated, role, activeTab]);
 
@@ -68,19 +62,6 @@ const PosShell: React.FC = () => {
   // Global F1-F7 screen shortcuts
   useEffect(() => {
     const handler = (e: KeyboardEvent) => {
-      if (role === 'Warehouse') {
-        if (e.key === 'F3') {
-          e.preventDefault();
-          setActiveTab('demand');
-        } else if (e.key === 'F4') {
-          e.preventDefault();
-          setActiveTab('stock');
-        } else if (e.key === 'F5') {
-          e.preventDefault();
-          setActiveTab('reports');
-        }
-        return;
-      }
       if (e.key === 'F1' && role !== 'Manager' && role !== 'Admin') {
         e.preventDefault();
         setActiveTab('billing');
@@ -105,6 +86,9 @@ const PosShell: React.FC = () => {
       } else if (e.altKey && (e.key === 'o' || e.key === 'O')) {
         e.preventDefault();
         setActiveTab('online');
+      } else if (e.altKey && (e.key === 'c' || e.key === 'C')) {
+        e.preventDefault();
+        setActiveTab('orders');
       }
     };
     window.addEventListener('keydown', handler);
@@ -145,6 +129,7 @@ const PosShell: React.FC = () => {
         {activeTab === 'billing' && role !== 'Manager' && role !== 'Admin' && (
           <BillingScreen onShowToast={showToast} />
         )}
+        {activeTab === 'orders' && <OrdersScreen onShowToast={showToast} />}
         {activeTab === 'online' && (
           <OnlineOrdersScreen
             onShowToast={showToast}

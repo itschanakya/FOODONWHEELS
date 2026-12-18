@@ -79,7 +79,6 @@ export const STAFF_CREDENTIALS: Record<
   { password: string; role: Role; displayName: string; counterId?: string }
 > = {
   counter: { password: '123', role: 'Counter', displayName: 'Counter A', counterId: 'counter-a' },
-  warehouse: { password: '456', role: 'Warehouse', displayName: 'Frozen Warehouse', counterId: 'warehouse' },
   manager: { password: '1234', role: 'Manager', displayName: 'Cart Manager' },
   admin: { password: '9999', role: 'Admin', displayName: 'Owner / Admin' },
 };
@@ -123,18 +122,19 @@ const DEFAULT_STAFF_USERS: StaffUser[] = Object.entries(STAFF_CREDENTIALS).map(
 );
 
 function normalizeNumericStaffUsers(users: StaffUser[]): StaffUser[] {
-  const normalized = users.map((u) => {
-    const key = u.userId.trim().toLowerCase();
-    const raw = String(u.password ?? '');
-    if (/^\d+$/.test(raw)) return u;
-    if (key === 'warehouse' && raw === 'wh123') return { ...u, password: '456' };
-    if (key === 'admin' && raw === 'admin123') return { ...u, password: '9999' };
-    const digitsOnly = raw.replace(/\D/g, '');
-    return {
-      ...u,
-      password: digitsOnly || STAFF_CREDENTIALS[key]?.password || '123',
-    };
-  });
+  const normalized = users
+    .filter((u) => (u.role as string) !== 'Warehouse' && u.userId.trim().toLowerCase() !== 'warehouse')
+    .map((u) => {
+      const key = u.userId.trim().toLowerCase();
+      const raw = String(u.password ?? '');
+      if (/^\d+$/.test(raw)) return u;
+      if (key === 'admin' && raw === 'admin123') return { ...u, password: '9999' };
+      const digitsOnly = raw.replace(/\D/g, '');
+      return {
+        ...u,
+        password: digitsOnly || STAFF_CREDENTIALS[key]?.password || '123',
+      };
+    });
   if (!normalized.some((u) => u.role === 'Counter')) {
     normalized.unshift({
       userId: 'counter',
@@ -200,9 +200,12 @@ function loadInitialState(): PersistedState {
       );
       parsed.vendors = parsed.vendors ?? SEED_VENDORS;
       parsed.expenses = parsed.expenses ?? SEED_EXPENSES;
+      if ((parsed.role as string) === 'Warehouse') {
+        parsed.role = 'Manager';
+      }
       parsed.activeCounterId =
-        parsed.role === 'Warehouse'
-          ? 'warehouse'
+        parsed.activeCounterId === 'warehouse'
+          ? 'counter-a'
           : parsed.activeCounterId ?? 'counter-a';
       if (Array.isArray(parsed.batches) && localStorage.getItem(EXPIRY_MIGRATION_KEY) !== '1') {
         parsed.batches = extendBatchesToTwoMonths(parsed.batches).batches;
@@ -308,6 +311,10 @@ interface PosContextValue extends PersistedState {
   confirmOnlineOrderPayment: (orderId: string, method?: 'Cash' | 'UPI') => void;
   acceptOnlineOrder: (orderId: string) => void;
   advanceOnlineOrder: (orderId: string, nextStatus: OnlineOrderStatus) => void;
+  advanceCounterOrderStatus: (
+    billId: string,
+    nextStatus: 'Preparing' | 'Ready' | 'Served'
+  ) => void;
   rejectOnlineOrder: (orderId: string) => void;
   holdCurrentBill: (label?: string) => void;
   recallHeldBill: (heldId: string) => void;
@@ -449,7 +456,7 @@ export const PosProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   }, [loggedInStaffUser, state.loggedInUser, state.role]);
 
   const allowedCounterIds = useMemo<string[] | null>(() => {
-    if (state.role === 'Admin' || state.role === 'Warehouse') return null;
+    if (state.role === 'Admin') return null;
     if (state.role === 'Counter') return [state.activeCounterId];
     if (state.role === 'Manager') {
       const assigned = loggedInStaffUser?.assignedCounterIds;
@@ -634,9 +641,7 @@ export const PosProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         ? key === 'counterb'
           ? 'counter-b'
           : 'counter-a'
-        : account.role === 'Warehouse'
-          ? 'warehouse'
-          : undefined);
+        : undefined);
     setState((prev) => ({
       ...prev,
       isAuthenticated: true,
@@ -908,6 +913,7 @@ export const PosProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       pointsEarned,
       pointsRedeemed: pointsApplied,
       status: 'Paid',
+      fulfillmentStatus: 'Preparing',
       synced: !state.isOffline,
     };
 
@@ -1018,6 +1024,25 @@ export const PosProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
     clearCart();
     return { bill, shortfalls: dedResult.shortfalls };
+  };
+
+  const advanceCounterOrderStatus = (
+    billId: string,
+    nextStatus: 'Preparing' | 'Ready' | 'Served'
+  ) => {
+    if (state.role !== 'Counter') return;
+    setState((prev) => ({
+      ...prev,
+      bills: prev.bills.map((b) =>
+        b.id === billId
+          ? {
+              ...b,
+              fulfillmentStatus: nextStatus,
+              servedAt: nextStatus === 'Served' ? new Date().toISOString() : b.servedAt,
+            }
+          : b
+      ),
+    }));
   };
 
   const voidBill = (billId: string, reason: string) => {
@@ -2734,6 +2759,7 @@ export const PosProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         recallHeldBill,
         deleteHeldBill,
         confirmBill,
+        advanceCounterOrderStatus,
         voidBill,
         proposeOrAddMenuItem,
         approveMenuItem,

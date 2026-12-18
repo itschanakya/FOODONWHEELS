@@ -50,7 +50,6 @@ export const DemandScreen: React.FC<DemandScreenProps> = ({ onShowToast }) => {
 
   const isCounter = role === 'Counter';
   const isManager = role === 'Manager' || role === 'Admin';
-  const isWarehouse = role === 'Warehouse';
 
   // Counter tabs: 'new' | 'history' | 'transfer'
   const [counterTab, setCounterTab] = useState<'new' | 'history' | 'transfer'>('new');
@@ -64,7 +63,7 @@ export const DemandScreen: React.FC<DemandScreenProps> = ({ onShowToast }) => {
   // Row-level demand quantities keyed by ingredientId
   const [rowDemands, setRowDemands] = useState<Record<string, number>>({});
 
-  // Manager / Warehouse tabs & filters
+  // Manager tabs & filters
   const [managerTab, setManagerTab] = useState<'review' | 'new' | 'all' | 'transfer'>('review');
   const [selectedVendorId, setSelectedVendorId] = useState<string>(vendors[0]?.id || '');
   const [vendorNote, setVendorNote] = useState('');
@@ -451,25 +450,24 @@ export const DemandScreen: React.FC<DemandScreenProps> = ({ onShowToast }) => {
     () =>
       demands.filter((d) => {
         if (isCounter && d.fromLocationId !== activeCounterId) return false;
-        if (isWarehouse && d.supplySourceId !== 'warehouse') return false;
         if (!isCounter && counterFilter !== 'All' && d.fromLocationId !== counterFilter) {
           return false;
         }
         if (statusFilter !== 'All' && d.status !== statusFilter) return false;
         return true;
       }),
-    [demands, isCounter, isWarehouse, activeCounterId, counterFilter, statusFilter]
+    [demands, isCounter, activeCounterId, counterFilter, statusFilter]
   );
 
   const managerActionableDemands = useMemo(
     () =>
       demands.filter(
         (d) =>
-          (isWarehouse ? d.supplySourceId === 'warehouse' : d.fromLocationId !== 'main-store') &&
+          d.fromLocationId !== 'main-store' &&
           (counterFilter === 'All' || d.fromLocationId === counterFilter) &&
           (d.status === 'Requested' || d.status === 'Approved')
       ),
-    [demands, isWarehouse, counterFilter]
+    [demands, counterFilter]
   );
 
   const activeManagerDemand = useMemo(() => {
@@ -489,9 +487,7 @@ export const DemandScreen: React.FC<DemandScreenProps> = ({ onShowToast }) => {
   >({});
 
   const getInlineSource = (d: DemandOrder) =>
-    isWarehouse
-      ? 'warehouse'
-      : inlineSourceMap[d.id] || d.supplySourceId || 'main-store';
+    inlineSourceMap[d.id] || d.supplySourceId || 'main-store';
 
   const getInlineQty = (d: DemandOrder, ingredientId: string, fallback: number) =>
     inlineQtyMap[d.id]?.[ingredientId] ?? fallback;
@@ -668,7 +664,7 @@ export const DemandScreen: React.FC<DemandScreenProps> = ({ onShowToast }) => {
                   className={`period-tab ${managerTab === 'review' ? 'active' : ''}`}
                   onClick={() => setManagerTab('review')}
                 >
-                  {isWarehouse ? 'Review & Dispatch' : 'Counters Demands'} ({managerActionableDemands.length})
+                  Counters Demands ({managerActionableDemands.length})
                 </button>
                 <button
                   type="button"
@@ -1261,27 +1257,24 @@ export const DemandScreen: React.FC<DemandScreenProps> = ({ onShowToast }) => {
                       <span>Supply Source (Deduct Stock)</span>
                       <select
                         className="input input-sm"
-                        disabled={!canEdit || isWarehouse}
+                        disabled={!canEdit}
                         value={srcId}
                         onChange={(e) =>
                           setInlineSourceMap((p) => ({ ...p, [d.id]: e.target.value }))
                         }
                       >
                         {locations
-                          .filter((l) =>
-                            isWarehouse ? l.id === 'warehouse' : l.type !== 'Counter'
-                          )
+                          .filter((l) => l.type !== 'Counter')
                           .map((l) => (
                             <option key={l.id} value={l.id}>
                               {l.name} ({l.type})
                             </option>
                           ))}
-                        {!isWarehouse &&
-                          vendors.map((v) => (
-                            <option key={v.id} value={v.id}>
-                              Vendor: {v.name}
-                            </option>
-                          ))}
+                        {vendors.map((v) => (
+                          <option key={v.id} value={v.id}>
+                            Vendor: {v.name}
+                          </option>
+                        ))}
                       </select>
                     </label>
 
@@ -1306,7 +1299,7 @@ export const DemandScreen: React.FC<DemandScreenProps> = ({ onShowToast }) => {
                           style={{ width: '100%', justifyContent: 'center' }}
                           onClick={() => {
                             const qtys = buildQtyMap();
-                            if (isManager || isWarehouse) {
+                            if (isManager) {
                               approveDemand(d.id, qtys, noteVal.trim() || undefined, srcId);
                             }
                             const dispatchLines = d.lines.map((l) => {
@@ -1332,7 +1325,7 @@ export const DemandScreen: React.FC<DemandScreenProps> = ({ onShowToast }) => {
                           <Truck size={14} /> Approve &amp; Dispatch
                         </button>
 
-                        {(isManager || isWarehouse) && d.status === 'Requested' && (
+                        {isManager && d.status === 'Requested' && (
                           <div className="grid-2">
                             <button
                               type="button"

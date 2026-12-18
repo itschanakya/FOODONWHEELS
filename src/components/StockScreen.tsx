@@ -181,7 +181,7 @@ export const StockScreen: React.FC<StockScreenProps> = ({ onShowToast }) => {
         </div>
       </div>
 
-      {/* Location Filter Strip: Only Manager / Admin / Warehouse can view other locations */}
+      {/* Location Filter Strip: Only Manager / Admin can view other locations */}
       {canViewAllLocations ? (
         <div className="category-pills">
           {locations.map((loc) => (
@@ -203,7 +203,7 @@ export const StockScreen: React.FC<StockScreenProps> = ({ onShowToast }) => {
       ) : (
         <div className="row-actions">
           <span className="pill pill-blue">
-            {role === 'Warehouse' ? 'Warehouse Stock:' : 'Counter Stock:'}{' '}
+            Counter Stock:{' '}
             {locations.find((l) => l.id === activeCounterId)?.name || activeCounterId}
           </span>
         </div>

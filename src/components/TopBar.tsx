@@ -3,6 +3,7 @@ import {
   AlertTriangle,
   BarChart3,
   BookOpen,
+  ClipboardList,
   Globe,
   LogOut,
   Package,
@@ -46,6 +47,7 @@ export const TopBar: React.FC<TopBarProps> = ({ activeTab, setActiveTab }) => {
     batches,
     menuItems,
     demands,
+    bills,
     onlineOrders,
   } = usePos();
 
@@ -62,19 +64,15 @@ export const TopBar: React.FC<TopBarProps> = ({ activeTab, setActiveTab }) => {
   };
 
   const activeCounterName =
-    role === 'Warehouse'
-      ? 'Frozen Warehouse'
-      : locations.find((l) => l.id === activeCounterId)?.name ?? 'Counter A';
+    locations.find((l) => l.id === activeCounterId)?.name ?? 'Counter A';
   const trimmedCounterName = activeCounterName.split(' (')[0];
 
-  const scopedLoc = role === 'Warehouse' ? 'warehouse' : undefined;
   const lowStockCount = ingredients.filter(
-    (ing) => getUsableStock(batches, ing.id, scopedLoc) <= ing.reorderLevel
+    (ing) => getUsableStock(batches, ing.id) <= ing.reorderLevel
   ).length;
 
   const expiryAlertCount = batches.filter(
     (b) =>
-      (!scopedLoc || (b.locationId || 'counter-a') === scopedLoc) &&
       b.qtyRemaining > 0 &&
       getExpiryStatus(b.expiryDate) !== 'ok'
   ).length;
@@ -92,6 +90,26 @@ export const TopBar: React.FC<TopBarProps> = ({ activeTab, setActiveTab }) => {
 
   const newOnlineCount = onlineOrders.filter((o) => o.status === 'New').length;
 
+  const onlineBillNos = new Set(onlineOrders.map((o) => o.billNo).filter(Boolean));
+  const startOfToday = new Date();
+  startOfToday.setHours(0, 0, 0, 0);
+  const activeCounterOrdersCount = bills.filter((b) => {
+    if (b.status === 'Voided') return false;
+    if (
+      onlineBillNos.has(b.billNo) ||
+      b.payments.some((p) => p.mode === 'Website' || p.mode === 'Swiggy' || p.mode === 'Zomato')
+    ) {
+      return false;
+    }
+    if (role === 'Counter' && (b.counterId || 'counter-a') !== activeCounterId) {
+      return false;
+    }
+    const st =
+      b.fulfillmentStatus ??
+      (new Date(b.createdAt) >= startOfToday ? 'Preparing' : 'Served');
+    return st === 'Preparing' || st === 'Ready';
+  }).length;
+
   const navItems: {
     id: ScreenTab;
     label: string;
@@ -106,6 +124,14 @@ export const TopBar: React.FC<TopBarProps> = ({ activeTab, setActiveTab }) => {
       shortcut: 'F1',
       color: '#3b82f6',
       icon: <ShoppingCart size={20} />,
+    },
+    {
+      id: 'orders',
+      label: 'Orders',
+      shortcut: 'Alt+C',
+      color: '#0ea5e9',
+      icon: <ClipboardList size={20} />,
+      badge: activeCounterOrdersCount > 0 ? activeCounterOrdersCount : undefined,
     },
     {
       id: 'bills',
@@ -183,13 +209,6 @@ export const TopBar: React.FC<TopBarProps> = ({ activeTab, setActiveTab }) => {
             .filter((item) => {
               if (role === 'Counter' && item.id === 'stock') return false;
               if ((role === 'Manager' || role === 'Admin') && item.id === 'billing') return false;
-              if (role === 'Warehouse') {
-                return (
-                  item.id === 'demand' ||
-                  item.id === 'stock' ||
-                  item.id === 'reports'
-                );
-              }
               return true;
             })
             .map((item) => (

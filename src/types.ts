@@ -1,4 +1,4 @@
-export type Role = 'Counter' | 'Warehouse' | 'Manager' | 'Admin';
+export type Role = 'Counter' | 'Manager' | 'Admin';
 
 export interface StaffUser {
   userId: string;
@@ -12,7 +12,7 @@ export interface StaffUser {
   managerId?: string;
 }
 
-export type ScreenTab = 'billing' | 'online' | 'bills' | 'demand' | 'stock' | 'reports' | 'recipes' | 'customers' | 'settings';
+export type ScreenTab = 'billing' | 'orders' | 'online' | 'bills' | 'demand' | 'stock' | 'reports' | 'recipes' | 'customers' | 'settings';
 
 export type Unit = 'pcs' | 'g' | 'ml';
 
@@ -147,6 +147,8 @@ export interface Bill {
   pointsEarned?: number;
   pointsRedeemed?: number;
   status: 'Paid' | 'Voided';
+  fulfillmentStatus?: 'Preparing' | 'Ready' | 'Served';
+  servedAt?: string;
   voidReason?: string;
   synced: boolean; // false when created while offline
 }

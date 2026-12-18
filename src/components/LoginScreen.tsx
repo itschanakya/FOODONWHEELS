@@ -478,7 +478,7 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({
             <div className="login-demo-roles">
               <div className="login-demo-roles-title">Quick demo roles</div>
               <div className="login-demo-roles-list">
-                {(['Counter', 'Warehouse', 'Manager', 'Admin'] as const).map((r) => {
+                {(['Counter', 'Manager', 'Admin'] as const).map((r) => {
                   const fallbackList = Object.entries(STAFF_CREDENTIALS).map(([uid, info]) => ({
                     userId: uid,
                     ...info,
