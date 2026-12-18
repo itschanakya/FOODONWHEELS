@@ -5,6 +5,8 @@ import {
   Clock,
   Info,
   Lock,
+  Maximize2,
+  Minimize2,
   Minus,
   Monitor,
   Pause,
@@ -129,6 +131,18 @@ export const BillingScreen: React.FC<BillingScreenProps> = ({ onShowToast }) => 
   const selectGridCols = (cols: 8 | 6 | 4) => {
     setGridCols(cols);
     localStorage.setItem('fow_billing_grid_cols', String(cols));
+  };
+
+  const [secondScreenFull, setSecondScreenFull] = useState<boolean>(
+    () => localStorage.getItem('fow_customer_display_full') !== '0'
+  );
+
+  const setSecondScreenSize = (full: boolean) => {
+    setSecondScreenFull(full);
+    localStorage.setItem('fow_customer_display_full', full ? '1' : '0');
+    const ch = new BroadcastChannel('fow_customer_display');
+    ch.postMessage({ type: 'display_mode', isFullScreen: full });
+    ch.close();
   };
 
   const searchRef = useRef<HTMLInputElement>(null);
@@ -527,6 +541,24 @@ export const BillingScreen: React.FC<BillingScreenProps> = ({ onShowToast }) => 
           >
             <Monitor size={14} /> 2nd Screen
           </button>
+          <div className="period-tabs" title="Switch 2nd Screen between Compact and Full Screen">
+            <button
+              type="button"
+              className={`period-tab ${!secondScreenFull ? 'active' : ''}`}
+              onClick={() => setSecondScreenSize(false)}
+            >
+              <Minimize2 size={12} style={{ marginRight: 4, verticalAlign: 'middle' }} />
+              Compact
+            </button>
+            <button
+              type="button"
+              className={`period-tab ${secondScreenFull ? 'active' : ''}`}
+              onClick={() => setSecondScreenSize(true)}
+            >
+              <Maximize2 size={12} style={{ marginRight: 4, verticalAlign: 'middle' }} />
+              Full Screen
+            </button>
+          </div>
         </div>
 
         <div

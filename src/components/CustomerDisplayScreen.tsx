@@ -156,11 +156,19 @@ export const CustomerDisplayScreen: React.FC = () => {
     const channel = new BroadcastChannel('fow_customer_display');
     channel.onmessage = (event) => {
       if (event.data) {
+        if (event.data.type === 'display_mode') {
+          setIsFullScreen(Boolean(event.data.isFullScreen));
+          return;
+        }
         setPayload(event.data as CustomerDisplayPayload);
       }
     };
 
     const onStorage = (e: StorageEvent) => {
+      if (e.key === 'fow_customer_display_full') {
+        setIsFullScreen(e.newValue !== '0');
+        return;
+      }
       if (e.key === STORAGE_KEY && e.newValue) {
         try {
           setPayload(JSON.parse(e.newValue) as CustomerDisplayPayload);
