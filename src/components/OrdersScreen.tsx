@@ -6,6 +6,7 @@ import {
   ChevronRight,
   Clock,
   Eye,
+  IndianRupee,
   Printer,
   Search,
   Store,
@@ -232,25 +233,146 @@ export const OrdersScreen: React.FC<OrdersScreenProps> = ({ onShowToast }) => {
 
       {/* KPI Strip */}
       <div className="kpi-grid">
-        <div className="card kpi-card">
-          <div className="kpi-label">Preparing</div>
-          <div className="kpi-val">{counts.preparing}</div>
-          <div className="muted">Currently preparing at counter</div>
+        <button
+          type="button"
+          className={`card kpi-card kpi-btn ${statusTab === 'preparing' ? 'active' : ''}`}
+          onClick={() => setStatusTab('preparing')}
+          style={{
+            textAlign: 'left',
+            background: 'linear-gradient(135deg, #fffbeb 0%, #fef3c7 100%)',
+            borderColor: statusTab === 'preparing' ? '#f59e0b' : '#fde68a',
+            borderLeft: '4px solid #f59e0b',
+          }}
+        >
+          <div className="row-actions" style={{ justifyContent: 'space-between', width: '100%' }}>
+            <span style={{ fontWeight: 700, fontSize: 12.5, color: '#92400e' }}>Preparing</span>
+            <span
+              style={{
+                width: 28,
+                height: 28,
+                borderRadius: 8,
+                background: 'rgba(245, 158, 11, 0.18)',
+                color: '#b45309',
+                display: 'inline-flex',
+                alignItems: 'center',
+                justifyContent: 'center',
+              }}
+            >
+              <ChefHat size={15} />
+            </span>
+          </div>
+          <div className="kpi-value" style={{ color: '#b45309', fontSize: 24 }}>
+            {counts.preparing}
+          </div>
+          <div style={{ fontSize: 11.5, color: '#92400e', opacity: 0.85 }}>
+            Currently preparing at counter
+          </div>
+        </button>
+
+        <button
+          type="button"
+          className={`card kpi-card kpi-btn ${statusTab === 'completed' ? 'active' : ''}`}
+          onClick={() => setStatusTab('completed')}
+          style={{
+            textAlign: 'left',
+            background: 'linear-gradient(135deg, #ecfdf5 0%, #d1fae5 100%)',
+            borderColor: statusTab === 'completed' ? '#10b981' : '#a7f3d0',
+            borderLeft: '4px solid #10b981',
+          }}
+        >
+          <div className="row-actions" style={{ justifyContent: 'space-between', width: '100%' }}>
+            <span style={{ fontWeight: 700, fontSize: 12.5, color: '#065f46' }}>Completed</span>
+            <span
+              style={{
+                width: 28,
+                height: 28,
+                borderRadius: 8,
+                background: 'rgba(16, 185, 129, 0.18)',
+                color: '#047857',
+                display: 'inline-flex',
+                alignItems: 'center',
+                justifyContent: 'center',
+              }}
+            >
+              <Check size={15} />
+            </span>
+          </div>
+          <div className="kpi-value" style={{ color: '#047857', fontSize: 24 }}>
+            {counts.completed}
+          </div>
+          <div style={{ fontSize: 11.5, color: '#065f46', opacity: 0.85 }}>
+            Completed counter orders
+          </div>
+        </button>
+
+        <div
+          className="card kpi-card"
+          style={{
+            background: 'linear-gradient(135deg, #eff6ff 0%, #dbeafe 100%)',
+            borderColor: '#bfdbfe',
+            borderLeft: '4px solid #3b82f6',
+          }}
+        >
+          <div className="row-actions" style={{ justifyContent: 'space-between', width: '100%' }}>
+            <span style={{ fontWeight: 700, fontSize: 12.5, color: '#1e40af' }}>
+              Counter Order Value
+            </span>
+            <span
+              style={{
+                width: 28,
+                height: 28,
+                borderRadius: 8,
+                background: 'rgba(59, 130, 246, 0.16)',
+                color: '#1d4ed8',
+                display: 'inline-flex',
+                alignItems: 'center',
+                justifyContent: 'center',
+              }}
+            >
+              <IndianRupee size={15} />
+            </span>
+          </div>
+          <div className="kpi-value" style={{ color: '#1d4ed8', fontSize: 24 }}>
+            {formatCurrency(counts.revenue)}
+          </div>
+          <div style={{ fontSize: 11.5, color: '#1e40af', opacity: 0.85 }}>
+            Excludes online orders
+          </div>
         </div>
-        <div className="card kpi-card">
-          <div className="kpi-label">Completed</div>
-          <div className="kpi-val">{counts.completed}</div>
-          <div className="muted">Completed counter orders</div>
-        </div>
-        <div className="card kpi-card">
-          <div className="kpi-label">Counter Order Value</div>
-          <div className="kpi-val">{formatCurrency(counts.revenue)}</div>
-          <div className="muted">Excludes online orders</div>
-        </div>
-        <div className="card kpi-card">
-          <div className="kpi-label">Total Counter Orders</div>
-          <div className="kpi-val">{counts.total}</div>
-          <div className="muted">Preparing + Completed</div>
+
+        <div
+          className="card kpi-card"
+          style={{
+            background: 'linear-gradient(135deg, #f5f3ff 0%, #ede9fe 100%)',
+            borderColor: '#ddd6fe',
+            borderLeft: '4px solid #8b5cf6',
+          }}
+        >
+          <div className="row-actions" style={{ justifyContent: 'space-between', width: '100%' }}>
+            <span style={{ fontWeight: 700, fontSize: 12.5, color: '#5b21b6' }}>
+              Total Counter Orders
+            </span>
+            <span
+              style={{
+                width: 28,
+                height: 28,
+                borderRadius: 8,
+                background: 'rgba(139, 92, 246, 0.16)',
+                color: '#6d28d9',
+                display: 'inline-flex',
+                alignItems: 'center',
+                justifyContent: 'center',
+              }}
+            >
+              <UtensilsCrossed size={15} />
+            </span>
+          </div>
+          <div className="kpi-value" style={{ color: '#6d28d9', fontSize: 24 }}>
+            {counts.total}
+          </div>
+          <div style={{ fontSize: 11.5, color: '#5b21b6', opacity: 0.85 }}>
+            Preparing + Completed
+          </div>
         </div>
       </div>
 
