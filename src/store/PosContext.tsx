@@ -342,6 +342,7 @@ interface PosContextValue extends PersistedState {
   setRole: (role: Role) => void;
   exportBackupJson: () => string;
   importBackupJson: (rawJson: string) => Promise<{ ok: boolean; error?: string }>;
+  clearPastBilling: () => Promise<{ ok: boolean; error?: string }>;
   setIsOffline: (offline: boolean) => void;
   syncOfflineBills: () => number;
   addToCart: (menuItemId: string) => { ok: boolean; error?: string };
@@ -2708,6 +2709,42 @@ export const PosProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     }
   };
 
+  const clearPastBilling = async (): Promise<{ ok: boolean; error?: string }> => {
+    if (state.role !== 'Admin') {
+      return { ok: false, error: 'Only Admin can clear past billing.' };
+    }
+    try {
+      const res = await fetch('/api/clear-past-billing', { method: 'POST' });
+      if (!res.ok) {
+        const errData = await res.json().catch(() => ({}));
+        return { ok: false, error: errData.error || 'Server failed to clear billing.' };
+      }
+      clearCart();
+      setActiveOnlineOrderId(null);
+      skipNextSync.current = true;
+      setState((prev) => ({
+        ...prev,
+        bills: [],
+        onlineOrders: [],
+        heldBills: [],
+        expenses: [],
+        shift: {
+          ...prev.shift,
+          deposits: [],
+        },
+        auditLogs: appendAudit(
+          prev,
+          'Past Billing Cleared',
+          'All past trial bills, online orders, held bills, expenses & bank/cash deposits cleared for fresh launch billing (stock, recipes & menu preserved)',
+          'Admin'
+        ),
+      }));
+      return { ok: true };
+    } catch (err) {
+      return { ok: false, error: String(err) };
+    }
+  };
+
   const resetDemoData = () => {
     localStorage.removeItem(STORAGE_KEY);
     clearCart();
@@ -3083,6 +3120,7 @@ export const PosProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         setRole,
         exportBackupJson,
         importBackupJson,
+        clearPastBilling,
         setIsOffline,
         syncOfflineBills,
         addToCart,

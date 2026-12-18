@@ -37,8 +37,10 @@ function csvCell(val: string | number | undefined): string {
 }
 
 export const AccountsScreen: React.FC<AccountsScreenProps> = ({ onShowToast }) => {
-  const { bills, expenses, shift, appSettings, locations } = usePos();
+  const { bills, expenses, shift, appSettings, locations, role, clearPastBilling } = usePos();
   const cashDeposits = shift.deposits || [];
+  const [confirmClear, setConfirmClear] = useState(false);
+  const [clearing, setClearing] = useState(false);
   const [subTab, setSubTab] = useState<AccountsSubTab>('overview');
 
   const today = new Date().toISOString().slice(0, 10);
@@ -375,6 +377,46 @@ export const AccountsScreen: React.FC<AccountsScreenProps> = ({ onShowToast }) =
           >
             <Landmark size={16} /> GST (Filing &amp; GSTR-1)
           </button>
+          {role === 'Admin' && (
+            confirmClear ? (
+              <div className="row-actions">
+                <button
+                  type="button"
+                  className="btn btn-danger btn-sm"
+                  disabled={clearing}
+                  onClick={async () => {
+                    setClearing(true);
+                    const res = await clearPastBilling();
+                    setClearing(false);
+                    setConfirmClear(false);
+                    if (res.ok) {
+                      onShowToast('All past billing cleared! Fresh billing starts from INV-1001.');
+                    } else {
+                      onShowToast(res.error || 'Failed to clear past billing');
+                    }
+                  }}
+                >
+                  {clearing ? 'Clearing...' : 'Confirm Clear All Billing'}
+                </button>
+                <button
+                  type="button"
+                  className="btn btn-ghost btn-sm"
+                  onClick={() => setConfirmClear(false)}
+                >
+                  Cancel
+                </button>
+              </div>
+            ) : (
+              <button
+                type="button"
+                className="btn btn-danger"
+                onClick={() => setConfirmClear(true)}
+                title="Clears all trial Bills, Online Orders & Held Bills while keeping Stock, Recipes & Menu intact"
+              >
+                Clear All Past Billing
+              </button>
+            )
+          )}
         </div>
       </div>
 

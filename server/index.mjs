@@ -392,6 +392,57 @@ app.post('/api/reset', (_req, res) => {
   res.json({ ok: true, state: readFullState() });
 });
 
+// Admin-only: Clear all past trial billing/orders while preserving stock, recipes, menu & settings
+app.post('/api/clear-past-billing', (_req, res) => {
+  try {
+    const backup = writeBackupFile('pre-clear-billing');
+    db.exec('BEGIN');
+    try {
+      db.prepare('DELETE FROM bills').run();
+      db.prepare('DELETE FROM online_orders').run();
+      db.prepare(
+        "INSERT OR REPLACE INTO app_kv (key, value_json) VALUES ('heldBills', '[]')"
+      ).run();
+      db.prepare(
+        "INSERT OR REPLACE INTO app_kv (key, value_json) VALUES ('expenses', '[]')"
+      ).run();
+      const shiftRow = db.prepare("SELECT value_json FROM app_kv WHERE key = 'shift'").get();
+      if (shiftRow) {
+        try {
+          const shiftObj = JSON.parse(shiftRow.value_json);
+          shiftObj.deposits = [];
+          db.prepare("INSERT OR REPLACE INTO app_kv (key, value_json) VALUES ('shift', ?)").run(
+            JSON.stringify(shiftObj)
+          );
+        } catch {
+          // ignore
+        }
+      }
+      db.prepare(
+        'INSERT INTO audit_logs (id, timestamp, actor_role, action, details) VALUES (?, ?, ?, ?, ?)'
+      ).run(
+        `aud-clr-${Date.now()}`,
+        new Date().toISOString(),
+        'Admin',
+        'Past Billing Cleared',
+        'Cleared all past bills, online orders, and held bills to start fresh billing (stock, recipes & menu preserved).'
+      );
+      db.exec('COMMIT');
+    } catch (txErr) {
+      try {
+        db.exec('ROLLBACK');
+      } catch {
+        // ignore rollback error
+      }
+      throw txErr;
+    }
+    scheduleCloudPush();
+    res.json({ ok: true, backup });
+  } catch (err) {
+    res.status(500).json({ error: String(err) });
+  }
+});
+
 // 08:00 AM Owner Daily Summary Dispatch Endpoint
 app.post('/api/send-owner-report', (req, res) => {
   const { ownerEmail, summaryText } = req.body || {};
