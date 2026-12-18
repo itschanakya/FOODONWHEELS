@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   Check,
   ChefHat,
@@ -31,6 +31,17 @@ function getStartOfToday(): Date {
   return new Date(now.getFullYear(), now.getMonth(), now.getDate());
 }
 
+function formatDuration(ms: number): string {
+  const totalSec = Math.max(0, Math.floor(ms / 1000));
+  const mins = Math.floor(totalSec / 60);
+  const secs = totalSec % 60;
+  if (mins >= 60) {
+    const hrs = Math.floor(mins / 60);
+    return `${hrs}h ${mins % 60}m`;
+  }
+  return mins > 0 ? `${mins}m ${String(secs).padStart(2, '0')}s` : `${secs}s`;
+}
+
 function getEffectiveStatus(bill: Bill, startOfToday: Date): 'Preparing' | 'Completed' {
   if (bill.fulfillmentStatus === 'Preparing' || bill.fulfillmentStatus === 'Completed') {
     return bill.fulfillmentStatus;
@@ -58,6 +69,12 @@ export const OrdersScreen: React.FC<OrdersScreenProps> = ({ onShowToast }) => {
   const [search, setSearch] = useState('');
   const [expandedId, setExpandedId] = useState<string | null>(null);
   const [receiptBill, setReceiptBill] = useState<Bill | null>(null);
+  const [nowMs, setNowMs] = useState(() => Date.now());
+
+  useEffect(() => {
+    const t = setInterval(() => setNowMs(Date.now()), 1000);
+    return () => clearInterval(t);
+  }, []);
 
   const startOfToday = useMemo(() => getStartOfToday(), []);
 
@@ -433,6 +450,7 @@ export const OrdersScreen: React.FC<OrdersScreenProps> = ({ onShowToast }) => {
                   <th>Payment</th>
                   <th align="right">Total</th>
                   <th>Status</th>
+                  <th>Timer</th>
                   <th align="right">Actions</th>
                 </tr>
               </thead>
@@ -441,6 +459,15 @@ export const OrdersScreen: React.FC<OrdersScreenProps> = ({ onShowToast }) => {
                   const st = getEffectiveStatus(b, startOfToday);
                   const expanded = expandedId === b.id;
                   const itemCount = b.items.reduce((s, it) => s + it.qty, 0);
+                  const startMs = new Date(b.createdAt).getTime();
+                  const endMs = b.servedAt ? new Date(b.servedAt).getTime() : null;
+                  const elapsedMs =
+                    st === 'Preparing'
+                      ? Math.max(0, nowMs - startMs)
+                      : endMs !== null
+                        ? Math.max(0, endMs - startMs)
+                        : null;
+                  const isOverTenMin = st === 'Preparing' && (elapsedMs ?? 0) >= 10 * 60 * 1000;
 
                   return (
                     <React.Fragment key={b.id}>
@@ -510,6 +537,24 @@ export const OrdersScreen: React.FC<OrdersScreenProps> = ({ onShowToast }) => {
                             </span>
                           )}
                         </td>
+                        <td>
+                          {elapsedMs !== null ? (
+                            <span
+                              className={`pill ${
+                                st === 'Completed'
+                                  ? 'pill-green'
+                                  : isOverTenMin
+                                    ? 'pill-red'
+                                    : 'pill-amber'
+                              }`}
+                              style={{ fontVariantNumeric: 'tabular-nums' }}
+                            >
+                              <Clock size={11} /> {formatDuration(elapsedMs)}
+                            </span>
+                          ) : (
+                            <span className="muted">—</span>
+                          )}
+                        </td>
                         <td align="right">
                           <div className="row-actions" style={{ justifyContent: 'flex-end', gap: 6 }}>
                             {isCounter && st === 'Preparing' && (
@@ -535,7 +580,7 @@ export const OrdersScreen: React.FC<OrdersScreenProps> = ({ onShowToast }) => {
 
                       {expanded && (
                         <tr>
-                          <td colSpan={isCounter ? 8 : 9} style={{ background: '#f8fafc', padding: '10px 16px' }}>
+                          <td colSpan={isCounter ? 9 : 10} style={{ background: '#f8fafc', padding: '10px 16px' }}>
                             <div style={{ display: 'flex', flexWrap: 'wrap', gap: 16, justifyContent: 'space-between' }}>
                               <div style={{ flex: '1 1 320px' }}>
                                 <div style={{ fontWeight: 700, fontSize: 12.5, marginBottom: 6 }}>
