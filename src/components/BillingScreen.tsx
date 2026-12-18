@@ -252,9 +252,64 @@ export const BillingScreen: React.FC<BillingScreenProps> = ({ onShowToast }) => 
     appSettings.payeeName,
   ]);
 
-  const openCustomerDisplay = () => {
+  const openCustomerDisplay = async () => {
     const url = `${window.location.origin}/?customer-display=1&cart=${encodeURIComponent(activeCounterId)}`;
-    window.open(url, 'fow_customer_display', 'popup,width=680,height=680');
+    const defaultFeatures = 'popup,width=680,height=680';
+
+    type ScreenDetailedLike = {
+      availLeft: number;
+      availTop: number;
+      availWidth: number;
+      availHeight: number;
+      isPrimary?: boolean;
+    };
+    type ScreenDetailsLike = {
+      screens: ScreenDetailedLike[];
+      currentScreen: ScreenDetailedLike;
+    };
+    type ExtendedWindow = Window & {
+      getScreenDetails?: () => Promise<ScreenDetailsLike>;
+    };
+    type ExtendedScreen = Screen & {
+      isExtended?: boolean;
+    };
+
+    const extScreen = window.screen as ExtendedScreen;
+    const extWindow = window as ExtendedWindow;
+
+    // Single screen or Duplicate display mode (or unsupported browser):
+    // open synchronously on the current screen without prompting for multi-screen permission.
+    if (!extScreen.isExtended || typeof extWindow.getScreenDetails !== 'function') {
+      window.open(url, 'fow_customer_display', defaultFeatures);
+      return;
+    }
+
+    // Extended display mode in Chrome / Edge:
+    // locate the secondary monitor and open the customer display directly on it.
+    try {
+      const details = await extWindow.getScreenDetails();
+      const targetScreen =
+        details.screens.find((s) => s !== details.currentScreen) ||
+        details.screens.find((s) => !s.isPrimary);
+
+      if (targetScreen) {
+        const features = `popup,left=${Math.round(targetScreen.availLeft)},top=${Math.round(targetScreen.availTop)},width=${Math.round(targetScreen.availWidth)},height=${Math.round(targetScreen.availHeight)}`;
+        const popup = window.open(url, 'fow_customer_display', features);
+        if (!popup) {
+          onShowToast('Allow popups or click "2nd Screen" again to open on extended display');
+        } else {
+          popup.focus();
+        }
+        return;
+      }
+    } catch {
+      // Permission denied or API unavailable; fall back to same-screen popup.
+    }
+
+    const fallbackPopup = window.open(url, 'fow_customer_display', defaultFeatures);
+    if (!fallbackPopup) {
+      onShowToast('Allow popups or click "2nd Screen" again to open Customer Display');
+    }
   };
 
   const handleConfirmPayment = (payments: PaymentSplit[]) => {
