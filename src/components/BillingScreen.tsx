@@ -30,7 +30,12 @@ interface BillingScreenProps {
   onShowToast: (msg: string) => void;
 }
 
-type CategoryFilter = 'All' | "Today's Special" | 'Offers' | MenuItem['category'];
+type CategoryFilter =
+  | 'All'
+  | "Today's Special"
+  | 'Offers'
+  | 'Out of Stock'
+  | MenuItem['category'];
 type OrderType = 'Takeout' | 'Dine-In' | 'Delivery';
 
 const CATEGORIES: { label: CategoryFilter; tint: string }[] = [
@@ -46,6 +51,7 @@ const CATEGORIES: { label: CategoryFilter; tint: string }[] = [
   { label: 'Biryani', tint: '#fef9c3' },
   { label: 'Beverages', tint: '#cffafe' },
   { label: 'Combos', tint: '#f1f5f9' },
+  { label: 'Out of Stock', tint: '#fee2e2' },
 ];
 
 export const BillingScreen: React.FC<BillingScreenProps> = ({ onShowToast }) => {
@@ -144,21 +150,23 @@ export const BillingScreen: React.FC<BillingScreenProps> = ({ onShowToast }) => 
   };
 
   const filteredItems = useMemo(() => {
-    return liveItems
-      .filter((item) => {
-        const catOk =
-          selectedCategory === 'All' ||
-          (selectedCategory === "Today's Special" && item.tag === "Today's Special") ||
-          (selectedCategory === 'Offers' && item.tag === 'Offer') ||
-          item.category === selectedCategory;
-        const searchOk = item.name.toLowerCase().includes(search.toLowerCase());
-        return catOk && searchOk;
-      })
-      .sort((a, b) => {
-        const aInStock = getMaxServings(a) > 0 ? 1 : 0;
-        const bInStock = getMaxServings(b) > 0 ? 1 : 0;
-        return bInStock - aInStock;
-      });
+    return liveItems.filter((item) => {
+      const searchOk = item.name.toLowerCase().includes(search.toLowerCase());
+      if (!searchOk) return false;
+
+      const isOut = getMaxServings(item) <= 0;
+      if (selectedCategory === 'Out of Stock') {
+        return isOut;
+      }
+      if (isOut) return false;
+
+      return (
+        selectedCategory === 'All' ||
+        (selectedCategory === "Today's Special" && item.tag === "Today's Special") ||
+        (selectedCategory === 'Offers' && item.tag === 'Offer') ||
+        item.category === selectedCategory
+      );
+    });
   }, [liveItems, selectedCategory, search, batches, activeCounterId]);
 
   // Calculate live bill totals
