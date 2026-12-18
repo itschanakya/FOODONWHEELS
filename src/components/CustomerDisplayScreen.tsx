@@ -711,22 +711,23 @@ export const CustomerDisplayScreen: React.FC = () => {
                 minHeight: 0,
                 display: 'grid',
                 gridTemplateColumns:
-                  payload.items.length > 0 ? 'minmax(0, 0.92fr) minmax(0, 1.08fr)' : '1fr',
-                gap: 12,
+                  payload.items.length > 0 ? 'minmax(0, 0.95fr) minmax(0, 1.05fr)' : '1fr',
+                gap: isFullScreen ? 18 : 12,
                 alignItems: 'stretch',
               }}
             >
               <div
                 style={{
-                  background: 'linear-gradient(160deg, #ecfdf5 0%, #f8fafc 100%)',
-                  border: '1px solid #d1fae5',
-                  borderRadius: 14,
-                  padding: 14,
+                  background: 'linear-gradient(145deg, #0f172a 0%, #1e293b 55%, #064e3b 100%)',
+                  border: '1px solid rgba(16, 185, 129, 0.35)',
+                  borderRadius: isFullScreen ? 20 : 14,
+                  padding: isFullScreen ? 26 : 14,
                   display: 'flex',
                   flexDirection: 'column',
                   alignItems: 'stretch',
                   justifyContent: 'center',
-                  gap: 10,
+                  gap: isFullScreen ? 18 : 10,
+                  boxShadow: '0 16px 36px rgba(15, 23, 42, 0.22)',
                 }}
               >
                 <div
@@ -734,35 +735,79 @@ export const CustomerDisplayScreen: React.FC = () => {
                     display: 'inline-flex',
                     alignItems: 'center',
                     alignSelf: 'center',
-                    gap: 5,
-                    background: '#ffffff',
-                    color: '#059669',
-                    border: '1px solid #a7f3d0',
-                    padding: '4px 10px',
+                    gap: 7,
+                    background: 'linear-gradient(135deg, #10b981 0%, #059669 100%)',
+                    color: '#ffffff',
+                    padding: isFullScreen ? '7px 18px' : '4px 10px',
                     borderRadius: 999,
-                    fontSize: 11,
-                    fontWeight: 700,
+                    fontSize: isFullScreen ? 15 : 11,
+                    fontWeight: 800,
+                    boxShadow: '0 6px 16px rgba(16, 185, 129, 0.35)',
                   }}
                 >
-                  <Banknote size={13} />
+                  <Banknote size={isFullScreen ? 18 : 13} />
                   <span>Cash Payment at Counter</span>
                 </div>
 
-                <div style={{ padding: '10px 12px', background: '#ffffff', borderRadius: 11, border: '1px solid #e2e8f0' }}>
-                  <div style={{ fontSize: 10.5, color: '#64748b', fontWeight: 600 }}>Payable</div>
-                  <div style={{ fontSize: 22, fontWeight: 900, color: '#0f172a', marginTop: 2 }}>
-                    {formatCurrency(payload.grandTotal)}
+                <div
+                  style={{
+                    display: 'grid',
+                    gridTemplateColumns:
+                      isFullScreen && payload.items.length === 0 ? 'repeat(2, minmax(0, 1fr))' : '1fr',
+                    gap: isFullScreen ? 16 : 10,
+                  }}
+                >
+                  <div
+                    style={{
+                      padding: isFullScreen ? '18px 22px' : '10px 12px',
+                      background: 'linear-gradient(135deg, #ffffff 0%, #f1f5f9 100%)',
+                      borderRadius: isFullScreen ? 16 : 11,
+                      border: '2px solid #cbd5e1',
+                      borderLeft: '6px solid #475569',
+                      boxShadow: '0 8px 20px rgba(15, 23, 42, 0.14)',
+                    }}
+                  >
+                    <div style={{ fontSize: isFullScreen ? 15 : 10.5, color: '#475569', fontWeight: 700, textTransform: 'uppercase', letterSpacing: '0.04em' }}>
+                      Payable
+                    </div>
+                    <div style={{ fontSize: isFullScreen ? 42 : 22, fontWeight: 900, color: '#0f172a', marginTop: 4, fontVariantNumeric: 'tabular-nums' }}>
+                      {formatCurrency(payload.grandTotal)}
+                    </div>
+                  </div>
+
+                  <div
+                    style={{
+                      padding: isFullScreen ? '18px 22px' : '10px 12px',
+                      background: 'linear-gradient(135deg, #eff6ff 0%, #dbeafe 100%)',
+                      borderRadius: isFullScreen ? 16 : 11,
+                      border: '2px solid #60a5fa',
+                      borderLeft: '6px solid #2563eb',
+                      boxShadow: '0 8px 20px rgba(37, 99, 235, 0.18)',
+                    }}
+                  >
+                    <div style={{ fontSize: isFullScreen ? 15 : 10.5, color: '#1d4ed8', fontWeight: 700, textTransform: 'uppercase', letterSpacing: '0.04em' }}>
+                      Tendered
+                    </div>
+                    <div style={{ fontSize: isFullScreen ? 42 : 22, fontWeight: 900, color: '#1d4ed8', marginTop: 4, fontVariantNumeric: 'tabular-nums' }}>
+                      {formatCurrency(payload.cashTendered ?? 0)}
+                    </div>
                   </div>
                 </div>
-                <div style={{ padding: '10px 12px', background: '#ffffff', borderRadius: 11, border: '1px solid #bfdbfe' }}>
-                  <div style={{ fontSize: 10.5, color: '#1d4ed8', fontWeight: 600 }}>Tendered</div>
-                  <div style={{ fontSize: 22, fontWeight: 900, color: '#2563eb', marginTop: 2 }}>
-                    {formatCurrency(payload.cashTendered ?? 0)}
+
+                <div
+                  style={{
+                    padding: isFullScreen ? '22px 24px' : '10px 12px',
+                    background: 'linear-gradient(135deg, #10b981 0%, #059669 100%)',
+                    borderRadius: isFullScreen ? 18 : 11,
+                    border: '2px solid #6ee7b7',
+                    boxShadow: '0 12px 28px rgba(16, 185, 129, 0.35)',
+                    color: '#ffffff',
+                  }}
+                >
+                  <div style={{ fontSize: isFullScreen ? 16 : 10.5, color: '#d1fae5', fontWeight: 800, textTransform: 'uppercase', letterSpacing: '0.05em' }}>
+                    Change to Return
                   </div>
-                </div>
-                <div style={{ padding: '10px 12px', background: '#ecfdf5', borderRadius: 11, border: '1px solid #6ee7b7' }}>
-                  <div style={{ fontSize: 10.5, color: '#047857', fontWeight: 700 }}>Change to Return</div>
-                  <div style={{ fontSize: 22, fontWeight: 900, color: '#059669', marginTop: 2 }}>
+                  <div style={{ fontSize: isFullScreen ? 52 : 24, fontWeight: 900, color: '#ffffff', marginTop: 4, fontVariantNumeric: 'tabular-nums' }}>
                     {formatCurrency(payload.changeDue ?? 0)}
                   </div>
                 </div>
