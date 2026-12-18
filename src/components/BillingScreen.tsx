@@ -115,6 +115,15 @@ export const BillingScreen: React.FC<BillingScreenProps> = ({ onShowToast }) => 
     bill: Bill;
     shortfalls: { name: string; missingQty: number; unit: string }[];
   } | null>(null);
+  const [gridCols, setGridCols] = useState<8 | 6 | 4>(() => {
+    const saved = Number(localStorage.getItem('fow_billing_grid_cols'));
+    return saved === 4 || saved === 6 || saved === 8 ? saved : 8;
+  });
+
+  const selectGridCols = (cols: 8 | 6 | 4) => {
+    setGridCols(cols);
+    localStorage.setItem('fow_billing_grid_cols', String(cols));
+  };
 
   const searchRef = useRef<HTMLInputElement>(null);
 
@@ -487,6 +496,18 @@ export const BillingScreen: React.FC<BillingScreenProps> = ({ onShowToast }) => 
               </button>
             )}
           </div>
+          <div className="period-tabs" title="Items per row (8, 6, or 4)">
+            {([8, 6, 4] as const).map((cols) => (
+              <button
+                key={cols}
+                type="button"
+                className={`period-tab ${gridCols === cols ? 'active' : ''}`}
+                onClick={() => selectGridCols(cols)}
+              >
+                {cols}
+              </button>
+            ))}
+          </div>
           <span className="catalog-count-pill">
             {filteredItems.length} items
           </span>
@@ -500,7 +521,10 @@ export const BillingScreen: React.FC<BillingScreenProps> = ({ onShowToast }) => 
           </button>
         </div>
 
-        <div className="menu-tiles">
+        <div
+          className="menu-tiles"
+          style={{ gridTemplateColumns: `repeat(${gridCols}, minmax(0, 1fr))` }}
+        >
           {filteredItems.map((item) => {
             const maxServings = getMaxServings(item);
             const isLow = maxServings > 0 && maxServings <= 5;

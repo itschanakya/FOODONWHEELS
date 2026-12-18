@@ -4854,9 +4854,10 @@ input[type='number'] {
 }
 
 .zoho-search {
-  flex: 1;
+  flex: 1 1 180px;
+  max-width: 340px;
   border-radius: 12px;
-  padding: 8px 12px;
+  padding: 7px 11px;
 }
 
 .catalog-count-pill {
