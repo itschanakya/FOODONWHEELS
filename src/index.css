@@ -65,6 +65,29 @@ input[type='number'] {
   overflow: hidden;
 }
 
+/* Auto-adjust POS scale on 14"-16" POS screens (e.g. 1366x768) to match 27" layout */
+@media (min-width: 901px) and (max-width: 1560px), (min-width: 901px) and (max-height: 860px) {
+  .app-shell {
+    --pos-zoom: 0.82;
+    zoom: var(--pos-zoom);
+    min-height: calc(100dvh / var(--pos-zoom));
+  }
+  .app-shell.pos-locked {
+    height: calc(100dvh / var(--pos-zoom));
+  }
+}
+
+@media (min-width: 901px) and (max-width: 1380px), (min-width: 901px) and (max-height: 780px) {
+  .app-shell {
+    --pos-zoom: 0.74;
+    zoom: var(--pos-zoom);
+    min-height: calc(100dvh / var(--pos-zoom));
+  }
+  .app-shell.pos-locked {
+    height: calc(100dvh / var(--pos-zoom));
+  }
+}
+
 /* TopBar */
 .topbar {
   background: #0f172a;
