@@ -116,7 +116,7 @@ export const TopBar: React.FC<TopBarProps> = ({ activeTab, setActiveTab }) => {
     }
     const st =
       b.fulfillmentStatus ??
-      (new Date(b.createdAt) >= startOfToday ? 'Preparing' : 'Completed');
+      (new Date(b.createdAt) >= startOfToday ? 'Preparing' : 'Served');
     return st === 'Preparing';
   }).length;
 

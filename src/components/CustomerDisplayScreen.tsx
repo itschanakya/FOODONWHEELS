@@ -4,6 +4,8 @@ import {
   Banknote,
   CheckCircle2,
   CreditCard,
+  Maximize2,
+  Minimize2,
   Phone,
   QrCode,
   Receipt,
@@ -171,6 +173,18 @@ export const CustomerDisplayScreen: React.FC = () => {
       window.removeEventListener('storage', onStorage);
     };
   }, []);
+
+  const [isFullScreen, setIsFullScreen] = useState<boolean>(
+    () => localStorage.getItem('fow_customer_display_full') !== '0'
+  );
+
+  const toggleDisplaySize = () => {
+    setIsFullScreen((prev) => {
+      const next = !prev;
+      localStorage.setItem('fow_customer_display_full', next ? '1' : '0');
+      return next;
+    });
+  };
 
   useEffect(() => {
     const qrAmount =
@@ -437,24 +451,24 @@ export const CustomerDisplayScreen: React.FC = () => {
         display: 'flex',
         alignItems: 'center',
         justifyContent: 'center',
-        padding: 8,
+        padding: isFullScreen ? 0 : 8,
         boxSizing: 'border-box',
         color: '#0f172a',
       }}
     >
-      {/* Square-optimized 2nd screen container */}
+      {/* 2nd screen container (Full Screen or Compact 680px) */}
       <div
         style={{
-          width: 'min(97vw, 680px)',
-          height: 'calc(100dvh - 16px)',
-          maxHeight: 720,
+          width: isFullScreen ? '100%' : 'min(97vw, 680px)',
+          height: isFullScreen ? '100dvh' : 'calc(100dvh - 16px)',
+          maxHeight: isFullScreen ? 'none' : 720,
           background: '#ffffff',
-          borderRadius: 16,
+          borderRadius: isFullScreen ? 0 : 16,
           overflow: 'hidden',
           display: 'flex',
           flexDirection: 'column',
-          boxShadow: '0 24px 55px rgba(0, 0, 0, 0.4)',
-          border: '1px solid rgba(255, 255, 255, 0.16)',
+          boxShadow: isFullScreen ? 'none' : '0 24px 55px rgba(0, 0, 0, 0.4)',
+          border: isFullScreen ? 'none' : '1px solid rgba(255, 255, 255, 0.16)',
         }}
       >
         {/* Compact Dark Brand Header */}
@@ -482,19 +496,42 @@ export const CustomerDisplayScreen: React.FC = () => {
               </div>
             </div>
           </div>
-          <span
-            style={{
-              background: statusBadge.bg,
-              color: statusBadge.color,
-              padding: '3px 9px',
-              borderRadius: 999,
-              fontSize: 10.5,
-              fontWeight: 700,
-              whiteSpace: 'nowrap',
-            }}
-          >
-            {statusBadge.label}
-          </span>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+            <button
+              type="button"
+              onClick={toggleDisplaySize}
+              title={isFullScreen ? 'Switch to Compact (680px) view' : 'Expand to Full Screen'}
+              style={{
+                background: 'rgba(255, 255, 255, 0.12)',
+                color: '#e2e8f0',
+                border: '1px solid rgba(255, 255, 255, 0.2)',
+                borderRadius: 999,
+                padding: '3px 10px',
+                fontSize: 10.5,
+                fontWeight: 600,
+                display: 'inline-flex',
+                alignItems: 'center',
+                gap: 4,
+                cursor: 'pointer',
+              }}
+            >
+              {isFullScreen ? <Minimize2 size={11} /> : <Maximize2 size={11} />}
+              {isFullScreen ? 'Compact' : 'Full Screen'}
+            </button>
+            <span
+              style={{
+                background: statusBadge.bg,
+                color: statusBadge.color,
+                padding: '3px 9px',
+                borderRadius: 999,
+                fontSize: 10.5,
+                fontWeight: 700,
+                whiteSpace: 'nowrap',
+              }}
+            >
+              {statusBadge.label}
+            </span>
+          </div>
         </div>
 
         {/* Compact Customer Info Strip (only when customer details exist) */}

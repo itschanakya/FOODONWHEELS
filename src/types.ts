@@ -147,7 +147,7 @@ export interface Bill {
   pointsEarned?: number;
   pointsRedeemed?: number;
   status: 'Paid' | 'Voided';
-  fulfillmentStatus?: 'Preparing' | 'Completed';
+  fulfillmentStatus?: 'Preparing' | 'Served';
   servedAt?: string;
   voidReason?: string;
   synced: boolean; // false when created while offline
