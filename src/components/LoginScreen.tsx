@@ -11,7 +11,6 @@ import {
   ShieldCheck,
   ShoppingBag,
   Sparkles,
-  UserPlus,
 } from 'lucide-react';
 import { BrandLogo } from './BrandLogo';
 import { CART_SETTINGS } from '../data/seed';
@@ -176,13 +175,6 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({
             >
               <MapPin size={14} /> Locate Cart
             </a>
-            <button
-              type="button"
-              className="btn btn-secondary btn-sm"
-              onClick={onOpenCustomerPortal}
-            >
-              <UserPlus size={14} /> Customer Register / Order
-            </button>
             <button
               type="button"
               className="btn btn-primary btn-sm"
