@@ -89,16 +89,12 @@ const PosShell: React.FC = () => {
   }, [isAuthenticated, role, activeCounterId]);
 
   useEffect(() => {
-    if (!isAuthenticated) return;
+    if (!isAuthenticated || role !== 'Counter') return;
     const scopedNewIds = new Set(
       onlineOrders
-        .filter((o) => {
-          if (o.status !== 'New') return false;
-          const oCounter = o.counterId || 'counter-a';
-          if (role === 'Counter') return oCounter === activeCounterId;
-          if (allowedCounterIds) return allowedCounterIds.includes(oCounter);
-          return true;
-        })
+        .filter(
+          (o) => o.status === 'New' && (o.counterId || 'counter-a') === activeCounterId
+        )
         .map((o) => o.id)
     );
 

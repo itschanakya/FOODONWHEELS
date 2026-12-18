@@ -89,13 +89,12 @@ export const TopBar: React.FC<TopBarProps> = ({ activeTab, setActiveTab }) => {
       d.status === 'Dispatched'
   ).length;
 
-  const newOnlineCount = onlineOrders.filter((o) => {
-    if (o.status !== 'New') return false;
-    const oCounter = o.counterId || 'counter-a';
-    if (role === 'Counter') return oCounter === activeCounterId;
-    if (allowedCounterIds) return allowedCounterIds.includes(oCounter);
-    return true;
-  }).length;
+  const newOnlineCount =
+    role === 'Counter'
+      ? onlineOrders.filter(
+          (o) => o.status === 'New' && (o.counterId || 'counter-a') === activeCounterId
+        ).length
+      : 0;
 
   const onlineBillNos = new Set(onlineOrders.map((o) => o.billNo).filter(Boolean));
   const startOfToday = new Date();
