@@ -219,72 +219,91 @@ export const DayEndReportScreen: React.FC<DayEndReportScreenProps> = ({ onShowTo
     <>
       <div className="page-header">
         <div>
-          <h2>Inventory — {selectedLocationName}</h2>
+          <h2>
+            {showProperty ? 'Property at Counter' : 'Inventory'} — {selectedLocationName}
+          </h2>
           <p className="muted">
-            {isManager
-              ? 'All-store inventory balances, Daily/Weekly/Monthly/Annual consumption, physical count & shrinkage.'
-              : `${selectedLocationName} stock balance, daily physical count & shrinkage.`}
+            {showProperty
+              ? isManager
+                ? 'Counter equipment & assets list with actual qty, current location & daily check.'
+                : 'Daily property check: update current location (e.g., Workshop) & remarks.'
+              : isManager
+                ? 'All-store inventory balances, Daily/Weekly/Monthly/Annual consumption, physical count & shrinkage.'
+                : `${selectedLocationName} stock balance, daily physical count & shrinkage.`}
           </p>
         </div>
         <div className="row-actions no-print" style={{ flexWrap: 'wrap' }}>
-          {isManager && (
-            <div className="period-tabs">
-              {(
-                [
-                  ['day', 'Daily'],
-                  ['week', 'Weekly'],
-                  ['month', 'Monthly'],
-                  ['year', 'Annual'],
-                ] as [ConsumptionPeriod, string][]
-              ).map(([key, label]) => (
-                <button
-                  key={key}
-                  className={`period-tab ${period === key ? 'active' : ''}`}
-                  onClick={() => setPeriod(key)}
-                >
-                  {label}
-                </button>
-              ))}
-            </div>
-          )}
-          <button
-            type="button"
-            className={`btn btn-sm ${showProperty ? 'btn-primary' : 'btn-secondary'}`}
-            onClick={() => setShowProperty((v) => !v)}
-            title="Manage Property & Equipment at Counter"
-          >
-            <Package size={14} /> Property at Counter ({counterProperties.length})
-          </button>
-          <button
-            type="button"
-            className={`btn btn-sm ${showAuditLog ? 'btn-primary' : 'btn-secondary'}`}
-            onClick={() => {
-              const next = !showAuditLog;
-              setShowAuditLog(next);
-              if (next) {
-                setTimeout(() => {
-                  auditSectionRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
-                }, 50);
-              }
-            }}
-            title="Toggle Audit Log below"
-          >
-            <ClipboardList size={14} /> Log
-          </button>
-          <div className="search-box" style={{ padding: '5px 10px' }}>
-            <Calendar size={14} />
-            <input
-              type="date"
-              value={reportDate}
-              onChange={(e) => setReportDate(e.target.value)}
-            />
+          <div className="period-tabs" title="Switch between Inventory and Property at Counter">
+            <button
+              type="button"
+              className={`period-tab ${!showProperty ? 'active' : ''}`}
+              onClick={() => setShowProperty(false)}
+            >
+              Inventory
+            </button>
+            <button
+              type="button"
+              className={`period-tab ${showProperty ? 'active' : ''}`}
+              onClick={() => setShowProperty(true)}
+            >
+              <Package size={13} style={{ marginRight: 4, verticalAlign: 'middle' }} />
+              Property at Counter ({counterProperties.length})
+            </button>
           </div>
-          <button
-            className="btn btn-primary btn-sm"
-            onClick={() => window.print()}
-          >
-            <Printer size={14} /> Print Inventory PDF
-          </button>
+          {!showProperty && (
+            <>
+              {isManager && (
+                <div className="period-tabs">
+                  {(
+                    [
+                      ['day', 'Daily'],
+                      ['week', 'Weekly'],
+                      ['month', 'Monthly'],
+                      ['year', 'Annual'],
+                    ] as [ConsumptionPeriod, string][]
+                  ).map(([key, label]) => (
+                    <button
+                      key={key}
+                      className={`period-tab ${period === key ? 'active' : ''}`}
+                      onClick={() => setPeriod(key)}
+                    >
+                      {label}
+                    </button>
+                  ))}
+                </div>
+              )}
+              <button
+                type="button"
+                className={`btn btn-sm ${showAuditLog ? 'btn-primary' : 'btn-secondary'}`}
+                onClick={() => {
+                  const next = !showAuditLog;
+                  setShowAuditLog(next);
+                  if (next) {
+                    setTimeout(() => {
+                      auditSectionRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+                    }, 50);
+                  }
+                }}
+                title="Toggle Audit Log below"
+              >
+                <ClipboardList size={14} /> Log
+              </button>
+              <div className="search-box" style={{ padding: '5px 10px' }}>
+                <Calendar size={14} />
+                <input
+                  type="date"
+                  value={reportDate}
+                  onChange={(e) => setReportDate(e.target.value)}
+                />
+              </div>
+              <button
+                className="btn btn-primary btn-sm"
+                onClick={() => window.print()}
+              >
+                <Printer size={14} /> Print Inventory PDF
+              </button>
+            </>
+          )}
         </div>
       </div>
 
@@ -628,8 +647,10 @@ export const DayEndReportScreen: React.FC<DayEndReportScreenProps> = ({ onShowTo
         </div>
       )}
 
-      {/* Inventory KPI Cards */}
-      <div className="kpi-grid">
+      {/* Inventory KPI Cards (hidden when viewing Property at Counter) */}
+      {!showProperty && (
+        <>
+          <div className="kpi-grid">
         <div className="card kpi-card">
           <div className="muted">Opening &rarr; Closing Stock Value</div>
           <div className="kpi-value" style={{ fontSize: 17 }}>
@@ -869,6 +890,8 @@ export const DayEndReportScreen: React.FC<DayEndReportScreenProps> = ({ onShowTo
             </tbody>
           </table>
         </div>
+      )}
+        </>
       )}
     </>
   );

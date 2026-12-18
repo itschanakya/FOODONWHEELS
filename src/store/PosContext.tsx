@@ -34,6 +34,7 @@ import {
   SEED_AUDIT,
   SEED_BATCHES,
   SEED_BILLS,
+  SEED_COUNTER_PROPERTIES,
   SEED_CUSTOMERS,
   SEED_DEMANDS,
   SEED_EXPENSES,
@@ -202,6 +203,10 @@ function loadInitialState(): PersistedState {
       );
       parsed.vendors = parsed.vendors ?? SEED_VENDORS;
       parsed.expenses = parsed.expenses ?? SEED_EXPENSES;
+      parsed.counterProperties =
+        Array.isArray(parsed.counterProperties) && parsed.counterProperties.length > 0
+          ? parsed.counterProperties
+          : SEED_COUNTER_PROPERTIES;
       if ((parsed.role as string) === 'Warehouse') {
         parsed.role = 'Manager';
       }
@@ -253,6 +258,7 @@ function loadInitialState(): PersistedState {
     expenses: SEED_EXPENSES,
     staffUsers: DEFAULT_STAFF_USERS,
     interTransfers: [],
+    counterProperties: SEED_COUNTER_PROPERTIES,
     activeCounterId: 'counter-a',
     isOffline: false,
   };
@@ -562,7 +568,12 @@ export const PosProvider: React.FC<{ children: React.ReactNode }> = ({ children 
             vendors: data.vendors ?? prev.vendors,
             expenses: loadedExpenses,
             interTransfers: data.interTransfers ?? prev.interTransfers ?? [],
-            counterProperties: data.counterProperties ?? prev.counterProperties ?? [],
+            counterProperties:
+              Array.isArray(data.counterProperties) && data.counterProperties.length > 0
+                ? data.counterProperties
+                : prev.counterProperties && prev.counterProperties.length > 0
+                  ? prev.counterProperties
+                  : SEED_COUNTER_PROPERTIES,
             staffUsers:
               Array.isArray(data.staffUsers) && data.staffUsers.length > 0
                 ? normalizeNumericStaffUsers(data.staffUsers)

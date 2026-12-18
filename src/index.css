@@ -356,9 +356,11 @@ input[type='number'] {
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(128px, 1fr));
   gap: 10px;
+  align-content: start;
 }
 
 .menu-tile {
+  aspect-ratio: 1 / 1;
   background: var(--surface);
   border: 1px solid var(--border);
   border-radius: 10px;
@@ -374,12 +376,15 @@ input[type='number'] {
 }
 
 .menu-tiles .tile-photo-wrap {
-  height: 74px;
+  flex: 1 1 auto;
+  min-height: 0;
+  height: auto;
 }
 
 .menu-tiles .tile-body {
-  padding: 8px 9px 9px;
-  gap: 5px;
+  flex-shrink: 0;
+  padding: 7px 9px 8px;
+  gap: 4px;
 }
 
 .menu-tiles .fssai-mark {
