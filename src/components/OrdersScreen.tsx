@@ -21,7 +21,7 @@ interface OrdersScreenProps {
 }
 
 type PeriodFilter = 'day' | 'week' | 'all';
-type OrderStatusTab = 'active' | 'served' | 'voided' | 'all';
+type OrderStatusTab = 'preparing' | 'completed';
 
 const ONLINE_MODES: PaymentMode[] = ['Website', 'Swiggy', 'Zomato'];
 
@@ -30,10 +30,11 @@ function getStartOfToday(): Date {
   return new Date(now.getFullYear(), now.getMonth(), now.getDate());
 }
 
-function getEffectiveStatus(bill: Bill, startOfToday: Date): 'Preparing' | 'Ready' | 'Served' | 'Voided' {
-  if (bill.status === 'Voided') return 'Voided';
-  if (bill.fulfillmentStatus) return bill.fulfillmentStatus;
-  return new Date(bill.createdAt) >= startOfToday ? 'Preparing' : 'Served';
+function getEffectiveStatus(bill: Bill, startOfToday: Date): 'Preparing' | 'Completed' {
+  if (bill.fulfillmentStatus === 'Preparing' || bill.fulfillmentStatus === 'Completed') {
+    return bill.fulfillmentStatus;
+  }
+  return new Date(bill.createdAt) >= startOfToday ? 'Preparing' : 'Completed';
 }
 
 export const OrdersScreen: React.FC<OrdersScreenProps> = ({ onShowToast }) => {
@@ -52,7 +53,7 @@ export const OrdersScreen: React.FC<OrdersScreenProps> = ({ onShowToast }) => {
 
   const [counterSlicer, setCounterSlicer] = useState<string>('All');
   const [period, setPeriod] = useState<PeriodFilter>('day');
-  const [statusTab, setStatusTab] = useState<OrderStatusTab>('active');
+  const [statusTab, setStatusTab] = useState<OrderStatusTab>('preparing');
   const [search, setSearch] = useState('');
   const [expandedId, setExpandedId] = useState<string | null>(null);
   const [receiptBill, setReceiptBill] = useState<Bill | null>(null);
@@ -77,12 +78,14 @@ export const OrdersScreen: React.FC<OrdersScreenProps> = ({ onShowToast }) => {
     [locations, allowedCounterIds]
   );
 
-  // All counter orders excluding online orders (Website / Swiggy / Zomato or linked OnlineOrder)
+  // All paid counter orders excluding online orders (Website / Swiggy / Zomato or linked OnlineOrder)
   const counterOnlyBills = useMemo(() => {
     const startOfWeek = new Date(startOfToday);
     startOfWeek.setDate(startOfToday.getDate() - startOfToday.getDay());
 
     return bills.filter((b) => {
+      if (b.status === 'Voided') return false;
+
       const isOnline =
         onlineBillNos.has(b.billNo) ||
         b.payments.some((p) => ONLINE_MODES.includes(p.mode));
@@ -126,30 +129,20 @@ export const OrdersScreen: React.FC<OrdersScreenProps> = ({ onShowToast }) => {
 
   const counts = useMemo(() => {
     let preparing = 0;
-    let ready = 0;
-    let served = 0;
-    let voided = 0;
+    let completed = 0;
     let revenue = 0;
 
     for (const b of counterOnlyBills) {
+      revenue += b.grandTotal;
       const st = getEffectiveStatus(b, startOfToday);
-      if (st === 'Voided') {
-        voided += 1;
-      } else {
-        revenue += b.grandTotal;
-        if (st === 'Preparing') preparing += 1;
-        else if (st === 'Ready') ready += 1;
-        else served += 1;
-      }
+      if (st === 'Preparing') preparing += 1;
+      else completed += 1;
     }
 
     return {
       total: counterOnlyBills.length,
-      active: preparing + ready,
       preparing,
-      ready,
-      served,
-      voided,
+      completed,
       revenue,
     };
   }, [counterOnlyBills, startOfToday]);
@@ -158,10 +151,7 @@ export const OrdersScreen: React.FC<OrdersScreenProps> = ({ onShowToast }) => {
     () =>
       counterOnlyBills.filter((b) => {
         const st = getEffectiveStatus(b, startOfToday);
-        if (statusTab === 'active') return st === 'Preparing' || st === 'Ready';
-        if (statusTab === 'served') return st === 'Served';
-        if (statusTab === 'voided') return st === 'Voided';
-        return true;
+        return statusTab === 'preparing' ? st === 'Preparing' : st === 'Completed';
       }),
     [counterOnlyBills, statusTab, startOfToday]
   );
@@ -172,10 +162,10 @@ export const OrdersScreen: React.FC<OrdersScreenProps> = ({ onShowToast }) => {
     return found ? found.name.split(' (')[0] : id;
   };
 
-  const handleAdvance = (bill: Bill, next: 'Ready' | 'Served') => {
+  const handleMarkCompleted = (bill: Bill) => {
     if (!isCounter) return;
-    advanceCounterOrderStatus(bill.id, next);
-    onShowToast(`${bill.billNo} marked ${next}`);
+    advanceCounterOrderStatus(bill.id, 'Completed');
+    onShowToast(`${bill.billNo} marked Completed`);
   };
 
   return (
@@ -243,16 +233,14 @@ export const OrdersScreen: React.FC<OrdersScreenProps> = ({ onShowToast }) => {
       {/* KPI Strip */}
       <div className="kpi-grid">
         <div className="card kpi-card">
-          <div className="kpi-label">Active Queue</div>
-          <div className="kpi-val">{counts.active}</div>
-          <div className="muted">
-            {counts.preparing} preparing • {counts.ready} ready
-          </div>
+          <div className="kpi-label">Preparing</div>
+          <div className="kpi-val">{counts.preparing}</div>
+          <div className="muted">Currently preparing at counter</div>
         </div>
         <div className="card kpi-card">
-          <div className="kpi-label">Served Orders</div>
-          <div className="kpi-val">{counts.served}</div>
-          <div className="muted">Completed at counter</div>
+          <div className="kpi-label">Completed</div>
+          <div className="kpi-val">{counts.completed}</div>
+          <div className="muted">Completed counter orders</div>
         </div>
         <div className="card kpi-card">
           <div className="kpi-label">Counter Order Value</div>
@@ -260,13 +248,13 @@ export const OrdersScreen: React.FC<OrdersScreenProps> = ({ onShowToast }) => {
           <div className="muted">Excludes online orders</div>
         </div>
         <div className="card kpi-card">
-          <div className="kpi-label">Total / Voided</div>
+          <div className="kpi-label">Total Counter Orders</div>
           <div className="kpi-val">{counts.total}</div>
-          <div className="muted">{counts.voided} voided</div>
+          <div className="muted">Preparing + Completed</div>
         </div>
       </div>
 
-      {/* Filter & Search Bar */}
+      {/* Status Tabs & Search Bar */}
       <div className="card pad-md stack-md">
         <div
           className="row-actions"
@@ -275,31 +263,17 @@ export const OrdersScreen: React.FC<OrdersScreenProps> = ({ onShowToast }) => {
           <div className="period-tabs">
             <button
               type="button"
-              className={`period-tab ${statusTab === 'active' ? 'active' : ''}`}
-              onClick={() => setStatusTab('active')}
+              className={`period-tab ${statusTab === 'preparing' ? 'active' : ''}`}
+              onClick={() => setStatusTab('preparing')}
             >
-              Active ({counts.active})
+              Preparing ({counts.preparing})
             </button>
             <button
               type="button"
-              className={`period-tab ${statusTab === 'served' ? 'active' : ''}`}
-              onClick={() => setStatusTab('served')}
+              className={`period-tab ${statusTab === 'completed' ? 'active' : ''}`}
+              onClick={() => setStatusTab('completed')}
             >
-              Served ({counts.served})
-            </button>
-            <button
-              type="button"
-              className={`period-tab ${statusTab === 'voided' ? 'active' : ''}`}
-              onClick={() => setStatusTab('voided')}
-            >
-              Voided ({counts.voided})
-            </button>
-            <button
-              type="button"
-              className={`period-tab ${statusTab === 'all' ? 'active' : ''}`}
-              onClick={() => setStatusTab('all')}
-            >
-              All ({counts.total})
+              Completed ({counts.completed})
             </button>
           </div>
 
@@ -317,7 +291,9 @@ export const OrdersScreen: React.FC<OrdersScreenProps> = ({ onShowToast }) => {
         {visibleOrders.length === 0 ? (
           <div className="empty-state" style={{ padding: '36px 16px', textAlign: 'center' }}>
             <UtensilsCrossed size={28} style={{ opacity: 0.45, marginBottom: 8 }} />
-            <div style={{ fontWeight: 700 }}>No counter orders in this view</div>
+            <div style={{ fontWeight: 700 }}>
+              No {statusTab === 'preparing' ? 'preparing' : 'completed'} counter orders
+            </div>
             <div className="muted" style={{ fontSize: 13, marginTop: 4 }}>
               Only walk-in / counter orders appear here (online orders remain in Online Orders).
             </div>
@@ -402,41 +378,25 @@ export const OrdersScreen: React.FC<OrdersScreenProps> = ({ onShowToast }) => {
                           {formatCurrency(b.grandTotal)}
                         </td>
                         <td>
-                          {st === 'Preparing' && (
+                          {st === 'Preparing' ? (
                             <span className="pill pill-amber">
                               <ChefHat size={11} /> Preparing
                             </span>
-                          )}
-                          {st === 'Ready' && (
-                            <span className="pill pill-blue">
-                              <Check size={11} /> Ready
-                            </span>
-                          )}
-                          {st === 'Served' && (
+                          ) : (
                             <span className="pill pill-green">
-                              <Check size={11} /> Served
+                              <Check size={11} /> Completed
                             </span>
                           )}
-                          {st === 'Voided' && <span className="pill pill-red">Voided</span>}
                         </td>
                         <td align="right">
                           <div className="row-actions" style={{ justifyContent: 'flex-end', gap: 6 }}>
                             {isCounter && st === 'Preparing' && (
                               <button
                                 type="button"
-                                className="btn btn-secondary btn-sm"
-                                onClick={() => handleAdvance(b, 'Ready')}
-                              >
-                                <Check size={13} /> Mark Ready
-                              </button>
-                            )}
-                            {isCounter && st === 'Ready' && (
-                              <button
-                                type="button"
                                 className="btn btn-primary btn-sm"
-                                onClick={() => handleAdvance(b, 'Served')}
+                                onClick={() => handleMarkCompleted(b)}
                               >
-                                <Check size={13} /> Mark Served
+                                <Check size={13} /> Mark Completed
                               </button>
                             )}
                             <button
@@ -490,9 +450,9 @@ export const OrdersScreen: React.FC<OrdersScreenProps> = ({ onShowToast }) => {
                                 <div style={{ fontWeight: 700, marginTop: 4 }}>
                                   Grand Total: {formatCurrency(b.grandTotal)}
                                 </div>
-                                {b.voidReason && (
-                                  <div className="error-text" style={{ marginTop: 4 }}>
-                                    Void Reason: {b.voidReason}
+                                {b.servedAt && (
+                                  <div className="muted" style={{ marginTop: 4 }}>
+                                    Completed: {formatDateTime(b.servedAt)}
                                   </div>
                                 )}
                               </div>

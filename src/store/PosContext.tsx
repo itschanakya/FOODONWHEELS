@@ -313,7 +313,7 @@ interface PosContextValue extends PersistedState {
   advanceOnlineOrder: (orderId: string, nextStatus: OnlineOrderStatus) => void;
   advanceCounterOrderStatus: (
     billId: string,
-    nextStatus: 'Preparing' | 'Ready' | 'Served'
+    nextStatus: 'Preparing' | 'Completed'
   ) => void;
   rejectOnlineOrder: (orderId: string) => void;
   holdCurrentBill: (label?: string) => void;
@@ -1028,7 +1028,7 @@ export const PosProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
   const advanceCounterOrderStatus = (
     billId: string,
-    nextStatus: 'Preparing' | 'Ready' | 'Served'
+    nextStatus: 'Preparing' | 'Completed'
   ) => {
     if (state.role !== 'Counter') return;
     setState((prev) => ({
@@ -1038,7 +1038,7 @@ export const PosProvider: React.FC<{ children: React.ReactNode }> = ({ children 
           ? {
               ...b,
               fulfillmentStatus: nextStatus,
-              servedAt: nextStatus === 'Served' ? new Date().toISOString() : b.servedAt,
+              servedAt: nextStatus === 'Completed' ? new Date().toISOString() : b.servedAt,
             }
           : b
       ),

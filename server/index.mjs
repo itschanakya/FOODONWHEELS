@@ -56,6 +56,8 @@ function readFullState() {
     pointsEarned: b.points_earned ?? 0,
     pointsRedeemed: b.points_redeemed ?? 0,
     status: b.status,
+    fulfillmentStatus: b.fulfillment_status || undefined,
+    servedAt: b.served_at || undefined,
     voidReason: b.void_reason || undefined,
     synced: Boolean(b.synced),
   }));
@@ -247,8 +249,8 @@ function writeStateToSqlite(s) {
     const insMenu = db.prepare('INSERT INTO menu_items (id, name, category, price, gst_rate, hsn_code, status, proposed_by, is_veg, image, tag, offer_text, recipe_json, modifiers_json) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)');
     for (const m of s.menuItems || []) insMenu.run(m.id, m.name, m.category, m.price, m.gstRate, m.hsnCode, m.status, m.proposedBy || null, m.isVeg ? 1 : 0, m.image || null, m.tag || null, m.offerText || null, JSON.stringify(m.recipe || []), JSON.stringify(m.availableModifiers || []));
 
-    const insBill = db.prepare('INSERT INTO bills (id, bill_no, counter_id, created_at, cashier_role, items_json, subtotal, discount_pct, discount_amount, cgst_amount, sgst_amount, grand_total, payments_json, customer_name, customer_phone, points_earned, points_redeemed, status, void_reason, synced) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)');
-    for (const b of s.bills || []) insBill.run(b.id, b.billNo, b.counterId || 'counter-a', b.createdAt, b.cashierRole, JSON.stringify(b.items), b.subtotal, b.discountPct, b.discountAmount, b.cgstAmount, b.sgstAmount, b.grandTotal, JSON.stringify(b.payments), b.customerName || null, b.customerPhone || null, b.pointsEarned ?? 0, b.pointsRedeemed ?? 0, b.status, b.voidReason || null, b.synced ? 1 : 0);
+    const insBill = db.prepare('INSERT INTO bills (id, bill_no, counter_id, created_at, cashier_role, items_json, subtotal, discount_pct, discount_amount, cgst_amount, sgst_amount, grand_total, payments_json, customer_name, customer_phone, points_earned, points_redeemed, status, fulfillment_status, served_at, void_reason, synced) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)');
+    for (const b of s.bills || []) insBill.run(b.id, b.billNo, b.counterId || 'counter-a', b.createdAt, b.cashierRole, JSON.stringify(b.items), b.subtotal, b.discountPct, b.discountAmount, b.cgstAmount, b.sgstAmount, b.grandTotal, JSON.stringify(b.payments), b.customerName || null, b.customerPhone || null, b.pointsEarned ?? 0, b.pointsRedeemed ?? 0, b.status, b.fulfillmentStatus || null, b.servedAt || null, b.voidReason || null, b.synced ? 1 : 0);
 
     const insDem = db.prepare('INSERT INTO demands (id, demand_no, from_location_id, supply_source_id, created_at, created_by, status, lines_json, manager_note, reject_reason) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)');
     for (const d of s.demands || []) insDem.run(d.id, d.demandNo, d.fromLocationId || 'counter-a', d.supplySourceId || 'warehouse', d.createdAt, d.createdBy, d.status, JSON.stringify(d.lines), d.managerNote || null, d.rejectReason || null);

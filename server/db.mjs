@@ -87,6 +87,8 @@ export function initSchema() {
       points_earned INTEGER DEFAULT 0,
       points_redeemed INTEGER DEFAULT 0,
       status TEXT NOT NULL,
+      fulfillment_status TEXT,
+      served_at TEXT,
       void_reason TEXT,
       synced INTEGER NOT NULL DEFAULT 1
     );
@@ -161,6 +163,8 @@ export function initSchema() {
   const migrations = [
     "ALTER TABLE stock_batches ADD COLUMN location_id TEXT NOT NULL DEFAULT 'counter-a';",
     "ALTER TABLE bills ADD COLUMN counter_id TEXT NOT NULL DEFAULT 'counter-a';",
+    "ALTER TABLE bills ADD COLUMN fulfillment_status TEXT;",
+    "ALTER TABLE bills ADD COLUMN served_at TEXT;",
     "ALTER TABLE online_orders ADD COLUMN counter_id TEXT NOT NULL DEFAULT 'counter-a';",
     "ALTER TABLE online_orders ADD COLUMN served_at TEXT;",
     "ALTER TABLE demands ADD COLUMN from_location_id TEXT NOT NULL DEFAULT 'counter-a';",
@@ -213,6 +217,8 @@ export function seedIfEmpty(force = false) {
   const migrations = [
     "ALTER TABLE stock_batches ADD COLUMN location_id TEXT NOT NULL DEFAULT 'counter-a';",
     "ALTER TABLE bills ADD COLUMN counter_id TEXT NOT NULL DEFAULT 'counter-a';",
+    "ALTER TABLE bills ADD COLUMN fulfillment_status TEXT;",
+    "ALTER TABLE bills ADD COLUMN served_at TEXT;",
     "ALTER TABLE online_orders ADD COLUMN counter_id TEXT NOT NULL DEFAULT 'counter-a';",
     "ALTER TABLE online_orders ADD COLUMN served_at TEXT;",
     "ALTER TABLE demands ADD COLUMN from_location_id TEXT NOT NULL DEFAULT 'counter-a';",

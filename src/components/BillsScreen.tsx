@@ -712,38 +712,6 @@ export const BillsScreen: React.FC<BillsScreenProps> = ({ onShowToast }) => {
   const totalDeposits = shiftDeposits.reduce((s, d) => s + d.amount, 0);
   const totalCashReceived = shiftCashReceived.reduce((s, d) => s + d.amount, 0);
 
-  const todayNetDrawerCash = useMemo(() => {
-    const todayStr = toLocalDateKey(new Date());
-    let cashIn = 0;
-    let drawerOut = 0;
-    let depOut = 0;
-    for (const b of bills) {
-      if (b.status !== 'Paid' || toLocalDateKey(b.createdAt) !== todayStr) continue;
-      const bc = b.counterId || 'counter-a';
-      if (isCounterRole && bc !== activeCounterId) continue;
-      if (!isCounterRole && allowedCounterIds && !allowedCounterIds.includes(bc)) continue;
-      if (!isCounterRole && counterSlicer !== 'All' && bc !== counterSlicer) continue;
-      for (const p of b.payments) {
-        if (p.mode === 'Cash') cashIn += p.amount;
-      }
-    }
-    for (const e of expenses) {
-      if (e.paidBy !== 'Cash Drawer' || toLocalDateKey(e.timestamp) !== todayStr) continue;
-      const ec = e.counterId || 'counter-a';
-      if (isCounterRole && ec !== activeCounterId) continue;
-      if (!isCounterRole && allowedCounterIds && !allowedCounterIds.includes(ec)) continue;
-      if (!isCounterRole && counterSlicer !== 'All' && ec !== counterSlicer) continue;
-      drawerOut += e.amount;
-    }
-    for (const d of allDeposits) {
-      if (toLocalDateKey(d.timestamp) !== todayStr) continue;
-      if (d.status === 'Rejected') continue;
-      if (d.type === 'Received') cashIn += d.amount;
-      else depOut += d.amount;
-    }
-    return cashIn - drawerOut - depOut;
-  }, [bills, expenses, allDeposits, isCounterRole, activeCounterId, allowedCounterIds, counterSlicer]);
-
   const netProfit = stats.totalSales - totalGst - totalCogs - totalExpenses;
   const expectedDrawerCash =
     shift.openingCash +
@@ -751,6 +719,7 @@ export const BillsScreen: React.FC<BillsScreenProps> = ({ onShowToast }) => {
     totalCashReceived -
     shiftDrawerExpenses -
     totalDeposits;
+  const todayNetDrawerCash = Math.max(0, expectedDrawerCash);
   const canDepositFromDrawer = expectedDrawerCash > 0.009;
 
   const handleAddDeposit = (e: React.FormEvent) => {
