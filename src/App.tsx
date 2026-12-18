@@ -31,7 +31,14 @@ const PosShell: React.FC = () => {
     onlineOrders,
     demands,
   } = usePos();
-  const [activeTab, setActiveTab] = useState<ScreenTab>('billing');
+  const [activeTab, setActiveTabState] = useState<ScreenTab>(() => {
+    const saved = sessionStorage.getItem('fow_active_tab') as ScreenTab | null;
+    return saved || 'billing';
+  });
+  const setActiveTab = (tab: ScreenTab) => {
+    setActiveTabState(tab);
+    sessionStorage.setItem('fow_active_tab', tab);
+  };
   const [toast, setToast] = useState<string | null>(null);
   const [showPortalFromLogin, setShowPortalFromLogin] = useState(false);
   const [portalCart, setPortalCart] = useState<Record<string, number>>({});

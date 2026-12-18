@@ -176,10 +176,8 @@ function loadInitialState(): PersistedState {
       parsed.demands = parsed.demands ?? SEED_DEMANDS;
       parsed.customers = parsed.customers ?? SEED_CUSTOMERS;
       parsed.onlineOrders = parsed.onlineOrders ?? SEED_ONLINE_ORDERS;
-      // Always start unauthenticated so the home page is always the login page
-      // and closing/reopening the browser requires re-login.
-      parsed.isAuthenticated = false;
-      parsed.loggedInUser = '';
+      parsed.isAuthenticated = Boolean(parsed.isAuthenticated);
+      parsed.loggedInUser = parsed.isAuthenticated ? (parsed.loggedInUser ?? '') : '';
       parsed.appSettings = parsed.appSettings ?? {
         cartName: CART_SETTINGS.cartName,
         address: CART_SETTINGS.address,
@@ -604,13 +602,8 @@ export const PosProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   }, []);
 
   useEffect(() => {
-    const stateToPersist: PersistedState = {
-      ...state,
-      isAuthenticated: false,
-      loggedInUser: '',
-    };
     try {
-      localStorage.setItem(STORAGE_KEY, JSON.stringify(stateToPersist));
+      localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
     } catch {
       // ignore storage quota errors
     }
@@ -629,7 +622,7 @@ export const PosProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     fetch('/api/sync-state', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(stateToPersist),
+      body: JSON.stringify(state),
     })
       .then((r) => setDbConnected(r.ok))
       .catch(() => setDbConnected(false))
