@@ -5,6 +5,7 @@ import type {
   Bill,
   CartItem,
   CashDeposit,
+  CounterProperty,
   CustomerProfile,
   DemandLine,
   DemandOrder,
@@ -107,6 +108,7 @@ interface PersistedState {
   expenses: ExpenseEntry[];
   staffUsers: StaffUser[];
   interTransfers?: InterTransferRequest[];
+  counterProperties?: CounterProperty[];
   activeCounterId: string;
   isOffline: boolean;
 }
@@ -372,6 +374,25 @@ interface PosContextValue extends PersistedState {
     }
   ) => void;
   deleteExpense: (expenseId: string) => void;
+  addCounterProperty: (input: {
+    itemName: string;
+    qty: number;
+    locationId: string;
+    currentLocation?: string;
+    remarks?: string;
+  }) => void;
+  updateCounterProperty: (
+    id: string,
+    patch: {
+      itemName?: string;
+      qty?: number;
+      locationId?: string;
+      currentLocation?: string;
+      remarks?: string;
+      markChecked?: boolean;
+    }
+  ) => void;
+  deleteCounterProperty: (id: string) => void;
   approveCounterTransfer: (
     fromLocationId: string,
     toLocationId: string,
@@ -541,6 +562,7 @@ export const PosProvider: React.FC<{ children: React.ReactNode }> = ({ children 
             vendors: data.vendors ?? prev.vendors,
             expenses: loadedExpenses,
             interTransfers: data.interTransfers ?? prev.interTransfers ?? [],
+            counterProperties: data.counterProperties ?? prev.counterProperties ?? [],
             staffUsers:
               Array.isArray(data.staffUsers) && data.staffUsers.length > 0
                 ? normalizeNumericStaffUsers(data.staffUsers)
@@ -1834,6 +1856,108 @@ export const PosProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     });
   };
 
+  const addCounterProperty = (input: {
+    itemName: string;
+    qty: number;
+    locationId: string;
+    currentLocation?: string;
+    remarks?: string;
+  }) => {
+    if (state.role !== 'Manager' && state.role !== 'Admin') return;
+    const cleanName = input.itemName.trim();
+    if (!cleanName) return;
+    const locId = input.locationId || state.activeCounterId || 'counter-a';
+    const defaultLocName =
+      state.locations.find((l) => l.id === locId)?.name.split(' (')[0] || locId;
+    const entry: CounterProperty = {
+      id: `prop-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+      itemName: cleanName,
+      qty: Math.max(0, Number(input.qty) || 0),
+      locationId: locId,
+      currentLocation: input.currentLocation?.trim() || defaultLocName,
+      remarks: input.remarks?.trim() || undefined,
+      updatedAt: new Date().toISOString(),
+      updatedBy: state.role,
+    };
+    setState((prev) => ({
+      ...prev,
+      counterProperties: [entry, ...(prev.counterProperties || [])],
+      auditLogs: appendAudit(
+        prev,
+        'Counter Property Added',
+        `Added ${entry.qty}× "${entry.itemName}" for ${defaultLocName}`
+      ),
+    }));
+  };
+
+  const updateCounterProperty = (
+    id: string,
+    patch: {
+      itemName?: string;
+      qty?: number;
+      locationId?: string;
+      currentLocation?: string;
+      remarks?: string;
+      markChecked?: boolean;
+    }
+  ) => {
+    const isAdminOrManager = state.role === 'Manager' || state.role === 'Admin';
+    const now = new Date().toISOString();
+    setState((prev) => ({
+      ...prev,
+      counterProperties: (prev.counterProperties || []).map((p) => {
+        if (p.id !== id) return p;
+        return {
+          ...p,
+          // Only Manager/Admin can change itemName, actual qty, or assigned locationId
+          itemName:
+            isAdminOrManager && patch.itemName !== undefined
+              ? patch.itemName.trim() || p.itemName
+              : p.itemName,
+          qty:
+            isAdminOrManager && patch.qty !== undefined
+              ? Math.max(0, Number(patch.qty) || 0)
+              : p.qty,
+          locationId:
+            isAdminOrManager && patch.locationId !== undefined
+              ? patch.locationId
+              : p.locationId,
+          // Counter Manager & Manager/Admin can update currentLocation, remarks, and daily check
+          currentLocation:
+            patch.currentLocation !== undefined
+              ? patch.currentLocation.trim() || p.currentLocation
+              : p.currentLocation,
+          remarks:
+            patch.remarks !== undefined
+              ? patch.remarks.trim() || undefined
+              : p.remarks,
+          lastCheckedAt: patch.markChecked ? now : p.lastCheckedAt,
+          updatedAt: now,
+          updatedBy: prev.role,
+        };
+      }),
+      auditLogs: appendAudit(
+        prev,
+        patch.markChecked ? 'Daily Property Check' : 'Counter Property Updated',
+        `Updated property ${id}${patch.currentLocation ? ` → ${patch.currentLocation}` : ''}`
+      ),
+    }));
+  };
+
+  const deleteCounterProperty = (id: string) => {
+    if (state.role !== 'Manager' && state.role !== 'Admin') return;
+    setState((prev) => {
+      const target = (prev.counterProperties || []).find((p) => p.id === id);
+      return {
+        ...prev,
+        counterProperties: (prev.counterProperties || []).filter((p) => p.id !== id),
+        auditLogs: target
+          ? appendAudit(prev, 'Counter Property Removed', `Removed "${target.itemName}"`)
+          : prev.auditLogs,
+      };
+    });
+  };
+
   // Simultaneous charge-off from Source Counter & stock-in to Target Counter
   const approveCounterTransfer = (
     fromLocationId: string,
@@ -2782,6 +2906,9 @@ export const PosProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         addExpense,
         editExpense,
         deleteExpense,
+        addCounterProperty,
+        updateCounterProperty,
+        deleteCounterProperty,
         approveCounterTransfer,
         requestInterTransfer,
         acceptInterTransfer,

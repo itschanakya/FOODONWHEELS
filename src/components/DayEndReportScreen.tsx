@@ -1,5 +1,5 @@
 import React, { useMemo, useRef, useState } from 'react';
-import { Calendar, ClipboardList, Printer } from 'lucide-react';
+import { Calendar, Check, ClipboardList, Package, Pencil, Plus, Printer, Trash2, X } from 'lucide-react';
 import { usePos } from '../store/PosContext';
 import {
   computeDayEndRows,
@@ -15,7 +15,7 @@ interface DayEndReportScreenProps {
 
 type ConsumptionPeriod = 'day' | 'week' | 'month' | 'year';
 
-export const DayEndReportScreen: React.FC<DayEndReportScreenProps> = () => {
+export const DayEndReportScreen: React.FC<DayEndReportScreenProps> = ({ onShowToast }) => {
   const {
     role,
     bills,
@@ -28,12 +28,28 @@ export const DayEndReportScreen: React.FC<DayEndReportScreenProps> = () => {
     physicalCounts,
     setPhysicalCount,
     auditLogs,
+    counterProperties = [],
+    addCounterProperty,
+    updateCounterProperty,
+    deleteCounterProperty,
   } = usePos();
 
   const isManager = role === 'Manager' || role === 'Admin';
   const [selectedStoreId, setSelectedStoreId] = useState<string>('All');
   const [period, setPeriod] = useState<ConsumptionPeriod>('day');
   const [showAuditLog, setShowAuditLog] = useState(false);
+  const [showProperty, setShowProperty] = useState(false);
+  const [propName, setPropName] = useState('');
+  const [propQty, setPropQty] = useState('1');
+  const [propLocId, setPropLocId] = useState(() => activeCounterId || 'counter-a');
+  const [propRemarks, setPropRemarks] = useState('');
+  const [editingPropId, setEditingPropId] = useState<string | null>(null);
+  const [editPropName, setEditPropName] = useState('');
+  const [editPropQty, setEditPropQty] = useState('1');
+  const [editPropLocId, setEditPropLocId] = useState('');
+  const [editPropCurrentLoc, setEditPropCurrentLoc] = useState('');
+  const [editPropRemarks, setEditPropRemarks] = useState('');
+  const todayIsoDate = new Date().toISOString().slice(0, 10);
   const auditSectionRef = useRef<HTMLDivElement>(null);
   const [reportDate, setReportDate] = useState(() =>
     new Date().toISOString().slice(0, 10)
@@ -233,6 +249,14 @@ export const DayEndReportScreen: React.FC<DayEndReportScreenProps> = () => {
           )}
           <button
             type="button"
+            className={`btn btn-sm ${showProperty ? 'btn-primary' : 'btn-secondary'}`}
+            onClick={() => setShowProperty((v) => !v)}
+            title="Manage Property & Equipment at Counter"
+          >
+            <Package size={14} /> Property at Counter ({counterProperties.length})
+          </button>
+          <button
+            type="button"
             className={`btn btn-sm ${showAuditLog ? 'btn-primary' : 'btn-secondary'}`}
             onClick={() => {
               const next = !showAuditLog;
@@ -263,6 +287,346 @@ export const DayEndReportScreen: React.FC<DayEndReportScreenProps> = () => {
           </button>
         </div>
       </div>
+
+      {/* Property at Counter Panel */}
+      {showProperty && (
+        <div className="card pad-md stack-md">
+          <div className="row-actions" style={{ justifyContent: 'space-between', flexWrap: 'wrap' }}>
+            <div>
+              <h3 style={{ margin: 0 }}>Property at Counter (Daily Check)</h3>
+              <p className="muted" style={{ margin: '2px 0 0', fontSize: 12.5 }}>
+                {isManager
+                  ? 'Add property items & actual quantities. Counter Managers can update current location (e.g., Workshop) and daily check remarks.'
+                  : 'Update where each item currently is (e.g., Workshop if under repair) & mark daily check. Actual Qty is locked by Manager/Admin.'}
+              </p>
+            </div>
+            <button
+              type="button"
+              className="btn btn-secondary btn-sm no-print"
+              onClick={() => setShowProperty(false)}
+            >
+              <X size={14} /> Close
+            </button>
+          </div>
+
+          {isManager && (
+            <form
+              className="no-print"
+              onSubmit={(e) => {
+                e.preventDefault();
+                if (!propName.trim()) return;
+                addCounterProperty({
+                  itemName: propName,
+                  qty: Number(propQty) || 1,
+                  locationId: propLocId || activeCounterId || 'counter-a',
+                  remarks: propRemarks,
+                });
+                onShowToast(`Added "${propName.trim()}" to Property at Counter`);
+                setPropName('');
+                setPropQty('1');
+                setPropRemarks('');
+              }}
+              style={{
+                display: 'grid',
+                gridTemplateColumns:
+                  'minmax(180px, 2fr) minmax(80px, 0.7fr) minmax(160px, 1.3fr) minmax(180px, 2fr) auto',
+                gap: 8,
+                alignItems: 'end',
+              }}
+            >
+              <label className="field">
+                <span>Item Name</span>
+                <input
+                  className="input input-sm"
+                  placeholder="e.g., Printer, POS Machine, Fryer"
+                  value={propName}
+                  onChange={(e) => setPropName(e.target.value)}
+                  required
+                />
+              </label>
+              <label className="field">
+                <span>Actual Qty</span>
+                <input
+                  type="number"
+                  min={0}
+                  className="input input-sm"
+                  value={propQty}
+                  onChange={(e) => setPropQty(e.target.value)}
+                  required
+                />
+              </label>
+              <label className="field">
+                <span>Assigned Counter</span>
+                <select
+                  className="input input-sm"
+                  value={propLocId}
+                  onChange={(e) => setPropLocId(e.target.value)}
+                >
+                  {locations.map((loc) => (
+                    <option key={loc.id} value={loc.id}>
+                      {loc.name.split(' (')[0]}
+                    </option>
+                  ))}
+                </select>
+              </label>
+              <label className="field">
+                <span>Remarks</span>
+                <input
+                  className="input input-sm"
+                  placeholder="Serial / condition / note"
+                  value={propRemarks}
+                  onChange={(e) => setPropRemarks(e.target.value)}
+                />
+              </label>
+              <button type="submit" className="btn btn-primary btn-sm">
+                <Plus size={14} /> Add
+              </button>
+            </form>
+          )}
+
+          {counterProperties.length === 0 ? (
+            <div className="muted" style={{ padding: '14px 4px', fontSize: 13 }}>
+              {isManager
+                ? 'No property items recorded yet. Add your first item above.'
+                : 'No property items assigned to this counter yet. Ask Manager/Admin to add items.'}
+            </div>
+          ) : (
+            <div style={{ overflowX: 'auto' }}>
+              <table className="data-table compact">
+                <thead>
+                  <tr>
+                    <th>Item Name</th>
+                    <th align="right">Actual Qty</th>
+                    <th>Assigned Counter</th>
+                    <th>Current Location</th>
+                    <th>Remarks</th>
+                    <th>Daily Check</th>
+                    <th align="right" className="no-print">Actions</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {counterProperties
+                    .filter(
+                      (p) =>
+                        effectiveLocationFilter === 'All' ||
+                        p.locationId === effectiveLocationFilter
+                    )
+                    .map((p) => {
+                      const isEditing = editingPropId === p.id;
+                      const assignedName =
+                        locations.find((l) => l.id === p.locationId)?.name.split(' (')[0] ||
+                        p.locationId;
+                      const currentLocDisplay = p.currentLocation || assignedName;
+                      const isAtWorkshop = /workshop|repair/i.test(currentLocDisplay);
+                      const isCheckedToday =
+                        Boolean(p.lastCheckedAt) &&
+                        p.lastCheckedAt!.slice(0, 10) === todayIsoDate;
+
+                      const locationOptions = [
+                        ...locations.map((l) => l.name.split(' (')[0]),
+                        'Workshop',
+                        'Under Repair',
+                      ];
+
+                      return (
+                        <tr key={p.id}>
+                          <td>
+                            {isEditing && isManager ? (
+                              <input
+                                className="input input-sm"
+                                value={editPropName}
+                                onChange={(e) => setEditPropName(e.target.value)}
+                              />
+                            ) : (
+                              <strong>{p.itemName}</strong>
+                            )}
+                          </td>
+                          <td align="right">
+                            {isEditing && isManager ? (
+                              <input
+                                type="number"
+                                min={0}
+                                className="input input-sm"
+                                style={{ width: 70, textAlign: 'right' }}
+                                value={editPropQty}
+                                onChange={(e) => setEditPropQty(e.target.value)}
+                              />
+                            ) : (
+                              <span style={{ fontWeight: 700 }}>
+                                {String(p.qty).padStart(2, '0')}
+                              </span>
+                            )}
+                          </td>
+                          <td>
+                            {isEditing && isManager ? (
+                              <select
+                                className="input input-sm"
+                                value={editPropLocId}
+                                onChange={(e) => setEditPropLocId(e.target.value)}
+                              >
+                                {locations.map((loc) => (
+                                  <option key={loc.id} value={loc.id}>
+                                    {loc.name.split(' (')[0]}
+                                  </option>
+                                ))}
+                              </select>
+                            ) : (
+                              <span className="pill pill-slate">{assignedName}</span>
+                            )}
+                          </td>
+                          <td>
+                            {isEditing ? (
+                              <div className="stack-xs">
+                                <select
+                                  className="input input-sm"
+                                  value={
+                                    locationOptions.includes(editPropCurrentLoc)
+                                      ? editPropCurrentLoc
+                                      : '__custom__'
+                                  }
+                                  onChange={(e) => {
+                                    const v = e.target.value;
+                                    setEditPropCurrentLoc(v === '__custom__' ? '' : v);
+                                  }}
+                                >
+                                  {locationOptions.map((opt) => (
+                                    <option key={opt} value={opt}>
+                                      {opt}
+                                    </option>
+                                  ))}
+                                  <option value="__custom__">Other (Type location)...</option>
+                                </select>
+                                {!locationOptions.includes(editPropCurrentLoc) && (
+                                  <input
+                                    className="input input-sm"
+                                    placeholder="Enter current location"
+                                    value={editPropCurrentLoc}
+                                    onChange={(e) => setEditPropCurrentLoc(e.target.value)}
+                                  />
+                                )}
+                              </div>
+                            ) : (
+                              <span className={`pill ${isAtWorkshop ? 'pill-amber' : 'pill-green'}`}>
+                                {currentLocDisplay}
+                              </span>
+                            )}
+                          </td>
+                          <td>
+                            {isEditing ? (
+                              <input
+                                className="input input-sm"
+                                placeholder="e.g., Under repair at workshop"
+                                value={editPropRemarks}
+                                onChange={(e) => setEditPropRemarks(e.target.value)}
+                              />
+                            ) : (
+                              <span className="muted">{p.remarks || '—'}</span>
+                            )}
+                          </td>
+                          <td>
+                            {isCheckedToday ? (
+                              <span className="pill pill-green" title={formatDateTime(p.lastCheckedAt!)}>
+                                <Check size={11} /> Checked Today
+                              </span>
+                            ) : (
+                              <span className="pill pill-amber">Pending Check</span>
+                            )}
+                          </td>
+                          <td align="right" className="no-print">
+                            <div className="row-actions" style={{ justifyContent: 'flex-end', gap: 6 }}>
+                              {isEditing ? (
+                                <>
+                                  <button
+                                    type="button"
+                                    className="btn btn-primary btn-sm"
+                                    title="Save & Mark Checked Today"
+                                    onClick={() => {
+                                      updateCounterProperty(p.id, {
+                                        ...(isManager
+                                          ? {
+                                              itemName: editPropName,
+                                              qty: Number(editPropQty) || 0,
+                                              locationId: editPropLocId,
+                                            }
+                                          : {}),
+                                        currentLocation: editPropCurrentLoc || assignedName,
+                                        remarks: editPropRemarks,
+                                        markChecked: true,
+                                      });
+                                      setEditingPropId(null);
+                                      onShowToast('Property location & daily check saved');
+                                    }}
+                                  >
+                                    <Check size={13} /> Save
+                                  </button>
+                                  <button
+                                    type="button"
+                                    className="btn btn-secondary btn-sm"
+                                    onClick={() => setEditingPropId(null)}
+                                  >
+                                    <X size={13} />
+                                  </button>
+                                </>
+                              ) : (
+                                <>
+                                  {!isCheckedToday && (
+                                    <button
+                                      type="button"
+                                      className="btn btn-primary btn-sm"
+                                      title="Mark Checked Today"
+                                      onClick={() => {
+                                        updateCounterProperty(p.id, { markChecked: true });
+                                        onShowToast(`"${p.itemName}" checked for today`);
+                                      }}
+                                    >
+                                      <Check size={13} /> Check
+                                    </button>
+                                  )}
+                                  <button
+                                    type="button"
+                                    className="btn btn-secondary btn-sm"
+                                    title={
+                                      isManager
+                                        ? 'Edit item / qty / location / remarks'
+                                        : 'Update current location & remarks'
+                                    }
+                                    onClick={() => {
+                                      setEditingPropId(p.id);
+                                      setEditPropName(p.itemName);
+                                      setEditPropQty(String(p.qty));
+                                      setEditPropLocId(p.locationId);
+                                      setEditPropCurrentLoc(currentLocDisplay);
+                                      setEditPropRemarks(p.remarks || '');
+                                    }}
+                                  >
+                                    <Pencil size={13} />
+                                  </button>
+                                  {isManager && (
+                                    <button
+                                      type="button"
+                                      className="btn btn-danger btn-sm"
+                                      title="Delete property item"
+                                      onClick={() => {
+                                        deleteCounterProperty(p.id);
+                                        onShowToast(`Removed "${p.itemName}"`);
+                                      }}
+                                    >
+                                      <Trash2 size={13} />
+                                    </button>
+                                  )}
+                                </>
+                              )}
+                            </div>
+                          </td>
+                        </tr>
+                      );
+                    })}
+                </tbody>
+              </table>
+            </div>
+          )}
+        </div>
+      )}
 
       {/* Inventory KPI Cards */}
       <div className="kpi-grid">

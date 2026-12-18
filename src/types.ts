@@ -350,3 +350,15 @@ export interface ShiftState {
   countedCash?: number;
   deposits?: CashDeposit[];
 }
+
+export interface CounterProperty {
+  id: string;
+  itemName: string;
+  qty: number; // Actual qty set by Admin/Manager
+  locationId: string; // Assigned counter/store
+  currentLocation?: string; // Where item currently is (e.g. MG Road Counter, Workshop)
+  remarks?: string;
+  lastCheckedAt?: string;
+  updatedAt: string;
+  updatedBy?: Role;
+}
