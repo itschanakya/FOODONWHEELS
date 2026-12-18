@@ -1,7 +1,9 @@
 import React, { useEffect, useState } from 'react';
 import QRCode from 'qrcode';
 import {
+  Activity,
   CreditCard,
+  Database,
   Download,
   Eye,
   EyeOff,
@@ -11,6 +13,7 @@ import {
   Pencil,
   Plus,
   Printer,
+  RefreshCw,
   Save,
   Settings,
   ShieldCheck,
@@ -18,9 +21,10 @@ import {
   Store,
   Trash2,
   Truck,
+  Upload,
 } from 'lucide-react';
 import { usePos } from '../store/PosContext';
-import type { AppSettings, Role, StaffUser, WastageLog } from '../types';
+import type { AppSettings, Role, StaffUser, UserLoginLog, WastageLog } from '../types';
 import { formatCurrency, formatDate } from '../utils/inventory';
 
 interface AppSettingsScreenProps {
@@ -44,7 +48,9 @@ type SettingsSection =
   | 'wastage'
   | 'pos'
   | 'printer'
-  | 'integrations';
+  | 'integrations'
+  | 'loginLogs'
+  | 'backup';
 
 export const AppSettingsScreen: React.FC<AppSettingsScreenProps> = ({
   onShowToast,
@@ -67,7 +73,16 @@ export const AppSettingsScreen: React.FC<AppSettingsScreenProps> = ({
     updateCounterLocation,
     deleteCounterLocation,
     addVendor,
+    exportBackupJson,
+    importBackupJson,
   } = usePos();
+
+  const [loginLogs, setLoginLogs] = useState<UserLoginLog[]>([]);
+  const [logsLoading, setLogsLoading] = useState(false);
+  const [serverBackups, setServerBackups] = useState<
+    { filename: string; sizeBytes: number; createdAt: string }[]
+  >([]);
+  const [backupsLoading, setBackupsLoading] = useState(false);
   const [showWastageModal, setShowWastageModal] = useState(false);
   const [wstIngId, setWstIngId] = useState(ingredients[0]?.id || '');
   const [wstBatchId, setWstBatchId] = useState('');
@@ -205,7 +220,61 @@ export const AppSettingsScreen: React.FC<AppSettingsScreenProps> = ({
       desc: 'Website, Swiggy, Zomato',
       icon: <Globe size={17} />,
     },
+    ...(role === 'Admin'
+      ? [
+          {
+            id: 'loginLogs' as SettingsSection,
+            label: 'User Login & IP Logs',
+            desc: 'IP address, login from & to',
+            icon: <Activity size={17} />,
+          },
+          {
+            id: 'backup' as SettingsSection,
+            label: 'Data Backup & Auto-Backup',
+            desc: 'Export, import & 1-hr auto backup',
+            icon: <Database size={17} />,
+          },
+        ]
+      : []),
   ];
+
+  const fetchLoginLogs = async () => {
+    setLogsLoading(true);
+    try {
+      const r = await fetch('/api/login-logs');
+      if (r.ok) {
+        const d = await r.json();
+        setLoginLogs(d.logs || []);
+      }
+    } catch {
+      // ignore
+    } finally {
+      setLogsLoading(false);
+    }
+  };
+
+  const fetchBackups = async () => {
+    setBackupsLoading(true);
+    try {
+      const r = await fetch('/api/backups');
+      if (r.ok) {
+        const d = await r.json();
+        setServerBackups(d.backups || []);
+      }
+    } catch {
+      // ignore
+    } finally {
+      setBackupsLoading(false);
+    }
+  };
+
+  useEffect(() => {
+    if (section === 'loginLogs' && role === 'Admin') {
+      fetchLoginLogs();
+    } else if (section === 'backup' && role === 'Admin') {
+      fetchBackups();
+    }
+  }, [section, role]);
 
   return (
     <div className="settings-layout">
@@ -1405,6 +1474,239 @@ export const AppSettingsScreen: React.FC<AppSettingsScreenProps> = ({
               <p className="muted">
                 Customer Mobile Portal (`/?portal=1`) is active on your Wi-Fi network. Swiggy/Zomato partner APIs and Razorpay live webhooks can be connected here in production.
               </p>
+            </div>
+          )}
+
+          {section === 'loginLogs' && role === 'Admin' && (
+            <div className="card pad-md stack-md">
+              <div className="page-header" style={{ marginBottom: 0 }}>
+                <div>
+                  <h3 style={{ margin: 0 }}>User Login &amp; IP Activity Log</h3>
+                  <div className="muted" style={{ fontSize: 12, marginTop: 2 }}>
+                    Complete login history with client IP address, previous user (from → to), and sign-in/out times.
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  className="btn btn-secondary btn-sm"
+                  onClick={fetchLoginLogs}
+                  disabled={logsLoading}
+                >
+                  <RefreshCw size={14} /> {logsLoading ? 'Refreshing...' : 'Refresh'}
+                </button>
+              </div>
+              <div style={{ overflowX: 'auto' }}>
+                <table className="data-table">
+                  <thead>
+                    <tr>
+                      <th>User</th>
+                      <th>Role</th>
+                      <th>IP Address</th>
+                      <th>Login From &rarr; To</th>
+                      <th>Login Time</th>
+                      <th>Logout Time</th>
+                      <th>Status</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {loginLogs.length === 0 ? (
+                      <tr>
+                        <td colSpan={7} className="empty-state">
+                          No login logs recorded yet. Sign in to record IP &amp; session logs.
+                        </td>
+                      </tr>
+                    ) : (
+                      loginLogs.map((l) => (
+                        <tr key={l.id}>
+                          <td>
+                            <strong>{l.displayName}</strong>
+                            <div className="muted" style={{ fontSize: 11 }}>
+                              ID: {l.userId}
+                            </div>
+                          </td>
+                          <td>{l.role}</td>
+                          <td>
+                            <code style={{ fontSize: 12 }}>{l.ipAddress}</code>
+                          </td>
+                          <td style={{ fontSize: 12 }}>
+                            {l.switchedFrom ? (
+                              <span>
+                                {l.switchedFrom} &rarr; <strong>{l.displayName} ({l.role})</strong>
+                              </span>
+                            ) : (
+                              <span>
+                                Direct &rarr; <strong>{l.displayName} ({l.role})</strong>
+                              </span>
+                            )}
+                          </td>
+                          <td style={{ fontSize: 12 }}>
+                            {new Date(l.loginAt).toLocaleString()}
+                          </td>
+                          <td style={{ fontSize: 12 }}>
+                            {l.logoutAt ? new Date(l.logoutAt).toLocaleString() : '—'}
+                          </td>
+                          <td>
+                            <span
+                              className={`pill ${
+                                l.status === 'Active' ? 'pill-green' : 'pill-slate'
+                              }`}
+                            >
+                              {l.status}
+                            </span>
+                          </td>
+                        </tr>
+                      ))
+                    )}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          )}
+
+          {section === 'backup' && role === 'Admin' && (
+            <div className="stack-md">
+              <div className="card pad-md stack-md">
+                <div className="page-header" style={{ marginBottom: 0 }}>
+                  <div>
+                    <h3 style={{ margin: 0 }}>Manual Data Backup Export &amp; Import</h3>
+                    <div className="muted" style={{ fontSize: 12, marginTop: 2 }}>
+                      Export all POS data (bills, menu, stock, customers, settings) as JSON or restore from a saved backup file.
+                    </div>
+                  </div>
+                  <span className="pill pill-green">Auto-Backup: Every 1 Hour</span>
+                </div>
+                <div className="row-actions" style={{ flexWrap: 'wrap' }}>
+                  <button
+                    type="button"
+                    className="btn btn-primary"
+                    onClick={() => {
+                      const json = exportBackupJson();
+                      const stamp = new Date().toISOString().replace(/[:.]/g, '-').slice(0, 19);
+                      const blob = new Blob([json], { type: 'application/json;charset=utf-8;' });
+                      const url = URL.createObjectURL(blob);
+                      const a = document.createElement('a');
+                      a.href = url;
+                      a.download = `fow-pos-backup-${stamp}.json`;
+                      document.body.appendChild(a);
+                      a.click();
+                      document.body.removeChild(a);
+                      URL.revokeObjectURL(url);
+                      onShowToast('Full POS backup exported');
+                    }}
+                  >
+                    <Download size={16} /> Export Full Backup (JSON)
+                  </button>
+
+                  <label className="btn btn-secondary" style={{ cursor: 'pointer' }}>
+                    <Upload size={16} /> Import / Restore Backup (JSON)
+                    <input
+                      type="file"
+                      accept=".json,application/json"
+                      style={{ display: 'none' }}
+                      onChange={async (e) => {
+                        const file = e.target.files?.[0];
+                        e.target.value = '';
+                        if (!file) return;
+                        const text = await file.text();
+                        const res = await importBackupJson(text);
+                        if (res.ok) {
+                          onShowToast('Backup restored successfully');
+                          fetchBackups();
+                        } else {
+                          onShowToast(res.error || 'Failed to restore backup');
+                        }
+                      }}
+                    />
+                  </label>
+
+                  <button
+                    type="button"
+                    className="btn btn-ghost"
+                    onClick={async () => {
+                      const r = await fetch('/api/backups/now', { method: 'POST' });
+                      if (r.ok) {
+                        onShowToast('Server backup created');
+                        fetchBackups();
+                      }
+                    }}
+                  >
+                    <Database size={16} /> Backup Now (Server)
+                  </button>
+                </div>
+              </div>
+
+              <div className="card pad-md stack-md">
+                <div className="page-header" style={{ marginBottom: 0 }}>
+                  <h3 style={{ margin: 0 }}>
+                    Hourly Server Auto-Backups ({serverBackups.length})
+                  </h3>
+                  <button
+                    type="button"
+                    className="btn btn-secondary btn-sm"
+                    onClick={fetchBackups}
+                    disabled={backupsLoading}
+                  >
+                    <RefreshCw size={14} /> Refresh
+                  </button>
+                </div>
+                <table className="data-table">
+                  <thead>
+                    <tr>
+                      <th>Backup File</th>
+                      <th>Created At</th>
+                      <th align="right">Size</th>
+                      <th align="right">Actions</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {serverBackups.length === 0 ? (
+                      <tr>
+                        <td colSpan={4} className="empty-state">
+                          No server backups yet. Click &ldquo;Backup Now&rdquo; or wait for the 1-hour auto-backup.
+                        </td>
+                      </tr>
+                    ) : (
+                      serverBackups.map((b) => (
+                        <tr key={b.filename}>
+                          <td><code style={{ fontSize: 12 }}>{b.filename}</code></td>
+                          <td style={{ fontSize: 12 }}>{new Date(b.createdAt).toLocaleString()}</td>
+                          <td align="right">{(b.sizeBytes / 1024).toFixed(1)} KB</td>
+                          <td align="right">
+                            <div className="row-actions justify-end">
+                              <a
+                                href={`/api/backups/${encodeURIComponent(b.filename)}`}
+                                className="btn btn-secondary btn-sm"
+                                download
+                              >
+                                <Download size={13} /> Download
+                              </a>
+                              <button
+                                type="button"
+                                className="btn btn-primary btn-sm"
+                                onClick={async () => {
+                                  const r = await fetch('/api/backups/restore', {
+                                    method: 'POST',
+                                    headers: { 'Content-Type': 'application/json' },
+                                    body: JSON.stringify({ filename: b.filename }),
+                                  });
+                                  if (r.ok) {
+                                    onShowToast(`Restored ${b.filename} — reloading...`);
+                                    setTimeout(() => window.location.reload(), 600);
+                                  } else {
+                                    onShowToast('Failed to restore server backup');
+                                  }
+                                }}
+                              >
+                                Restore
+                              </button>
+                            </div>
+                          </td>
+                        </tr>
+                      ))
+                    )}
+                  </tbody>
+                </table>
+              </div>
             </div>
           )}
 

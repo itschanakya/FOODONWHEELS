@@ -12,7 +12,7 @@ export interface StaffUser {
   managerId?: string;
 }
 
-export type ScreenTab = 'billing' | 'orders' | 'online' | 'bills' | 'demand' | 'stock' | 'reports' | 'recipes' | 'customers' | 'settings';
+export type ScreenTab = 'billing' | 'orders' | 'online' | 'bills' | 'demand' | 'stock' | 'reports' | 'recipes' | 'customers' | 'accounts' | 'settings';
 
 export type Unit = 'pcs' | 'g' | 'ml';
 
@@ -176,6 +176,20 @@ export interface AuditLog {
   actorRole: Role;
   action: string;
   details: string;
+}
+
+export interface UserLoginLog {
+  id: string;
+  userId: string;
+  displayName: string;
+  role: Role;
+  counterId?: string;
+  ipAddress: string;
+  userAgent?: string;
+  loginAt: string;
+  logoutAt?: string;
+  switchedFrom?: string;
+  status: 'Active' | 'Signed Out';
 }
 
 export type DemandStatus =

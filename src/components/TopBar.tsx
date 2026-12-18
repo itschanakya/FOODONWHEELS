@@ -5,6 +5,7 @@ import {
   BookOpen,
   ClipboardList,
   Globe,
+  Landmark,
   LogOut,
   Package,
   Palette,
@@ -199,6 +200,13 @@ export const TopBar: React.FC<TopBarProps> = ({ activeTab, setActiveTab }) => {
       icon: <Globe size={20} />,
       badge: newOnlineCount > 0 ? newOnlineCount : undefined,
     },
+    {
+      id: 'accounts',
+      label: 'Accounts',
+      shortcut: 'F8',
+      color: '#0d9488',
+      icon: <Landmark size={20} />,
+    },
   ];
 
   return (
@@ -219,6 +227,7 @@ export const TopBar: React.FC<TopBarProps> = ({ activeTab, setActiveTab }) => {
             .filter((item) => {
               if (role === 'Counter' && item.id === 'stock') return false;
               if ((role === 'Manager' || role === 'Admin') && item.id === 'billing') return false;
+              if (item.id === 'accounts' && role !== 'Admin') return false;
               return true;
             })
             .map((item) => (

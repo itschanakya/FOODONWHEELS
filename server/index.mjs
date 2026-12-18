@@ -11,8 +11,54 @@ initSchema();
 seedIfEmpty(false);
 
 const app = express();
+app.set('trust proxy', true);
 app.use(cors());
 app.use(express.json({ limit: '10mb' }));
+
+const __serverDir = path.dirname(fileURLToPath(import.meta.url));
+const BACKUP_DIR = path.join(__serverDir, 'backups');
+fs.mkdirSync(BACKUP_DIR, { recursive: true });
+
+function getClientIp(req) {
+  const xff = req.headers['x-forwarded-for'];
+  const raw = Array.isArray(xff)
+    ? xff[0]
+    : typeof xff === 'string' && xff.length > 0
+      ? xff.split(',')[0].trim()
+      : req.ip || req.socket?.remoteAddress || 'unknown';
+  return String(raw).replace(/^::ffff:/, '');
+}
+
+function writeBackupFile(reason = 'auto-hourly') {
+  const state = readFullState();
+  const now = new Date();
+  const stamp = now.toISOString().replace(/[:.]/g, '-').slice(0, 19);
+  const filename = `fow-backup-${stamp}.json`;
+  const filePath = path.join(BACKUP_DIR, filename);
+  const payload = {
+    app: 'Food on Wheels POS',
+    version: 1,
+    reason,
+    exportedAt: now.toISOString(),
+    state,
+  };
+  fs.writeFileSync(filePath, JSON.stringify(payload, null, 2), 'utf8');
+
+  // Keep latest 48 backups
+  const files = fs
+    .readdirSync(BACKUP_DIR)
+    .filter((f) => f.startsWith('fow-backup-') && f.endsWith('.json'))
+    .sort()
+    .reverse();
+  for (const old of files.slice(48)) {
+    try {
+      fs.unlinkSync(path.join(BACKUP_DIR, old));
+    } catch {
+      // ignore
+    }
+  }
+  return { filename, exportedAt: now.toISOString(), sizeBytes: fs.statSync(filePath).size };
+}
 
 function readFullState() {
   const ingredients = db.prepare('SELECT id, name, unit, reorder_level AS reorderLevel, cost_per_unit AS costPerUnit, category FROM ingredients').all();
@@ -362,6 +408,117 @@ app.post('/api/send-owner-report', (req, res) => {
   res.json({ ok: true, sentAt: ts, recipient: ownerEmail });
 });
 
+// User Login & IP Activity Logs
+app.get('/api/login-logs', (_req, res) => {
+  const rows = db
+    .prepare(
+      'SELECT id, user_id AS userId, display_name AS displayName, role, counter_id AS counterId, ip_address AS ipAddress, user_agent AS userAgent, login_at AS loginAt, logout_at AS logoutAt, switched_from AS switchedFrom, status FROM user_login_logs ORDER BY login_at DESC LIMIT 500'
+    )
+    .all();
+  res.json({ logs: rows });
+});
+
+app.post('/api/login-logs/login', (req, res) => {
+  const { id, userId, displayName, role, counterId, switchedFrom } = req.body || {};
+  if (!userId || !role) return res.status(400).json({ error: 'Missing userId or role' });
+  const now = new Date().toISOString();
+  const logId = id || `log-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
+  const ip = getClientIp(req);
+  const ua = String(req.headers['user-agent'] || '').slice(0, 220);
+
+  // Close any stale active sessions for this exact userId+ip if not logged out cleanly
+  db.prepare(
+    "UPDATE user_login_logs SET logout_at = ?, status = 'Signed Out' WHERE status = 'Active' AND user_id = ? AND ip_address = ?"
+  ).run(now, String(userId), ip);
+
+  db.prepare(
+    'INSERT INTO user_login_logs (id, user_id, display_name, role, counter_id, ip_address, user_agent, login_at, logout_at, switched_from, status) VALUES (?, ?, ?, ?, ?, ?, ?, ?, NULL, ?, ?)'
+  ).run(
+    logId,
+    String(userId),
+    String(displayName || userId),
+    String(role),
+    counterId ? String(counterId) : null,
+    ip,
+    ua,
+    now,
+    switchedFrom ? String(switchedFrom) : null,
+    'Active'
+  );
+
+  res.json({ ok: true, id: logId, ipAddress: ip, loginAt: now });
+});
+
+app.post('/api/login-logs/logout', (req, res) => {
+  const { id } = req.body || {};
+  const now = new Date().toISOString();
+  if (id) {
+    db.prepare(
+      "UPDATE user_login_logs SET logout_at = ?, status = 'Signed Out' WHERE id = ?"
+    ).run(now, String(id));
+  }
+  res.json({ ok: true, logoutAt: now });
+});
+
+// Data Backup Export / Import & Hourly Auto-Backups
+app.get('/api/backups', (_req, res) => {
+  const files = fs
+    .readdirSync(BACKUP_DIR)
+    .filter((f) => f.startsWith('fow-backup-') && f.endsWith('.json'))
+    .sort()
+    .reverse()
+    .map((f) => {
+      const stat = fs.statSync(path.join(BACKUP_DIR, f));
+      return {
+        filename: f,
+        sizeBytes: stat.size,
+        createdAt: stat.mtime.toISOString(),
+      };
+    });
+  res.json({ backups: files, intervalMinutes: 60 });
+});
+
+app.post('/api/backups/now', (_req, res) => {
+  try {
+    const info = writeBackupFile('manual-server');
+    res.json({ ok: true, backup: info });
+  } catch (err) {
+    res.status(500).json({ error: String(err) });
+  }
+});
+
+app.get('/api/backups/:filename', (req, res) => {
+  const safeName = path.basename(req.params.filename || '');
+  const fullPath = path.join(BACKUP_DIR, safeName);
+  if (!safeName.endsWith('.json') || !fs.existsSync(fullPath)) {
+    return res.status(404).json({ error: 'Backup not found' });
+  }
+  res.download(fullPath, safeName);
+});
+
+app.post('/api/backups/restore', (req, res) => {
+  try {
+    let incomingState = req.body?.state;
+    if (!incomingState && req.body?.filename) {
+      const safeName = path.basename(String(req.body.filename));
+      const fullPath = path.join(BACKUP_DIR, safeName);
+      if (!fs.existsSync(fullPath)) {
+        return res.status(404).json({ error: 'Backup file not found' });
+      }
+      const parsed = JSON.parse(fs.readFileSync(fullPath, 'utf8'));
+      incomingState = parsed?.state || parsed;
+    }
+    if (!incomingState || !Array.isArray(incomingState.ingredients) || !Array.isArray(incomingState.menuItems)) {
+      return res.status(400).json({ error: 'Invalid backup state format' });
+    }
+    writeStateToSqlite(incomingState);
+    scheduleCloudPush();
+    res.json({ ok: true, state: readFullState() });
+  } catch (err) {
+    res.status(500).json({ error: String(err) });
+  }
+});
+
 // Ensure warehouse user exists and migrate legacy non-numeric default passwords to numeric PINs
 try {
   db.prepare(
@@ -388,6 +545,29 @@ const PORT = Number(process.env.PORT) || 4000;
 const HOST = process.env.PORT ? '0.0.0.0' : '127.0.0.1';
 app.listen(PORT, HOST, () => {
   console.log(`FrostByte POS SQLite API running on http://${HOST}:${PORT} (DB: ${DB_PATH})`);
+  // Take an initial backup if none exists in the last hour, then auto-backup every 1 hour
+  try {
+    const existing = fs
+      .readdirSync(BACKUP_DIR)
+      .filter((f) => f.startsWith('fow-backup-') && f.endsWith('.json'))
+      .sort()
+      .reverse();
+    const latestAgeMs = existing[0]
+      ? Date.now() - fs.statSync(path.join(BACKUP_DIR, existing[0])).mtimeMs
+      : Infinity;
+    if (latestAgeMs >= 60 * 60 * 1000) {
+      writeBackupFile('auto-hourly');
+    }
+  } catch {
+    // ignore
+  }
+  setInterval(() => {
+    try {
+      writeBackupFile('auto-hourly');
+    } catch (err) {
+      console.error('[AutoBackup] failed:', err?.message || err);
+    }
+  }, 60 * 60 * 1000);
   if (isCloudConfigured()) {
     console.log('[CloudSync] TiDB Cloud / MySQL DATABASE_URL detected — 24x7 sync active');
     pullFromCloudOnce();

@@ -162,6 +162,20 @@ export function initSchema() {
       key TEXT PRIMARY KEY,
       value_json TEXT NOT NULL
     );
+
+    CREATE TABLE IF NOT EXISTS user_login_logs (
+      id TEXT PRIMARY KEY,
+      user_id TEXT NOT NULL,
+      display_name TEXT NOT NULL,
+      role TEXT NOT NULL,
+      counter_id TEXT,
+      ip_address TEXT NOT NULL,
+      user_agent TEXT,
+      login_at TEXT NOT NULL,
+      logout_at TEXT,
+      switched_from TEXT,
+      status TEXT NOT NULL DEFAULT 'Active'
+    );
   `);
 
   // Ensure location/counter columns exist on older pos.db

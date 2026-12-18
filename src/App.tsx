@@ -1,4 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
+import { AccountsScreen } from './components/AccountsScreen';
 import { AppSettingsScreen } from './components/AppSettingsModal';
 import { BillingScreen } from './components/BillingScreen';
 import { BillsScreen } from './components/BillsScreen';
@@ -188,6 +189,9 @@ const PosShell: React.FC = () => {
       } else if (e.key === 'F7') {
         e.preventDefault();
         setActiveTab('customers');
+      } else if (e.key === 'F8' && role === 'Admin') {
+        e.preventDefault();
+        setActiveTab('accounts');
       } else if (e.altKey && (e.key === 'o' || e.key === 'O')) {
         e.preventDefault();
         setActiveTab('online');
@@ -253,6 +257,9 @@ const PosShell: React.FC = () => {
         )}
         {activeTab === 'recipes' && <RecipesScreen onShowToast={showToast} />}
         {activeTab === 'customers' && <CustomersScreen onShowToast={showToast} />}
+        {activeTab === 'accounts' && role === 'Admin' && (
+          <AccountsScreen onShowToast={showToast} />
+        )}
         {activeTab === 'settings' && (role === 'Manager' || role === 'Admin') && (
           <AppSettingsScreen onShowToast={showToast} />
         )}

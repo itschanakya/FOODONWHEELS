@@ -57,6 +57,8 @@ import {
 } from '../utils/inventory';
 
 const STORAGE_KEY = 'frostbyte_pos_state_v2';
+const SESSION_AUTH_KEY = 'fow_session_auth';
+const LAST_LOGIN_USER_KEY = 'fow_last_login_user';
 const EXPIRY_MIGRATION_KEY = 'fow_expiry_extended_2m_v1';
 
 function getTwoMonthsIsoDate(): string {
@@ -212,8 +214,30 @@ function loadInitialState(): PersistedState {
       parsed.demands = parsed.demands ?? SEED_DEMANDS;
       parsed.customers = parsed.customers ?? SEED_CUSTOMERS;
       parsed.onlineOrders = parsed.onlineOrders ?? SEED_ONLINE_ORDERS;
-      parsed.isAuthenticated = Boolean(parsed.isAuthenticated);
-      parsed.loggedInUser = parsed.isAuthenticated ? (parsed.loggedInUser ?? '') : '';
+      // Require password login again whenever browser is closed & reopened (sessionStorage clears on browser close)
+      let sessionAuth: { userId?: string; role?: Role; activeCounterId?: string } | null = null;
+      try {
+        const rawSess = sessionStorage.getItem(SESSION_AUTH_KEY);
+        if (rawSess) sessionAuth = JSON.parse(rawSess);
+      } catch {
+        sessionAuth = null;
+      }
+      const matchedSessionUser = sessionAuth?.userId
+        ? parsed.staffUsers.find(
+            (u) => u.userId.trim().toLowerCase() === sessionAuth!.userId!.trim().toLowerCase()
+          )
+        : undefined;
+      if (matchedSessionUser) {
+        parsed.isAuthenticated = true;
+        parsed.loggedInUser = matchedSessionUser.userId;
+        parsed.role = matchedSessionUser.role;
+        if (sessionAuth?.activeCounterId) {
+          parsed.activeCounterId = sessionAuth.activeCounterId;
+        }
+      } else {
+        parsed.isAuthenticated = false;
+        parsed.loggedInUser = '';
+      }
       parsed.appSettings = parsed.appSettings ?? {
         cartName: CART_SETTINGS.cartName,
         address: CART_SETTINGS.address,
@@ -316,6 +340,8 @@ interface PosContextValue extends PersistedState {
   loginStaff: (userId: string, password: string) => { ok: boolean; error?: string };
   logoutStaff: () => void;
   setRole: (role: Role) => void;
+  exportBackupJson: () => string;
+  importBackupJson: (rawJson: string) => Promise<{ ok: boolean; error?: string }>;
   setIsOffline: (offline: boolean) => void;
   syncOfflineBills: () => number;
   addToCart: (menuItemId: string) => { ok: boolean; error?: string };
@@ -648,7 +674,12 @@ export const PosProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
   useEffect(() => {
     try {
-      localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
+      const stateToPersist: PersistedState = {
+        ...state,
+        isAuthenticated: false,
+        loggedInUser: '',
+      };
+      localStorage.setItem(STORAGE_KEY, JSON.stringify(stateToPersist));
     } catch {
       // ignore storage quota errors
     }
@@ -713,6 +744,38 @@ export const PosProvider: React.FC<{ children: React.ReactNode }> = ({ children 
           ? 'counter-b'
           : 'counter-a'
         : undefined);
+    const sessionLogId = `log-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
+    let switchedFrom: string | undefined;
+    try {
+      switchedFrom = localStorage.getItem(LAST_LOGIN_USER_KEY) || undefined;
+      localStorage.setItem(
+        LAST_LOGIN_USER_KEY,
+        `${account.displayName} (${account.role})`
+      );
+      sessionStorage.setItem(
+        SESSION_AUTH_KEY,
+        JSON.stringify({
+          sessionLogId,
+          userId: key,
+          role: account.role,
+          activeCounterId: resolvedCounterId ?? state.activeCounterId,
+        })
+      );
+    } catch {
+      // ignore
+    }
+    fetch('/api/login-logs/login', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        id: sessionLogId,
+        userId: key,
+        displayName: account.displayName,
+        role: account.role,
+        counterId: resolvedCounterId ?? state.activeCounterId,
+        switchedFrom,
+      }),
+    }).catch(() => {});
     setState((prev) => ({
       ...prev,
       isAuthenticated: true,
@@ -722,7 +785,7 @@ export const PosProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       auditLogs: appendAudit(
         prev,
         'Staff Login',
-        `${account.displayName} (${key}) signed in as ${account.role}`,
+        `${account.displayName} (${key}) signed in as ${account.role}${switchedFrom ? ` (from ${switchedFrom})` : ''}`,
         account.role
       ),
     }));
@@ -732,6 +795,20 @@ export const PosProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
   const logoutStaff = () => {
     setShiftCheckPending(false);
+    try {
+      const rawSess = sessionStorage.getItem(SESSION_AUTH_KEY);
+      const parsedSess = rawSess ? JSON.parse(rawSess) : null;
+      sessionStorage.removeItem(SESSION_AUTH_KEY);
+      if (parsedSess?.sessionLogId) {
+        fetch('/api/login-logs/logout', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ id: parsedSess.sessionLogId }),
+        }).catch(() => {});
+      }
+    } catch {
+      // ignore
+    }
     setState((prev) => ({
       ...prev,
       isAuthenticated: false,
@@ -2577,6 +2654,60 @@ export const PosProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     }));
   };
 
+  const exportBackupJson = (): string => {
+    const payload = {
+      app: 'Food on Wheels POS',
+      version: 1,
+      reason: 'manual-export',
+      exportedAt: new Date().toISOString(),
+      state: {
+        ...state,
+        isAuthenticated: false,
+        loggedInUser: '',
+      },
+    };
+    return JSON.stringify(payload, null, 2);
+  };
+
+  const importBackupJson = async (
+    rawJson: string
+  ): Promise<{ ok: boolean; error?: string }> => {
+    try {
+      const parsed = JSON.parse(rawJson);
+      const incoming = parsed?.state || parsed;
+      if (
+        !incoming ||
+        !Array.isArray(incoming.ingredients) ||
+        !Array.isArray(incoming.menuItems)
+      ) {
+        return { ok: false, error: 'Invalid backup file: missing ingredients or menuItems.' };
+      }
+      const res = await fetch('/api/backups/restore', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ state: incoming }),
+      });
+      if (!res.ok) {
+        const errData = await res.json().catch(() => ({}));
+        return { ok: false, error: errData.error || 'Server restore failed.' };
+      }
+      const data = await res.json();
+      const restored = data?.state || incoming;
+      skipNextSync.current = true;
+      setState((prev) => ({
+        ...prev,
+        ...restored,
+        isAuthenticated: prev.isAuthenticated,
+        loggedInUser: prev.loggedInUser,
+        role: prev.role,
+        activeCounterId: prev.activeCounterId,
+      }));
+      return { ok: true };
+    } catch (err) {
+      return { ok: false, error: String(err) };
+    }
+  };
+
   const resetDemoData = () => {
     localStorage.removeItem(STORAGE_KEY);
     clearCart();
@@ -2950,6 +3081,8 @@ export const PosProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         loginStaff,
         logoutStaff,
         setRole,
+        exportBackupJson,
+        importBackupJson,
         setIsOffline,
         syncOfflineBills,
         addToCart,
