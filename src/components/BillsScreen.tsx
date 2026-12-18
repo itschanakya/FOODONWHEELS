@@ -719,7 +719,6 @@ export const BillsScreen: React.FC<BillsScreenProps> = ({ onShowToast }) => {
     totalCashReceived -
     shiftDrawerExpenses -
     totalDeposits;
-  const todayNetDrawerCash = Math.max(0, expectedDrawerCash);
   const canDepositFromDrawer = expectedDrawerCash > 0.009;
 
   const handleAddDeposit = (e: React.FormEvent) => {
@@ -1737,34 +1736,6 @@ export const BillsScreen: React.FC<BillsScreenProps> = ({ onShowToast }) => {
                 )}
               </div>
 
-              <div
-                className="stack-xs"
-                style={{
-                  background: '#f8fafc',
-                  border: '1px solid var(--border)',
-                  borderRadius: 8,
-                  padding: '8px 12px',
-                  fontSize: 12.5,
-                }}
-              >
-                <div className="split-stat">
-                  <span style={{ fontWeight: 700 }}>Unsettled Cash (Total)</span>
-                  <strong className="text-amber">
-                    {formatCurrency(
-                      todayNetDrawerCash + managerCashSummary.pendingFromCounters
-                    )}
-                  </strong>
-                </div>
-                <div className="split-stat" style={{ fontSize: 12 }}>
-                  <span className="muted">In Counter Drawers (Today)</span>
-                  <strong>{formatCurrency(todayNetDrawerCash)}</strong>
-                </div>
-                <div className="split-stat" style={{ fontSize: 12 }}>
-                  <span className="muted">Pending Manager Approval</span>
-                  <strong>{formatCurrency(managerCashSummary.pendingFromCounters)}</strong>
-                </div>
-              </div>
-
               <form
                 onSubmit={handleManagerBankDeposit}
                 className="stack-sm no-print"
@@ -2088,12 +2059,6 @@ export const BillsScreen: React.FC<BillsScreenProps> = ({ onShowToast }) => {
                 <span>Expected Closing</span>
                 <strong>{formatCurrency(expectedDrawerCash)}</strong>
               </div>
-              {Math.abs(todayNetDrawerCash - expectedDrawerCash) > 0.01 && (
-                <div className="split-stat" style={{ background: '#fffbeb', padding: '4px 8px', borderRadius: 6 }}>
-                  <span style={{ color: '#92400e', fontSize: 12 }}>Today&apos;s Unsettled Cash (All Shifts)</span>
-                  <strong style={{ color: '#b45309' }}>{formatCurrency(todayNetDrawerCash)}</strong>
-                </div>
-              )}
 
               {shift.isOpen && !isManager && (
                 <>
