@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { AppSettingsScreen } from './components/AppSettingsModal';
 import { BillingScreen } from './components/BillingScreen';
 import { BillsScreen } from './components/BillsScreen';
@@ -16,9 +16,21 @@ import { StockScreen } from './components/StockScreen';
 import { BottomFooter, TopBar } from './components/TopBar';
 import { PosProvider, usePos } from './store/PosContext';
 import type { ScreenTab } from './types';
+import {
+  bindAudioUnlock,
+  playDemandAcceptedSound,
+  playOnlineOrderSound,
+} from './utils/notificationSound';
 
 const PosShell: React.FC = () => {
-  const { isAuthenticated, role } = usePos();
+  const {
+    isAuthenticated,
+    role,
+    activeCounterId,
+    allowedCounterIds,
+    onlineOrders,
+    demands,
+  } = usePos();
   const [activeTab, setActiveTab] = useState<ScreenTab>('billing');
   const [toast, setToast] = useState<string | null>(null);
   const [showPortalFromLogin, setShowPortalFromLogin] = useState(false);
@@ -58,6 +70,96 @@ const PosShell: React.FC = () => {
     const t = setTimeout(() => setToast(null), 3200);
     return () => clearTimeout(t);
   }, [toast]);
+
+  // Unlock Web Audio on first user interaction
+  useEffect(() => bindAudioUnlock(), []);
+
+  // Track seen New online orders & Demand statuses to play distinct notification sounds
+  const seenNewOnlineIdsRef = useRef<Set<string> | null>(null);
+  const seenDemandStatusRef = useRef<Map<string, string> | null>(null);
+
+  useEffect(() => {
+    if (!isAuthenticated) {
+      seenNewOnlineIdsRef.current = null;
+      seenDemandStatusRef.current = null;
+      return;
+    }
+    seenNewOnlineIdsRef.current = null;
+    seenDemandStatusRef.current = null;
+  }, [isAuthenticated, role, activeCounterId]);
+
+  useEffect(() => {
+    if (!isAuthenticated) return;
+    const scopedNewIds = new Set(
+      onlineOrders
+        .filter((o) => {
+          if (o.status !== 'New') return false;
+          const oCounter = o.counterId || 'counter-a';
+          if (role === 'Counter') return oCounter === activeCounterId;
+          if (allowedCounterIds) return allowedCounterIds.includes(oCounter);
+          return true;
+        })
+        .map((o) => o.id)
+    );
+
+    if (seenNewOnlineIdsRef.current === null) {
+      seenNewOnlineIdsRef.current = scopedNewIds;
+      return;
+    }
+
+    let hasNewOrder = false;
+    for (const id of scopedNewIds) {
+      if (!seenNewOnlineIdsRef.current.has(id)) {
+        hasNewOrder = true;
+        break;
+      }
+    }
+    seenNewOnlineIdsRef.current = scopedNewIds;
+
+    if (hasNewOrder) {
+      playOnlineOrderSound();
+      setToast('New Online Order received!');
+    }
+  }, [isAuthenticated, onlineOrders, role, activeCounterId, allowedCounterIds]);
+
+  useEffect(() => {
+    if (!isAuthenticated) return;
+    const scopedDemands = demands.filter((d) => {
+      if (role === 'Counter') return d.fromLocationId === activeCounterId;
+      if (allowedCounterIds) return allowedCounterIds.includes(d.fromLocationId);
+      return true;
+    });
+
+    const nextMap = new Map<string, string>();
+    for (const d of scopedDemands) {
+      nextMap.set(d.id, d.status);
+    }
+
+    if (seenDemandStatusRef.current === null) {
+      seenDemandStatusRef.current = nextMap;
+      return;
+    }
+
+    let newlyAccepted = false;
+    for (const d of scopedDemands) {
+      const prevStatus = seenDemandStatusRef.current.get(d.id);
+      if (
+        prevStatus &&
+        prevStatus !== d.status &&
+        (d.status === 'Approved' ||
+          (prevStatus === 'Requested' && d.status === 'Dispatched'))
+      ) {
+        newlyAccepted = true;
+        break;
+      }
+    }
+    seenDemandStatusRef.current = nextMap;
+
+    if (newlyAccepted) {
+      playDemandAcceptedSound();
+      setToast('Demand accepted / approved!');
+    }
+  }, [isAuthenticated, demands, role, activeCounterId, allowedCounterIds]);
 
   // Global F1-F7 screen shortcuts
   useEffect(() => {

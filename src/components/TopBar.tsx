@@ -43,6 +43,7 @@ export const TopBar: React.FC<TopBarProps> = ({ activeTab, setActiveTab }) => {
     role,
     locations,
     activeCounterId,
+    allowedCounterIds,
     ingredients,
     batches,
     menuItems,
@@ -88,7 +89,13 @@ export const TopBar: React.FC<TopBarProps> = ({ activeTab, setActiveTab }) => {
       d.status === 'Dispatched'
   ).length;
 
-  const newOnlineCount = onlineOrders.filter((o) => o.status === 'New').length;
+  const newOnlineCount = onlineOrders.filter((o) => {
+    if (o.status !== 'New') return false;
+    const oCounter = o.counterId || 'counter-a';
+    if (role === 'Counter') return oCounter === activeCounterId;
+    if (allowedCounterIds) return allowedCounterIds.includes(oCounter);
+    return true;
+  }).length;
 
   const onlineBillNos = new Set(onlineOrders.map((o) => o.billNo).filter(Boolean));
   const startOfToday = new Date();
@@ -101,7 +108,11 @@ export const TopBar: React.FC<TopBarProps> = ({ activeTab, setActiveTab }) => {
     ) {
       return false;
     }
-    if (role === 'Counter' && (b.counterId || 'counter-a') !== activeCounterId) {
+    const bCounter = b.counterId || 'counter-a';
+    if (role === 'Counter' && bCounter !== activeCounterId) {
+      return false;
+    }
+    if (role !== 'Counter' && allowedCounterIds && !allowedCounterIds.includes(bCounter)) {
       return false;
     }
     const st =
