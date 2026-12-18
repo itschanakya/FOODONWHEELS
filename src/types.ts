@@ -97,6 +97,11 @@ export interface MenuItem {
   tag?: "Today's Special" | 'Offer';
   offerText?: string;
   color?: string;
+  isActive?: boolean;
+  lastActiveBy?: string;
+  lastActiveAt?: string;
+  lastInactiveBy?: string;
+  lastInactiveAt?: string;
 }
 
 export interface CartItem {

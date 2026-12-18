@@ -38,7 +38,7 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({
   const pinInputRef = useRef<HTMLInputElement | null>(null);
 
   const liveMenu = useMemo(
-    () => menuItems.filter((m) => m.status === 'Live'),
+    () => menuItems.filter((m) => m.status === 'Live' && m.isActive !== false),
     [menuItems]
   );
 

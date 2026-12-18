@@ -80,7 +80,7 @@ function loadIdleMenuItems(): MenuItem[] {
     if (raw) {
       const parsed = JSON.parse(raw) as { menuItems?: MenuItem[] };
       if (Array.isArray(parsed.menuItems) && parsed.menuItems.length > 0) {
-        return parsed.menuItems.filter((m) => m.status === 'Live');
+        return parsed.menuItems.filter((m) => m.status === 'Live' && m.isActive !== false);
       }
     }
   } catch {

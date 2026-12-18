@@ -168,6 +168,7 @@ function loadInitialState(): PersistedState {
           image: m.image || seedMatch?.image,
           tag: m.tag ?? seedMatch?.tag,
           offerText: m.offerText ?? seedMatch?.offerText,
+          isActive: m.isActive ?? true,
         };
       });
       const existingIds = new Set(parsed.menuItems.map((m) => m.id));
@@ -329,6 +330,7 @@ interface PosContextValue extends PersistedState {
   voidBill: (billId: string, reason: string) => void;
   proposeOrAddMenuItem: (item: Omit<MenuItem, 'id' | 'status' | 'proposedBy'>) => void;
   approveMenuItem: (menuItemId: string) => void;
+  toggleMenuItemActive: (menuItemId: string) => void;
   updateMenuRecipe: (
     menuItemId: string,
     recipe: MenuItem['recipe'],
@@ -551,7 +553,10 @@ export const PosProvider: React.FC<{ children: React.ReactNode }> = ({ children 
             ingredients: data.ingredients ?? prev.ingredients,
             batches: loadedBatches,
             ledger: data.ledger ?? prev.ledger,
-            menuItems: data.menuItems ?? prev.menuItems,
+            menuItems: (data.menuItems ?? prev.menuItems).map((m: MenuItem) => ({
+              ...m,
+              isActive: m.isActive ?? true,
+            })),
             bills: loadedBills,
             demands: data.demands ?? prev.demands,
             onlineOrders: loadedOrders,
@@ -758,6 +763,9 @@ export const PosProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const addToCart = (menuItemId: string): { ok: boolean; error?: string } => {
     const item = state.menuItems.find((m) => m.id === menuItemId);
     if (!item || item.status !== 'Live') return { ok: false, error: 'Item not available' };
+    if (item.isActive === false) {
+      return { ok: false, error: `${item.name} is currently inactive` };
+    }
 
     const existing = cart.find(
       (c) => c.menuItemId === menuItemId && c.modifierIds.length === 0 && !c.note
@@ -1120,15 +1128,27 @@ export const PosProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     }));
   };
 
+  const getActorLabel = (currentRole: Role) => {
+    const base = (loggedInDisplayName || state.loggedInUser || currentRole).trim();
+    return base.toLowerCase().includes(currentRole.toLowerCase())
+      ? base
+      : `${base} (${currentRole})`;
+  };
+
   const proposeOrAddMenuItem = (
     item: Omit<MenuItem, 'id' | 'status' | 'proposedBy'>
   ) => {
     if (state.role !== 'Manager' && state.role !== 'Admin') return;
+    const now = new Date().toISOString();
+    const actor = getActorLabel(state.role);
     const newItem: MenuItem = {
       ...item,
       id: `menu-${Date.now()}`,
       status: 'Live',
       proposedBy: state.role,
+      isActive: true,
+      lastActiveBy: actor,
+      lastActiveAt: now,
     };
     setState((prev) => ({
       ...prev,
@@ -1153,6 +1173,35 @@ export const PosProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         auditLogs: target
           ? appendAudit(prev, 'Menu Item Approved', `${target.name} is now Live`)
           : prev.auditLogs,
+      };
+    });
+  };
+
+  const toggleMenuItemActive = (menuItemId: string) => {
+    const now = new Date().toISOString();
+    setState((prev) => {
+      const target = prev.menuItems.find((m) => m.id === menuItemId);
+      if (!target) return prev;
+      const nextActive = !(target.isActive ?? true);
+      const actor = getActorLabel(prev.role);
+      return {
+        ...prev,
+        menuItems: prev.menuItems.map((m) =>
+          m.id === menuItemId
+            ? {
+                ...m,
+                isActive: nextActive,
+                ...(nextActive
+                  ? { lastActiveBy: actor, lastActiveAt: now }
+                  : { lastInactiveBy: actor, lastInactiveAt: now }),
+              }
+            : m
+        ),
+        auditLogs: appendAudit(
+          prev,
+          nextActive ? 'Menu Item Activated' : 'Menu Item Deactivated',
+          `${target.name} marked ${nextActive ? 'Active' : 'Inactive'} by ${actor}`
+        ),
       };
     });
   };
@@ -2891,6 +2940,7 @@ export const PosProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         voidBill,
         proposeOrAddMenuItem,
         approveMenuItem,
+        toggleMenuItemActive,
         updateMenuRecipe,
         addIngredient,
         createDemand,

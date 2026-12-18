@@ -66,7 +66,12 @@ export function initSchema() {
       tag TEXT,
       offer_text TEXT,
       recipe_json TEXT NOT NULL,
-      modifiers_json TEXT NOT NULL
+      modifiers_json TEXT NOT NULL,
+      is_active INTEGER NOT NULL DEFAULT 1,
+      last_active_by TEXT,
+      last_active_at TEXT,
+      last_inactive_by TEXT,
+      last_inactive_at TEXT
     );
 
     CREATE TABLE IF NOT EXISTS bills (
@@ -169,6 +174,11 @@ export function initSchema() {
     "ALTER TABLE online_orders ADD COLUMN served_at TEXT;",
     "ALTER TABLE demands ADD COLUMN from_location_id TEXT NOT NULL DEFAULT 'counter-a';",
     "ALTER TABLE demands ADD COLUMN supply_source_id TEXT NOT NULL DEFAULT 'warehouse';",
+    "ALTER TABLE menu_items ADD COLUMN is_active INTEGER NOT NULL DEFAULT 1;",
+    "ALTER TABLE menu_items ADD COLUMN last_active_by TEXT;",
+    "ALTER TABLE menu_items ADD COLUMN last_active_at TEXT;",
+    "ALTER TABLE menu_items ADD COLUMN last_inactive_by TEXT;",
+    "ALTER TABLE menu_items ADD COLUMN last_inactive_at TEXT;",
   ];
   for (const sql of migrations) {
     try {
@@ -223,6 +233,11 @@ export function seedIfEmpty(force = false) {
     "ALTER TABLE online_orders ADD COLUMN served_at TEXT;",
     "ALTER TABLE demands ADD COLUMN from_location_id TEXT NOT NULL DEFAULT 'counter-a';",
     "ALTER TABLE demands ADD COLUMN supply_source_id TEXT NOT NULL DEFAULT 'warehouse';",
+    "ALTER TABLE menu_items ADD COLUMN is_active INTEGER NOT NULL DEFAULT 1;",
+    "ALTER TABLE menu_items ADD COLUMN last_active_by TEXT;",
+    "ALTER TABLE menu_items ADD COLUMN last_active_at TEXT;",
+    "ALTER TABLE menu_items ADD COLUMN last_inactive_by TEXT;",
+    "ALTER TABLE menu_items ADD COLUMN last_inactive_at TEXT;",
   ];
   for (const sql of migrations) {
     try {

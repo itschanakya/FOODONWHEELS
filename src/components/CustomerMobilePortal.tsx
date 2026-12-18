@@ -216,7 +216,7 @@ export const CustomerMobilePortal: React.FC<CustomerMobilePortalProps> = ({
   }, [custName, custPhone, custEmail, custAddr, atCartOrTakeaway, geotagUrl, isRegistered]);
 
   const liveMenu = useMemo(
-    () => menuItems.filter((m) => m.status === 'Live'),
+    () => menuItems.filter((m) => m.status === 'Live' && m.isActive !== false),
     [menuItems]
   );
 

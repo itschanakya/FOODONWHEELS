@@ -37,7 +37,7 @@ type CategoryFilter =
   | 'All'
   | "Today's Special"
   | 'Offers'
-  | 'Out of Stock'
+  | 'Out of Stock & Inactive'
   | MenuItem['category'];
 type OrderType = 'Takeout' | 'Dine-In' | 'Delivery';
 
@@ -54,7 +54,7 @@ const CATEGORIES: { label: CategoryFilter; tint: string }[] = [
   { label: 'Biryani', tint: '#fef9c3' },
   { label: 'Beverages', tint: '#cffafe' },
   { label: 'Combos', tint: '#f1f5f9' },
-  { label: 'Out of Stock', tint: '#fee2e2' },
+  { label: 'Out of Stock & Inactive', tint: '#fee2e2' },
 ];
 
 export const BillingScreen: React.FC<BillingScreenProps> = ({ onShowToast }) => {
@@ -170,11 +170,12 @@ export const BillingScreen: React.FC<BillingScreenProps> = ({ onShowToast }) => 
       const searchOk = item.name.toLowerCase().includes(search.toLowerCase());
       if (!searchOk) return false;
 
+      const isInactive = item.isActive === false;
       const isOut = getMaxServings(item) <= 0;
-      if (selectedCategory === 'Out of Stock') {
-        return isOut;
+      if (selectedCategory === 'Out of Stock & Inactive') {
+        return isOut || isInactive;
       }
-      if (isOut) return false;
+      if (isOut || isInactive) return false;
 
       return (
         selectedCategory === 'All' ||
@@ -447,9 +448,13 @@ export const BillingScreen: React.FC<BillingScreenProps> = ({ onShowToast }) => 
       } else if (e.altKey && e.key >= '1' && e.key <= '9') {
         e.preventDefault();
         const idx = parseInt(e.key, 10) - 1;
-        const target = liveItems[idx];
+        const activeAvailable = liveItems.filter(
+          (m) => m.isActive !== false && getMaxServings(m) > 0
+        );
+        const target = activeAvailable[idx];
         if (target) {
-          addToCart(target.id);
+          const res = addToCart(target.id);
+          if (!res.ok && res.error) onShowToast(res.error);
         }
       }
     };
@@ -580,17 +585,33 @@ export const BillingScreen: React.FC<BillingScreenProps> = ({ onShowToast }) => 
             const maxServings = getMaxServings(item);
             const isLow = maxServings > 0 && maxServings <= 5;
             const isOut = maxServings <= 0;
+            const isInactive = item.isActive === false;
+            const isUnavailable = isOut || isInactive;
             const inCartQty = cart
               .filter((c) => c.menuItemId === item.id)
               .reduce((s, c) => s + c.qty, 0);
+
+            const stockLabel =
+              isInactive && isOut
+                ? 'Out of stock • Inactive'
+                : isInactive
+                  ? 'Inactive'
+                  : isOut
+                    ? 'Out of stock'
+                    : `In-Stock: ${maxServings}`;
 
             return (
               <button
                 key={item.id}
                 type="button"
-                className={`menu-tile ${isOut ? 'tile-warn' : ''} ${
+                className={`menu-tile ${isUnavailable ? 'tile-warn' : ''} ${
                   inCartQty > 0 ? 'tile-in-cart' : ''
                 }`}
+                title={
+                  isInactive && item.lastInactiveBy
+                    ? `Inactive • Last inactive by ${item.lastInactiveBy}`
+                    : undefined
+                }
                 onClick={() => {
                   const res = addToCart(item.id);
                   if (!res.ok && res.error) onShowToast(res.error);
@@ -633,8 +654,8 @@ export const BillingScreen: React.FC<BillingScreenProps> = ({ onShowToast }) => 
                   </div>
                   <div className="tile-bottom">
                     <span className="tile-price">{formatCurrency(item.price)}</span>
-                    <span className={`tile-stock ${isOut ? 'out' : isLow ? 'low' : 'ok'}`}>
-                      {isOut ? 'Out of stock' : `In-Stock: ${maxServings}`}
+                    <span className={`tile-stock ${isUnavailable ? 'out' : isLow ? 'low' : 'ok'}`}>
+                      {stockLabel}
                     </span>
                   </div>
                 </div>

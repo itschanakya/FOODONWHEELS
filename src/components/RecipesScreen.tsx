@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useMemo, useState } from 'react';
 import {
   Check,
   ChevronDown,
@@ -11,6 +11,29 @@ import { usePos } from '../store/PosContext';
 import type { Ingredient, MenuItem, RecipeLine, Unit } from '../types';
 import { formatCurrency } from '../utils/inventory';
 
+type RecipeCategoryFilter =
+  | 'All'
+  | "Today's Special"
+  | 'Offers'
+  | MenuItem['category'];
+
+type ActiveStatusFilter = 'all' | 'active' | 'inactive';
+
+const RECIPE_CATEGORIES: { label: RecipeCategoryFilter; tint: string }[] = [
+  { label: 'All', tint: '#e0f2fe' },
+  { label: "Today's Special", tint: '#fef3c7' },
+  { label: 'Offers', tint: '#ffe4e6' },
+  { label: 'Burgers', tint: '#ede9fe' },
+  { label: 'Fries & Sides', tint: '#dcfce7' },
+  { label: 'Wraps', tint: '#e0e7ff' },
+  { label: 'Paninis', tint: '#fce7f3' },
+  { label: 'Sandwiches', tint: '#f3e8ff' },
+  { label: 'Momos', tint: '#ffedd5' },
+  { label: 'Biryani', tint: '#fef9c3' },
+  { label: 'Beverages', tint: '#cffafe' },
+  { label: 'Combos', tint: '#f1f5f9' },
+];
+
 interface RecipesScreenProps {
   onShowToast: (msg: string) => void;
 }
@@ -22,10 +45,14 @@ export const RecipesScreen: React.FC<RecipesScreenProps> = ({ onShowToast }) => 
     ingredients,
     proposeOrAddMenuItem,
     approveMenuItem,
+    toggleMenuItemActive,
     updateMenuRecipe,
     addIngredient,
   } = usePos();
 
+  const [selectedCategory, setSelectedCategory] =
+    useState<RecipeCategoryFilter>('All');
+  const [statusFilter, setStatusFilter] = useState<ActiveStatusFilter>('all');
   const [expandedId, setExpandedId] = useState<string | null>(null);
   const [showAddModal, setShowAddModal] = useState(false);
   const [editingItem, setEditingItem] = useState<MenuItem | null>(null);
@@ -228,6 +255,33 @@ export const RecipesScreen: React.FC<RecipesScreenProps> = ({ onShowToast }) => 
     </div>
   );
 
+  const matchesCategory = (item: MenuItem, cat: RecipeCategoryFilter) =>
+    cat === 'All' ||
+    (cat === "Today's Special" && item.tag === "Today's Special") ||
+    (cat === 'Offers' && item.tag === 'Offer') ||
+    item.category === cat;
+
+  const categoryFilteredItems = useMemo(
+    () => menuItems.filter((item) => matchesCategory(item, selectedCategory)),
+    [menuItems, selectedCategory]
+  );
+
+  const activeCount = useMemo(
+    () => categoryFilteredItems.filter((item) => item.isActive !== false).length,
+    [categoryFilteredItems]
+  );
+  const inactiveCount = categoryFilteredItems.length - activeCount;
+
+  const displayedItems = useMemo(() => {
+    if (statusFilter === 'active') {
+      return categoryFilteredItems.filter((item) => item.isActive !== false);
+    }
+    if (statusFilter === 'inactive') {
+      return categoryFilteredItems.filter((item) => item.isActive === false);
+    }
+    return categoryFilteredItems;
+  }, [categoryFilteredItems, statusFilter]);
+
   return (
     <div className="page-container">
       <div className="page-header">
@@ -235,8 +289,9 @@ export const RecipesScreen: React.FC<RecipesScreenProps> = ({ onShowToast }) => 
           <h2>Menu Catalog &amp; Recipes (BOM)</h2>
           <p className="muted">
             Click any menu row to expand its Recipe (Qty Reqd per serving).
-            Only <strong>Manager / Admin</strong> can add or approve menu items.
-            Counter can add new raw ingredients and raise demands.
+            All consoles (<strong>Counter / Manager / Admin</strong>) can toggle
+            items Active or Inactive. Only <strong>Manager / Admin</strong> can
+            add or approve menu items.
           </p>
         </div>
         <div className="row-actions">
@@ -257,27 +312,131 @@ export const RecipesScreen: React.FC<RecipesScreenProps> = ({ onShowToast }) => 
         </div>
       </div>
 
-      {/* Tabular Menu Catalog */}
-      <div className="card table-card">
-        <table className="data-table">
-          <thead>
-            <tr>
-              <th style={{ width: 54 }}>Photo</th>
-              <th>Item Name</th>
-              <th>Category</th>
-              <th>Tag</th>
-              <th align="right">Sell Price</th>
-              <th align="right">BOM Cost</th>
-              <th align="right">Margin</th>
-              <th>GST / HSN</th>
-              <th>Status</th>
-              <th>Recipe</th>
-              <th align="right">Actions</th>
-            </tr>
-          </thead>
-          <tbody>
-            {menuItems.map((item) => {
+      {/* Summary Filter Cards (All / Active / Inactive) */}
+      <div className="recipes-summary-grid">
+        <button
+          type="button"
+          className={`recipes-summary-card filter-all ${
+            statusFilter === 'all' ? 'active' : ''
+          }`}
+          onClick={() => setStatusFilter('all')}
+        >
+          <div>
+            <div className="recipes-summary-label">
+              <span className="status-dot blue" />
+              All Items
+            </div>
+            <div className="muted" style={{ fontSize: 11, marginTop: 2 }}>
+              {selectedCategory === 'All' ? 'Full catalog' : selectedCategory}
+            </div>
+          </div>
+          <span className="recipes-summary-count">
+            {categoryFilteredItems.length}
+          </span>
+        </button>
+
+        <button
+          type="button"
+          className={`recipes-summary-card filter-active ${
+            statusFilter === 'active' ? 'active' : ''
+          }`}
+          onClick={() =>
+            setStatusFilter((prev) => (prev === 'active' ? 'all' : 'active'))
+          }
+        >
+          <div>
+            <div className="recipes-summary-label">
+              <span className="status-dot green" />
+              Active (In Billing)
+            </div>
+            <div className="muted" style={{ fontSize: 11, marginTop: 2 }}>
+              Click to filter active items
+            </div>
+          </div>
+          <span className="recipes-summary-count text-green">
+            {activeCount}
+          </span>
+        </button>
+
+        <button
+          type="button"
+          className={`recipes-summary-card filter-inactive ${
+            statusFilter === 'inactive' ? 'active' : ''
+          }`}
+          onClick={() =>
+            setStatusFilter((prev) =>
+              prev === 'inactive' ? 'all' : 'inactive'
+            )
+          }
+        >
+          <div>
+            <div className="recipes-summary-label">
+              <span className="status-dot red" />
+              Inactive (Hidden from Billing)
+            </div>
+            <div className="muted" style={{ fontSize: 11, marginTop: 2 }}>
+              Shown in Out of Stock &amp; Inactive
+            </div>
+          </div>
+          <span className="recipes-summary-count" style={{ color: '#dc2626' }}>
+            {inactiveCount}
+          </span>
+        </button>
+      </div>
+
+      {/* Left Category Sidebar + Right Menu Table */}
+      <div className="recipes-layout">
+        <aside className="recipes-cat-sidebar" aria-label="Recipe Categories">
+          {RECIPE_CATEGORIES.map((cat) => {
+            const count = menuItems.filter((item) =>
+              matchesCategory(item, cat.label)
+            ).length;
+            const isSelected = selectedCategory === cat.label;
+            return (
+              <button
+                key={cat.label}
+                type="button"
+                className={`recipes-cat-btn ${isSelected ? 'active' : ''}`}
+                style={{ backgroundColor: cat.tint }}
+                onClick={() => setSelectedCategory(cat.label)}
+              >
+                <span>{cat.label}</span>
+                <span className="recipes-cat-count">{count}</span>
+              </button>
+            );
+          })}
+        </aside>
+
+        {/* Tabular Menu Catalog */}
+        <div className="card table-card">
+          <table className="data-table">
+            <thead>
+              <tr>
+                <th style={{ width: 54 }}>Photo</th>
+                <th>Item Name</th>
+                <th>Category</th>
+                <th>Tag</th>
+                <th align="right">Sell Price</th>
+                <th align="right">BOM Cost</th>
+                <th align="right">Margin</th>
+                <th>GST / HSN</th>
+                <th>Approval</th>
+                <th>Active / Inactive</th>
+                <th>Recipe</th>
+                <th align="right">Actions</th>
+              </tr>
+            </thead>
+            <tbody>
+              {displayedItems.length === 0 ? (
+                <tr>
+                  <td colSpan={12} className="empty-state">
+                    No menu items match this category / status filter.
+                  </td>
+                </tr>
+              ) : (
+                displayedItems.map((item) => {
               const isExpanded = expandedId === item.id;
+              const isActive = item.isActive !== false;
               const bomCost = item.recipe.reduce((sum, line) => {
                 const ing = ingredients.find((i) => i.id === line.ingredientId);
                 return sum + (ing ? ing.costPerUnit * line.qty : 0);
@@ -352,6 +511,40 @@ export const RecipesScreen: React.FC<RecipesScreenProps> = ({ onShowToast }) => 
                         {item.status}
                       </span>
                     </td>
+                    <td onClick={(e) => e.stopPropagation()}>
+                      <button
+                        type="button"
+                        className={`active-toggle-btn ${
+                          isActive ? 'is-active' : 'is-inactive'
+                        }`}
+                        onClick={() => {
+                          toggleMenuItemActive(item.id);
+                          onShowToast(
+                            `${item.name} marked ${
+                              isActive ? 'Inactive' : 'Active'
+                            }`
+                          );
+                        }}
+                        title={`Click to mark ${
+                          isActive ? 'Inactive' : 'Active'
+                        }`}
+                      >
+                        <span
+                          className={`status-dot ${isActive ? 'green' : 'red'}`}
+                        />
+                        {isActive ? 'Active' : 'Inactive'}
+                      </button>
+                      {(item.lastActiveBy || item.lastInactiveBy) && (
+                        <div className="active-audit-meta">
+                          {item.lastActiveBy && (
+                            <div>Last Active by: {item.lastActiveBy}</div>
+                          )}
+                          {item.lastInactiveBy && (
+                            <div>Last Inactive by: {item.lastInactiveBy}</div>
+                          )}
+                        </div>
+                      )}
+                    </td>
                     <td>
                       <span className="recipe-expand-pill">
                         {isExpanded ? (
@@ -395,7 +588,7 @@ export const RecipesScreen: React.FC<RecipesScreenProps> = ({ onShowToast }) => 
 
                   {isExpanded && (
                     <tr className="recipe-expand-row">
-                      <td colSpan={11}>
+                      <td colSpan={12}>
                         <div className="expanded-bom-wrap">
                           <div className="expanded-bom-title">
                             Recipe BOM for 1 × {item.name}
@@ -443,10 +636,12 @@ export const RecipesScreen: React.FC<RecipesScreenProps> = ({ onShowToast }) => 
                     </tr>
                   )}
                 </React.Fragment>
-              );
-            })}
-          </tbody>
-        </table>
+                );
+              })
+              )}
+            </tbody>
+          </table>
+        </div>
       </div>
 
       {/* Add / Propose Modal */}
