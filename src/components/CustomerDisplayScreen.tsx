@@ -107,6 +107,9 @@ export const CustomerDisplayScreen: React.FC = () => {
     };
   });
   const [qrDataUrl, setQrDataUrl] = useState('');
+  const [isFullScreen, setIsFullScreen] = useState<boolean>(
+    () => localStorage.getItem('fow_customer_display_full') !== '0'
+  );
   const [onlineOrderQrUrl, setOnlineOrderQrUrl] = useState('');
   const [lanHost, setLanHost] = useState<string>('');
 
@@ -173,10 +176,6 @@ export const CustomerDisplayScreen: React.FC = () => {
       window.removeEventListener('storage', onStorage);
     };
   }, []);
-
-  const [isFullScreen, setIsFullScreen] = useState<boolean>(
-    () => localStorage.getItem('fow_customer_display_full') !== '0'
-  );
 
   const toggleDisplaySize = () => {
     setIsFullScreen((prev) => {
@@ -262,7 +261,7 @@ export const CustomerDisplayScreen: React.FC = () => {
             flexShrink: 0,
           }}
         >
-          <span style={{ fontSize: 12, fontWeight: 800, color: '#0f172a' }}>
+          <span style={{ fontSize: isFullScreen ? 18 : 12, fontWeight: 800, color: '#0f172a' }}>
             Order Summary ({payload.items.reduce((s, i) => s + i.qty, 0)} items)
           </span>
           {payload.orderType && (
@@ -270,9 +269,9 @@ export const CustomerDisplayScreen: React.FC = () => {
               style={{
                 background: '#dbeafe',
                 color: '#1d4ed8',
-                padding: '2px 8px',
+                padding: isFullScreen ? '4px 12px' : '2px 8px',
                 borderRadius: 999,
-                fontSize: 10,
+                fontSize: isFullScreen ? 13 : 10,
                 fontWeight: 700,
               }}
             >
@@ -303,22 +302,22 @@ export const CustomerDisplayScreen: React.FC = () => {
               alignItems: 'center',
               justifyContent: 'space-between',
               gap: 6,
-              padding: '5px 8px',
+              padding: isFullScreen ? '10px 14px' : '5px 8px',
               background: fillHeight ? '#ffffff' : '#f8fafc',
               border: '1px solid #e2e8f0',
-              borderRadius: 8,
+              borderRadius: isFullScreen ? 10 : 8,
               minWidth: 0,
             }}
           >
-            <div style={{ display: 'flex', alignItems: 'center', gap: 6, minWidth: 0 }}>
+            <div style={{ display: 'flex', alignItems: 'center', gap: isFullScreen ? 10 : 6, minWidth: 0 }}>
               {it.image ? (
                 <img
                   src={it.image}
                   alt={it.name}
                   style={{
-                    width: 28,
-                    height: 28,
-                    borderRadius: 7,
+                    width: isFullScreen ? 42 : 28,
+                    height: isFullScreen ? 42 : 28,
+                    borderRadius: isFullScreen ? 9 : 7,
                     objectFit: 'cover',
                     flexShrink: 0,
                     border: '1px solid rgba(255,255,255,0.9)',
@@ -328,9 +327,9 @@ export const CustomerDisplayScreen: React.FC = () => {
               ) : (
                 <div
                   style={{
-                    width: 26,
-                    height: 26,
-                    borderRadius: 6,
+                    width: isFullScreen ? 40 : 26,
+                    height: isFullScreen ? 40 : 26,
+                    borderRadius: 8,
                     background: '#e2e8f0',
                     display: 'grid',
                     placeItems: 'center',
@@ -338,7 +337,7 @@ export const CustomerDisplayScreen: React.FC = () => {
                     flexShrink: 0,
                   }}
                 >
-                  <Utensils size={12} />
+                  <Utensils size={isFullScreen ? 18 : 12} />
                 </div>
               )}
               <div style={{ textAlign: 'left', minWidth: 0 }}>
@@ -346,16 +345,16 @@ export const CustomerDisplayScreen: React.FC = () => {
                   style={{
                     display: 'flex',
                     alignItems: 'center',
-                    gap: 4,
+                    gap: 5,
                     fontWeight: 700,
-                    fontSize: 11.5,
+                    fontSize: isFullScreen ? 15.5 : 11.5,
                     color: '#0f172a',
                   }}
                 >
                   {typeof it.isVeg === 'boolean' && (
                     <span
                       className={`fssai-mark ${it.isVeg ? 'veg' : 'nonveg'}`}
-                      style={{ transform: 'scale(0.75)', marginTop: 0 }}
+                      style={{ transform: isFullScreen ? 'scale(0.9)' : 'scale(0.75)', marginTop: 0 }}
                     />
                   )}
                   <span
@@ -368,7 +367,7 @@ export const CustomerDisplayScreen: React.FC = () => {
                     {it.name}
                   </span>
                 </div>
-                <div style={{ fontSize: 10, color: '#64748b', lineHeight: 1.2 }}>
+                <div style={{ fontSize: isFullScreen ? 13 : 10, color: '#64748b', lineHeight: 1.25 }}>
                   Qty: <strong>{it.qty}</strong>
                   {typeof it.unitPrice === 'number'
                     ? ` × ${formatCurrency(it.unitPrice)}`
@@ -379,7 +378,7 @@ export const CustomerDisplayScreen: React.FC = () => {
             <div
               style={{
                 fontWeight: 800,
-                fontSize: 12,
+                fontSize: isFullScreen ? 16 : 12,
                 color: '#0f172a',
                 fontVariantNumeric: 'tabular-nums',
                 flexShrink: 0,
@@ -398,8 +397,8 @@ export const CustomerDisplayScreen: React.FC = () => {
           borderTop: '1px dashed #cbd5e1',
           display: 'flex',
           flexDirection: 'column',
-          gap: 2,
-          fontSize: 11,
+          gap: isFullScreen ? 4 : 2,
+          fontSize: isFullScreen ? 14.5 : 11,
           color: '#475569',
           flexShrink: 0,
         }}
@@ -427,14 +426,14 @@ export const CustomerDisplayScreen: React.FC = () => {
             display: 'flex',
             justifyContent: 'space-between',
             alignItems: 'baseline',
-            marginTop: 2,
-            paddingTop: 4,
+            marginTop: 4,
+            paddingTop: 6,
             borderTop: '1px solid #e2e8f0',
             color: '#0f172a',
           }}
         >
-          <span style={{ fontWeight: 800, fontSize: 12.5 }}>Total Payable</span>
-          <span style={{ fontSize: 18, fontWeight: 900, color: '#059669' }}>
+          <span style={{ fontWeight: 800, fontSize: isFullScreen ? 18 : 12.5 }}>Total Payable</span>
+          <span style={{ fontSize: isFullScreen ? 28 : 18, fontWeight: 900, color: '#059669' }}>
             {formatCurrency(payload.grandTotal)}
           </span>
         </div>
@@ -641,14 +640,21 @@ export const CustomerDisplayScreen: React.FC = () => {
                   <span>Scan &amp; Pay via UPI</span>
                 </div>
 
-                <div style={{ fontSize: 28, fontWeight: 900, color: '#059669', lineHeight: 1.05 }}>
+                <div
+                  style={{
+                    fontSize: isFullScreen ? 42 : 28,
+                    fontWeight: 900,
+                    color: '#059669',
+                    lineHeight: 1.05,
+                  }}
+                >
                   {formatCurrency(payload.grandTotal)}
                 </div>
 
                 {qrDataUrl && (
                   <div
                     style={{
-                      padding: 10,
+                      padding: isFullScreen ? 14 : 10,
                       background: '#ffffff',
                       borderRadius: 14,
                       border: '2px solid #10b981',
@@ -659,18 +665,18 @@ export const CustomerDisplayScreen: React.FC = () => {
                       src={qrDataUrl}
                       alt="UPI Payment QR Code"
                       style={{
-                        width: 'min(200px, 34vw)',
-                        height: 'min(200px, 34vw)',
+                        width: isFullScreen ? 'min(290px, 34vw)' : 'min(200px, 34vw)',
+                        height: isFullScreen ? 'min(290px, 34vw)' : 'min(200px, 34vw)',
                         display: 'block',
                       }}
                     />
                   </div>
                 )}
 
-                <div style={{ fontSize: 11, color: '#334155' }}>
+                <div style={{ fontSize: isFullScreen ? 14 : 11, color: '#334155' }}>
                   <strong>{payload.payeeName}</strong> • <code>{payload.upiId}</code>
                 </div>
-                <div style={{ fontSize: 10, color: '#64748b', fontWeight: 600 }}>
+                <div style={{ fontSize: isFullScreen ? 13 : 10, color: '#64748b', fontWeight: 600 }}>
                   GPay • PhonePe • Paytm • BHIM UPI
                 </div>
               </div>
@@ -1225,14 +1231,21 @@ export const CustomerDisplayScreen: React.FC = () => {
                   <span>Live UPI QR • Scan &amp; Pay</span>
                 </div>
 
-                <div style={{ fontSize: 28, fontWeight: 900, color: '#059669', lineHeight: 1.05 }}>
+                <div
+                  style={{
+                    fontSize: isFullScreen ? 42 : 28,
+                    fontWeight: 900,
+                    color: '#059669',
+                    lineHeight: 1.05,
+                  }}
+                >
                   {formatCurrency(payload.grandTotal)}
                 </div>
 
                 {qrDataUrl && (
                   <div
                     style={{
-                      padding: 10,
+                      padding: isFullScreen ? 14 : 10,
                       background: '#ffffff',
                       borderRadius: 14,
                       border: '2px solid #10b981',
@@ -1243,18 +1256,18 @@ export const CustomerDisplayScreen: React.FC = () => {
                       src={qrDataUrl}
                       alt="Live UPI Payment QR Code"
                       style={{
-                        width: 'min(200px, 34vw)',
-                        height: 'min(200px, 34vw)',
+                        width: isFullScreen ? 'min(290px, 34vw)' : 'min(200px, 34vw)',
+                        height: isFullScreen ? 'min(290px, 34vw)' : 'min(200px, 34vw)',
                         display: 'block',
                       }}
                     />
                   </div>
                 )}
 
-                <div style={{ fontSize: 11, color: '#334155' }}>
+                <div style={{ fontSize: isFullScreen ? 14 : 11, color: '#334155' }}>
                   <strong>{payload.payeeName}</strong> • <code>{payload.upiId}</code>
                 </div>
-                <div style={{ fontSize: 10, color: '#64748b', fontWeight: 600 }}>
+                <div style={{ fontSize: isFullScreen ? 13 : 10, color: '#64748b', fontWeight: 600 }}>
                   GPay • PhonePe • Paytm • BHIM UPI
                 </div>
               </div>
