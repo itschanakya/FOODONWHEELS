@@ -399,7 +399,8 @@ input[type='number'] {
 }
 
 .menu-tiles .tile-name {
-  font-size: 12px;
+  font-size: 13px;
+  font-weight: 700;
   line-height: 1.25;
 }
 
@@ -5894,7 +5895,6 @@ th,
 .zoho-cart-amt,
 .zoho-qty-stepper span,
 .qty-stepper span,
-.menu-tiles .tile-name,
 .menu-tiles .tile-price {
   font-weight: 500;
 }
