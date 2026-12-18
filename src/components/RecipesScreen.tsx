@@ -73,6 +73,7 @@ export const RecipesScreen: React.FC<RecipesScreenProps> = ({ onShowToast }) => 
   ]);
 
   // Edit Item & BOM state
+  const [editName, setEditName] = useState('');
   const [editPrice, setEditPrice] = useState('');
   const [editIsVeg, setEditIsVeg] = useState(true);
   const [editImage, setEditImage] = useState('');
@@ -102,6 +103,7 @@ export const RecipesScreen: React.FC<RecipesScreenProps> = ({ onShowToast }) => 
 
   const handleOpenEdit = (item: MenuItem) => {
     setEditingItem(item);
+    setEditName(item.name);
     setEditPrice(String(item.price));
     setEditIsVeg(item.isVeg);
     setEditImage(item.image || '');
@@ -140,6 +142,7 @@ export const RecipesScreen: React.FC<RecipesScreenProps> = ({ onShowToast }) => 
       editingItem.id,
       editRecipe.filter((r) => r.ingredientId && r.qty > 0),
       {
+        name: editName.trim() || editingItem.name,
         price: parseFloat(editPrice) || editingItem.price,
         isVeg: editIsVeg,
         image: editImage.trim() || undefined,
@@ -820,6 +823,15 @@ export const RecipesScreen: React.FC<RecipesScreenProps> = ({ onShowToast }) => 
               <h3>Edit Item &amp; Recipe — {editingItem.name}</h3>
             </div>
             <div className="stack-md">
+              <label className="field">
+                <span>Item Name</span>
+                <input
+                  className="input"
+                  value={editName}
+                  onChange={(e) => setEditName(e.target.value)}
+                  placeholder="Menu item name"
+                />
+              </label>
               <div className="grid-3">
                 <label className="field">
                   <span>Selling Price (₹)</span>

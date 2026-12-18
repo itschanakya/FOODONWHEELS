@@ -31,6 +31,8 @@ import type {
 import {
   buildSeedLedger,
   CART_SETTINGS,
+  INAUGURAL_ACTIVE_IDS,
+  INAUGURAL_ITEM_IMAGES,
   SEED_AUDIT,
   SEED_BATCHES,
   SEED_BILLS,
@@ -163,7 +165,7 @@ function loadInitialState(): PersistedState {
         const seedMatch = SEED_MENU_ITEMS.find((s) => s.id === m.id);
         return {
           ...m,
-          name: seedMatch?.name ?? m.name,
+          name: m.name || seedMatch?.name || m.id,
           isVeg: m.isVeg ?? seedMatch?.isVeg ?? true,
           image: m.image || seedMatch?.image,
           tag: m.tag ?? seedMatch?.tag,
@@ -174,6 +176,39 @@ function loadInitialState(): PersistedState {
       const existingIds = new Set(parsed.menuItems.map((m) => m.id));
       const newSeedItems = SEED_MENU_ITEMS.filter((s) => !existingIds.has(s.id));
       parsed.menuItems = [...parsed.menuItems, ...newSeedItems];
+      if (!localStorage.getItem('fow_inaugural_offer_v1')) {
+        const now = new Date().toISOString();
+        parsed.menuItems = parsed.menuItems.map((m) =>
+          INAUGURAL_ACTIVE_IDS.has(m.id)
+            ? {
+                ...m,
+                price: 150,
+                tag: 'Offer' as const,
+                offerText: 'Offer ₹150',
+                isActive: true,
+                lastActiveBy: 'Inaugural Launch Setup',
+                lastActiveAt: now,
+              }
+            : {
+                ...m,
+                isActive: false,
+                lastInactiveBy: 'Inaugural Launch Setup',
+                lastInactiveAt: now,
+              }
+        );
+        localStorage.setItem('fow_inaugural_offer_v1', now);
+      }
+      if (!localStorage.getItem('fow_inaugural_photos_v1')) {
+        parsed.menuItems = parsed.menuItems.map((m) =>
+          INAUGURAL_ITEM_IMAGES[m.id]
+            ? { ...m, image: INAUGURAL_ITEM_IMAGES[m.id] }
+            : m
+        );
+        localStorage.setItem('fow_inaugural_photos_v1', new Date().toISOString());
+      }
+      parsed.menuItems = parsed.menuItems.map((m) =>
+        m.offerText === 'Inaugural ₹150' ? { ...m, offerText: 'Offer ₹150' } : m
+      );
       parsed.demands = parsed.demands ?? SEED_DEMANDS;
       parsed.customers = parsed.customers ?? SEED_CUSTOMERS;
       parsed.onlineOrders = parsed.onlineOrders ?? SEED_ONLINE_ORDERS;
@@ -334,7 +369,7 @@ interface PosContextValue extends PersistedState {
   updateMenuRecipe: (
     menuItemId: string,
     recipe: MenuItem['recipe'],
-    updates?: Partial<Pick<MenuItem, 'price' | 'image' | 'isVeg' | 'tag' | 'offerText'>>
+    updates?: Partial<Pick<MenuItem, 'name' | 'price' | 'image' | 'isVeg' | 'tag' | 'offerText'>>
   ) => void;
   addIngredient: (ing: Omit<Ingredient, 'id'>) => Ingredient;
   createDemand: (
@@ -556,6 +591,11 @@ export const PosProvider: React.FC<{ children: React.ReactNode }> = ({ children 
             menuItems: (data.menuItems ?? prev.menuItems).map((m: MenuItem) => ({
               ...m,
               isActive: m.isActive ?? true,
+              offerText: m.offerText === 'Inaugural ₹150' ? 'Offer ₹150' : m.offerText,
+              image:
+                INAUGURAL_ITEM_IMAGES[m.id] && (!m.image || m.image.includes('unsplash.com'))
+                  ? INAUGURAL_ITEM_IMAGES[m.id]
+                  : m.image,
             })),
             bills: loadedBills,
             demands: data.demands ?? prev.demands,
@@ -1209,7 +1249,7 @@ export const PosProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const updateMenuRecipe = (
     menuItemId: string,
     recipe: MenuItem['recipe'],
-    updates?: Partial<Pick<MenuItem, 'price' | 'image' | 'isVeg' | 'tag' | 'offerText'>>
+    updates?: Partial<Pick<MenuItem, 'name' | 'price' | 'image' | 'isVeg' | 'tag' | 'offerText'>>
   ) => {
     setState((prev) => {
       const target = prev.menuItems.find((m) => m.id === menuItemId);

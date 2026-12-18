@@ -187,6 +187,54 @@ export function initSchema() {
       // already exists
     }
   }
+
+  // One-time inaugural launch setup: keep only the 6 Wrap & Biryani items active at ₹150 flat
+  const inauguralDone = db
+    .prepare("SELECT value_json FROM app_kv WHERE key = 'inaugural_offer_v1'")
+    .get();
+  if (!inauguralDone) {
+    const activeIds = [
+      'menu-hara-bhara-roll',
+      'menu-paneer-tikka-roll',
+      'menu-chicken-shawarma-wrap',
+      'menu-veg-biryani',
+      'menu-paneer-biryani',
+      'menu-chicken-biryani',
+    ];
+    const placeholders = activeIds.map(() => '?').join(',');
+    const now = new Date().toISOString();
+    db.prepare(
+      `UPDATE menu_items SET is_active = 1, price = 150, tag = 'Offer', offer_text = 'Offer ₹150', last_active_by = 'Inaugural Launch Setup', last_active_at = ? WHERE id IN (${placeholders})`
+    ).run(now, ...activeIds);
+    db.prepare(
+      `UPDATE menu_items SET is_active = 0, last_inactive_by = 'Inaugural Launch Setup', last_inactive_at = ? WHERE id NOT IN (${placeholders})`
+    ).run(now, ...activeIds);
+    db.prepare(
+      "INSERT OR REPLACE INTO app_kv (key, value_json) VALUES ('inaugural_offer_v1', ?)"
+    ).run(JSON.stringify({ appliedAt: now, activeIds }));
+  }
+
+  // Update the 6 inaugural items with distinct food photos
+  const inauguralPhotosDone = db
+    .prepare("SELECT value_json FROM app_kv WHERE key = 'inaugural_photos_v1'")
+    .get();
+  if (!inauguralPhotosDone) {
+    const imageMap = {
+      'menu-hara-bhara-roll': '/menu/veg-wrap.jpg',
+      'menu-paneer-tikka-roll': '/menu/paneer-wrap.jpg',
+      'menu-chicken-shawarma-wrap': '/menu/chicken-wrap.jpg',
+      'menu-veg-biryani': '/menu/veg-biryani.jpg',
+      'menu-paneer-biryani': '/menu/paneer-biryani.jpg',
+      'menu-chicken-biryani': '/menu/chicken-biryani.jpg',
+    };
+    const updImg = db.prepare('UPDATE menu_items SET image = ? WHERE id = ?');
+    for (const [id, img] of Object.entries(imageMap)) {
+      updImg.run(img, id);
+    }
+    db.prepare(
+      "INSERT OR REPLACE INTO app_kv (key, value_json) VALUES ('inaugural_photos_v1', ?)"
+    ).run(JSON.stringify({ appliedAt: new Date().toISOString() }));
+  }
 }
 
 function offsetDate(days) {

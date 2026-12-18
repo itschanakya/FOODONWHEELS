@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import QRCode from 'qrcode';
 import {
   Banknote,
@@ -86,7 +86,7 @@ function loadIdleMenuItems(): MenuItem[] {
   } catch {
     // ignore
   }
-  return SEED_MENU_ITEMS.filter((m) => m.status === 'Live');
+  return SEED_MENU_ITEMS.filter((m) => m.status === 'Live' && m.isActive !== false);
 }
 
 export const CustomerDisplayScreen: React.FC = () => {
@@ -216,7 +216,13 @@ export const CustomerDisplayScreen: React.FC = () => {
       .catch(() => setQrDataUrl(''));
   }, [payload]);
 
-  const idleMenu = useMemo(() => loadIdleMenuItems(), []);
+  const [idleMenu, setIdleMenu] = useState<MenuItem[]>(() => loadIdleMenuItems());
+
+  useEffect(() => {
+    const refreshIdleMenu = () => setIdleMenu(loadIdleMenuItems());
+    window.addEventListener('storage', refreshIdleMenu);
+    return () => window.removeEventListener('storage', refreshIdleMenu);
+  }, []);
 
   const hasCustomer = Boolean(
     (payload.customerName && payload.customerName.trim()) ||
@@ -1384,7 +1390,7 @@ export const CustomerDisplayScreen: React.FC = () => {
               {/* Left (Full Screen) / Top (Compact): Prominent Cart Online Order QR Card */}
               <div
                 style={{
-                  width: isFullScreen ? 'clamp(270px, 30vw, 360px)' : '100%',
+                  width: isFullScreen ? 'clamp(220px, 20vw, 280px)' : '100%',
                   background: 'linear-gradient(155deg, #eff6ff 0%, #ecfdf5 100%)',
                   border: '1px solid #bfdbfe',
                   borderRadius: 14,
@@ -1492,7 +1498,38 @@ export const CustomerDisplayScreen: React.FC = () => {
                 )}
               </div>
 
-              {/* Right (Full Screen) / Bottom (Compact): Larger Sliding Menu Cards */}
+              {/* Center: Inaugural Offer Poster (expands vertically to full height, never overflows width) */}
+              <div
+                style={{
+                  height: isFullScreen ? '100%' : 'auto',
+                  width: isFullScreen ? 'min(82vh, 38vw)' : '100%',
+                  maxWidth: isFullScreen ? '38vw' : 275,
+                  aspectRatio: isFullScreen ? undefined : '1 / 1',
+                  alignSelf: 'center',
+                  background: '#0f172a',
+                  border: '3px solid #f59e0b',
+                  borderRadius: 16,
+                  flexShrink: 0,
+                  boxShadow: '0 12px 28px rgba(15, 23, 42, 0.22)',
+                  overflow: 'hidden',
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                }}
+              >
+                <img
+                  src="/inaugural-offer.jpg"
+                  alt="Inaugural Offer — Wraps & Biryani at ₹150 Flat"
+                  style={{
+                    width: '100%',
+                    height: '100%',
+                    objectFit: 'contain',
+                    display: 'block',
+                  }}
+                />
+              </div>
+
+              {/* Right (Full Screen) / Bottom (Compact): Single-Row Menu Marquee */}
               {idleMenu.length > 0 && (
                 <div
                   style={{
@@ -1501,33 +1538,63 @@ export const CustomerDisplayScreen: React.FC = () => {
                     minHeight: 0,
                     display: 'flex',
                     flexDirection: 'column',
-                    justifyContent: 'space-evenly',
-                    gap: isFullScreen ? 12 : 8,
+                    justifyContent: 'center',
+                    gap: isFullScreen ? 14 : 6,
+                    overflow: 'hidden',
                   }}
                 >
-                  {[0, 1].map((rowIdx) => {
-                    const rowItems = idleMenu.filter((_, i) => i % 2 === rowIdx);
-                    const list = rowItems.length > 0 ? rowItems : idleMenu;
-                    const durations = ['52s', '62s'];
+                  <div
+                    style={{
+                      display: 'flex',
+                      alignItems: 'center',
+                      justifyContent: 'space-between',
+                      gap: 10,
+                      padding: isFullScreen ? '10px 16px' : '6px 10px',
+                      borderRadius: 12,
+                      background: 'linear-gradient(90deg, #991b1b 0%, #dc2626 55%, #d97706 100%)',
+                      color: '#ffffff',
+                      boxShadow: '0 6px 16px rgba(220, 38, 38, 0.24)',
+                      flexShrink: 0,
+                    }}
+                  >
+                    <span style={{ fontSize: isFullScreen ? 15 : 11.5, fontWeight: 900, letterSpacing: '0.02em' }}>
+                      INAUGURAL OFFER • WRAPS &amp; BIRYANI
+                    </span>
+                    <span
+                      style={{
+                        background: '#fef08a',
+                        color: '#7f1d1d',
+                        padding: isFullScreen ? '4px 12px' : '2px 8px',
+                        borderRadius: 999,
+                        fontSize: isFullScreen ? 14 : 11,
+                        fontWeight: 900,
+                      }}
+                    >
+                      FLAT ₹150
+                    </span>
+                  </div>
+
+                  {(() => {
+                    const repeated = idleMenu.length < 6 ? [...idleMenu, ...idleMenu] : idleMenu;
                     return (
-                      <div key={rowIdx} className="site-marquee-wrap" style={{ width: '100%', padding: '4px 0' }}>
+                      <div className="site-marquee-wrap" style={{ width: '100%', padding: '2px 0' }}>
                         <div
                           className="site-marquee-track menu"
-                          style={{ animationDuration: durations[rowIdx], gap: isFullScreen ? 16 : 12 }}
+                          style={{ animationDuration: '14s', gap: isFullScreen ? 14 : 10 }}
                         >
-                          {[...list, ...list].map((item, idx) => (
+                          {[...repeated, ...repeated].map((item, idx) => (
                             <div
-                              key={`cd-r${rowIdx}-${idx}-${item.id}`}
+                              key={`cd-r0-${idx}-${item.id}`}
                               className="site-dish-card cd-3d-card"
                               style={{
                                 cursor: 'default',
-                                flex: isFullScreen ? '0 0 220px' : '0 0 180px',
-                                borderRadius: 14,
+                                flex: isFullScreen ? '0 0 215px' : '0 0 175px',
+                                borderRadius: isFullScreen ? 14 : 12,
                               }}
                             >
                               <div
                                 className="tile-photo-wrap cd-3d-photo-wrap"
-                                style={{ height: isFullScreen ? 132 : 100 }}
+                                style={{ height: isFullScreen ? 135 : 92 }}
                               >
                                 {item.image && (
                                   <img src={item.image} alt={item.name} className="tile-photo" />
@@ -1554,17 +1621,14 @@ export const CustomerDisplayScreen: React.FC = () => {
                                 className="tile-body"
                                 style={{
                                   textAlign: 'left',
-                                  padding: isFullScreen ? '9px 11px' : '7px 9px',
-                                  gap: 4,
+                                  padding: isFullScreen ? '9px 11px' : '6px 8px',
+                                  gap: isFullScreen ? 4 : 3,
                                 }}
                               >
-                                <div className="tile-title-row" style={{ gap: 6, alignItems: 'center' }}>
+                                <div className="tile-title-row" style={{ gap: isFullScreen ? 6 : 5, alignItems: 'center' }}>
                                   <span
                                     className={`fssai-mark ${item.isVeg ? 'veg' : 'nonveg'}`}
-                                    style={{
-                                      transform: isFullScreen ? 'scale(0.9)' : 'scale(0.8)',
-                                      marginTop: 0,
-                                    }}
+                                    style={{ transform: isFullScreen ? 'scale(0.9)' : 'scale(0.8)', marginTop: 0 }}
                                   />
                                   <div
                                     className="tile-name"
@@ -1594,7 +1658,7 @@ export const CustomerDisplayScreen: React.FC = () => {
                         </div>
                       </div>
                     );
-                  })}
+                  })()}
                 </div>
               )}
             </div>

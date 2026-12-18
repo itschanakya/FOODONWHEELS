@@ -176,7 +176,18 @@ export const SEED_MODIFIERS: ModifierOption[] = [
   },
 ];
 
-export const SEED_MENU_ITEMS: MenuItem[] = [
+export const INAUGURAL_ITEM_IMAGES: Record<string, string> = {
+  'menu-hara-bhara-roll': '/menu/veg-wrap.jpg',
+  'menu-paneer-tikka-roll': '/menu/paneer-wrap.jpg',
+  'menu-chicken-shawarma-wrap': '/menu/chicken-wrap.jpg',
+  'menu-veg-biryani': '/menu/veg-biryani.jpg',
+  'menu-paneer-biryani': '/menu/paneer-biryani.jpg',
+  'menu-chicken-biryani': '/menu/chicken-biryani.jpg',
+};
+
+export const INAUGURAL_ACTIVE_IDS = new Set(Object.keys(INAUGURAL_ITEM_IMAGES));
+
+const RAW_SEED_MENU_ITEMS: MenuItem[] = [
   // ================= FRIES & SIDES =================
   {
     id: 'menu-french-fries',
@@ -1006,6 +1017,24 @@ export const SEED_MENU_ITEMS: MenuItem[] = [
     availableModifiers: ['mod-dip', 'mod-carry-bag'],
   },
 ];
+
+export const SEED_MENU_ITEMS: MenuItem[] = RAW_SEED_MENU_ITEMS.map((item) =>
+  INAUGURAL_ACTIVE_IDS.has(item.id)
+    ? {
+        ...item,
+        price: 150,
+        tag: 'Offer',
+        offerText: 'Offer ₹150',
+        image: INAUGURAL_ITEM_IMAGES[item.id] ?? item.image,
+        isActive: true,
+        lastActiveBy: 'Inaugural Launch Setup',
+      }
+    : {
+        ...item,
+        isActive: false,
+        lastInactiveBy: 'Inaugural Launch Setup',
+      }
+);
 
 // Generate initial stock batches for Counter A, Counter B, Main Store, and Frozen Warehouse
 export const SEED_BATCHES: StockBatch[] = SEED_INGREDIENTS.flatMap((ing, idx) => {
