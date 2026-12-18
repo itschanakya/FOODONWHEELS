@@ -794,23 +794,53 @@ export const CustomerDisplayScreen: React.FC = () => {
                   </div>
                 </div>
 
-                <div
-                  style={{
-                    padding: isFullScreen ? '22px 24px' : '10px 12px',
-                    background: 'linear-gradient(135deg, #10b981 0%, #059669 100%)',
-                    borderRadius: isFullScreen ? 18 : 11,
-                    border: '2px solid #6ee7b7',
-                    boxShadow: '0 12px 28px rgba(16, 185, 129, 0.35)',
-                    color: '#ffffff',
-                  }}
-                >
-                  <div style={{ fontSize: isFullScreen ? 16 : 10.5, color: '#d1fae5', fontWeight: 800, textTransform: 'uppercase', letterSpacing: '0.05em' }}>
-                    Change to Return
-                  </div>
-                  <div style={{ fontSize: isFullScreen ? 52 : 24, fontWeight: 900, color: '#ffffff', marginTop: 4, fontVariantNumeric: 'tabular-nums' }}>
-                    {formatCurrency(payload.changeDue ?? 0)}
-                  </div>
-                </div>
+                {(() => {
+                  const tendered = payload.cashTendered ?? 0;
+                  const payable = payload.grandTotal;
+                  const isBalanceDue = tendered < payable;
+                  const thirdAmount = isBalanceDue
+                    ? payable - tendered
+                    : payload.changeDue ?? Math.max(0, tendered - payable);
+                  return (
+                    <div
+                      style={{
+                        padding: isFullScreen ? '22px 24px' : '10px 12px',
+                        background: isBalanceDue
+                          ? 'linear-gradient(135deg, #f59e0b 0%, #d97706 100%)'
+                          : 'linear-gradient(135deg, #10b981 0%, #059669 100%)',
+                        borderRadius: isFullScreen ? 18 : 11,
+                        border: isBalanceDue ? '2px solid #fde68a' : '2px solid #6ee7b7',
+                        boxShadow: isBalanceDue
+                          ? '0 12px 28px rgba(245, 158, 11, 0.35)'
+                          : '0 12px 28px rgba(16, 185, 129, 0.35)',
+                        color: '#ffffff',
+                      }}
+                    >
+                      <div
+                        style={{
+                          fontSize: isFullScreen ? 16 : 10.5,
+                          color: isBalanceDue ? '#fef3c7' : '#d1fae5',
+                          fontWeight: 800,
+                          textTransform: 'uppercase',
+                          letterSpacing: '0.05em',
+                        }}
+                      >
+                        {isBalanceDue ? 'Balance Due' : 'Change to Return'}
+                      </div>
+                      <div
+                        style={{
+                          fontSize: isFullScreen ? 52 : 24,
+                          fontWeight: 900,
+                          color: '#ffffff',
+                          marginTop: 4,
+                          fontVariantNumeric: 'tabular-nums',
+                        }}
+                      >
+                        {formatCurrency(thirdAmount)}
+                      </div>
+                    </div>
+                  );
+                })()}
               </div>
 
               {payload.items.length > 0 && renderItemsList(false, true)}
