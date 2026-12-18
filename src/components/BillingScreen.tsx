@@ -3,6 +3,7 @@ import {
   AlertCircle,
   Check,
   Clock,
+  Eye,
   Info,
   Lock,
   Maximize2,
@@ -136,6 +137,7 @@ export const BillingScreen: React.FC<BillingScreenProps> = ({ onShowToast }) => 
   const [secondScreenFull, setSecondScreenFull] = useState<boolean>(
     () => localStorage.getItem('fow_customer_display_full') !== '0'
   );
+  const [showSecondScreenPreview, setShowSecondScreenPreview] = useState(false);
 
   const setSecondScreenSize = (full: boolean) => {
     setSecondScreenFull(full);
@@ -559,6 +561,15 @@ export const BillingScreen: React.FC<BillingScreenProps> = ({ onShowToast }) => 
               Full Screen
             </button>
           </div>
+          <button
+            type="button"
+            className={`btn btn-sm ${showSecondScreenPreview ? 'btn-primary' : 'btn-secondary'}`}
+            onClick={() => setShowSecondScreenPreview((v) => !v)}
+            title="Live Preview of what is shown on 2nd Screen"
+            aria-label="Preview 2nd Screen"
+          >
+            <Eye size={14} />
+          </button>
         </div>
 
         <div
@@ -1580,6 +1591,76 @@ export const BillingScreen: React.FC<BillingScreenProps> = ({ onShowToast }) => 
                 ))}
               </div>
             )}
+          </div>
+        </div>
+      )}
+
+      {/* Live 2nd Screen Preview Modal */}
+      {showSecondScreenPreview && (
+        <div
+          className="modal-backdrop"
+          onClick={() => setShowSecondScreenPreview(false)}
+        >
+          <div
+            className="modal-card"
+            onClick={(e) => e.stopPropagation()}
+            style={{
+              width: 'min(94vw, 960px)',
+              maxWidth: '94vw',
+              padding: 14,
+              display: 'flex',
+              flexDirection: 'column',
+              gap: 10,
+            }}
+          >
+            <div className="modal-header" style={{ marginBottom: 0 }}>
+              <div className="row-actions" style={{ gap: 8 }}>
+                <Eye size={16} />
+                <h3 style={{ margin: 0 }}>2nd Screen Live Preview</h3>
+              </div>
+              <div className="row-actions" style={{ gap: 8 }}>
+                <div className="period-tabs">
+                  <button
+                    type="button"
+                    className={`period-tab ${!secondScreenFull ? 'active' : ''}`}
+                    onClick={() => setSecondScreenSize(false)}
+                  >
+                    Compact
+                  </button>
+                  <button
+                    type="button"
+                    className={`period-tab ${secondScreenFull ? 'active' : ''}`}
+                    onClick={() => setSecondScreenSize(true)}
+                  >
+                    Full Screen
+                  </button>
+                </div>
+                <button
+                  type="button"
+                  className="icon-btn"
+                  onClick={() => setShowSecondScreenPreview(false)}
+                  aria-label="Close preview"
+                >
+                  ✕
+                </button>
+              </div>
+            </div>
+            <div
+              style={{
+                width: '100%',
+                aspectRatio: '16 / 9',
+                borderRadius: 10,
+                overflow: 'hidden',
+                border: '1px solid var(--border)',
+                background: '#0f172a',
+              }}
+            >
+              <iframe
+                title="2nd Screen Live Preview"
+                src={`${window.location.origin}/?customer-display=1&cart=${encodeURIComponent(activeCounterId)}`}
+                style={{ width: '100%', height: '100%', border: 'none' }}
+              />
+            </div>
           </div>
         </div>
       )}

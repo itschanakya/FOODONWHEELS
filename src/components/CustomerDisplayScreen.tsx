@@ -1295,26 +1295,55 @@ export const CustomerDisplayScreen: React.FC = () => {
               {renderItemsList(false, true)}
             </div>
           ) : (
-            <div style={{ width: '100%', flex: 1, minHeight: 0, display: 'flex', flexDirection: 'column', justifyContent: 'space-between', gap: 10 }}>
-              {/* Dedicated Cart Online Order QR Card */}
+            <div
+              style={{
+                width: '100%',
+                flex: 1,
+                minHeight: 0,
+                display: 'flex',
+                flexDirection: isFullScreen ? 'row' : 'column',
+                alignItems: 'stretch',
+                gap: isFullScreen ? 14 : 10,
+              }}
+            >
+              {/* Left (Full Screen) / Top (Compact): Prominent Cart Online Order QR Card */}
               <div
                 style={{
-                  width: '100%',
-                  background: 'linear-gradient(135deg, #eff6ff 0%, #ecfdf5 100%)',
+                  width: isFullScreen ? 'clamp(270px, 30vw, 360px)' : '100%',
+                  background: 'linear-gradient(155deg, #eff6ff 0%, #ecfdf5 100%)',
                   border: '1px solid #bfdbfe',
                   borderRadius: 14,
-                  padding: '10px 14px',
+                  padding: isFullScreen ? '18px 16px' : '10px 14px',
                   display: 'flex',
+                  flexDirection: isFullScreen ? 'column' : 'row',
                   alignItems: 'center',
-                  justifyContent: 'space-between',
-                  gap: 14,
+                  justifyContent: isFullScreen ? 'center' : 'space-between',
+                  textAlign: isFullScreen ? 'center' : 'left',
+                  gap: isFullScreen ? 14 : 14,
                   boxSizing: 'border-box',
                   flexShrink: 0,
                   boxShadow: '0 8px 20px rgba(15, 23, 42, 0.08)',
                 }}
               >
-                <div style={{ textAlign: 'left', display: 'flex', flexDirection: 'column', gap: 5, minWidth: 0 }}>
-                  <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
+                <div
+                  style={{
+                    textAlign: isFullScreen ? 'center' : 'left',
+                    display: 'flex',
+                    flexDirection: 'column',
+                    alignItems: isFullScreen ? 'center' : 'flex-start',
+                    gap: isFullScreen ? 8 : 5,
+                    minWidth: 0,
+                  }}
+                >
+                  <div
+                    style={{
+                      display: 'flex',
+                      alignItems: 'center',
+                      justifyContent: isFullScreen ? 'center' : 'flex-start',
+                      gap: 6,
+                      flexWrap: 'wrap',
+                    }}
+                  >
                     <span
                       style={{
                         display: 'inline-flex',
@@ -1322,67 +1351,83 @@ export const CustomerDisplayScreen: React.FC = () => {
                         gap: 4,
                         background: '#2563eb',
                         color: '#ffffff',
-                        padding: '2px 8px',
+                        padding: isFullScreen ? '4px 11px' : '2px 8px',
                         borderRadius: 999,
-                        fontSize: 10,
+                        fontSize: isFullScreen ? 11.5 : 10,
                         fontWeight: 800,
                       }}
                     >
-                      <QrCode size={11} /> SCAN TO ORDER ONLINE
+                      <QrCode size={isFullScreen ? 13 : 11} /> SCAN TO ORDER ONLINE
                     </span>
                     <span
                       style={{
                         background: '#ffffff',
                         color: '#0f172a',
                         border: '1px solid #cbd5e1',
-                        padding: '2px 8px',
+                        padding: isFullScreen ? '4px 10px' : '2px 8px',
                         borderRadius: 999,
-                        fontSize: 10,
+                        fontSize: isFullScreen ? 11.5 : 10,
                         fontWeight: 700,
                       }}
                     >
                       {effectiveCounterLabel}
                     </span>
                   </div>
-                  <div style={{ fontSize: 15, fontWeight: 900, color: '#0f172a', lineHeight: 1.2 }}>
-                    <ShoppingBag size={14} style={{ verticalAlign: '-2px', marginRight: 5, color: '#2563eb' }} />
+                  <div
+                    style={{
+                      fontSize: isFullScreen ? 20 : 15,
+                      fontWeight: 900,
+                      color: '#0f172a',
+                      lineHeight: 1.2,
+                    }}
+                  >
+                    <ShoppingBag
+                      size={isFullScreen ? 18 : 14}
+                      style={{ verticalAlign: '-2px', marginRight: 6, color: '#2563eb' }}
+                    />
                     Welcome to {payload.storeName || 'Food on Wheels'}!
                   </div>
-                  <div style={{ fontSize: 11, color: '#475569', lineHeight: 1.35 }}>
-                    Scan this QR on your phone to order directly from <strong>{effectiveCounterLabel.split(' (')[0]}</strong> — skip the queue!
+                  <div style={{ fontSize: isFullScreen ? 13 : 11, color: '#475569', lineHeight: 1.35 }}>
+                    Scan this QR on your phone to order directly from{' '}
+                    <strong>{effectiveCounterLabel.split(' (')[0]}</strong> — skip the queue!
                   </div>
                 </div>
 
                 {onlineOrderQrUrl && (
                   <div
                     style={{
-                      padding: 6,
+                      padding: isFullScreen ? 12 : 6,
                       background: '#ffffff',
-                      borderRadius: 12,
+                      borderRadius: 14,
                       border: '2px solid #2563eb',
-                      boxShadow: '0 6px 16px rgba(37, 99, 235, 0.16)',
+                      boxShadow: '0 8px 20px rgba(37, 99, 235, 0.16)',
                       flexShrink: 0,
                     }}
                   >
                     <img
                       src={onlineOrderQrUrl}
                       alt={`Order Online QR for ${effectiveCounterLabel}`}
-                      style={{ width: 96, height: 96, display: 'block' }}
+                      style={{
+                        width: isFullScreen ? 'min(240px, 24vw)' : 104,
+                        height: isFullScreen ? 'min(240px, 24vw)' : 104,
+                        display: 'block',
+                      }}
                     />
                   </div>
                 )}
               </div>
 
+              {/* Right (Full Screen) / Bottom (Compact): Larger Sliding Menu Cards */}
               {idleMenu.length > 0 && (
                 <div
                   style={{
-                    width: '100%',
                     flex: 1,
+                    minWidth: 0,
                     minHeight: 0,
                     display: 'flex',
                     flexDirection: 'column',
                     justifyContent: 'space-evenly',
-                    gap: 8,
+                    gap: isFullScreen ? 12 : 8,
                   }}
                 >
                   {[0, 1].map((rowIdx) => {
@@ -1393,15 +1438,22 @@ export const CustomerDisplayScreen: React.FC = () => {
                       <div key={rowIdx} className="site-marquee-wrap" style={{ width: '100%', padding: '4px 0' }}>
                         <div
                           className="site-marquee-track menu"
-                          style={{ animationDuration: durations[rowIdx], gap: 12 }}
+                          style={{ animationDuration: durations[rowIdx], gap: isFullScreen ? 16 : 12 }}
                         >
                           {[...list, ...list].map((item, idx) => (
                             <div
                               key={`cd-r${rowIdx}-${idx}-${item.id}`}
                               className="site-dish-card cd-3d-card"
-                              style={{ cursor: 'default', flex: '0 0 162px', borderRadius: 12 }}
+                              style={{
+                                cursor: 'default',
+                                flex: isFullScreen ? '0 0 220px' : '0 0 180px',
+                                borderRadius: 14,
+                              }}
                             >
-                              <div className="tile-photo-wrap cd-3d-photo-wrap" style={{ height: 92 }}>
+                              <div
+                                className="tile-photo-wrap cd-3d-photo-wrap"
+                                style={{ height: isFullScreen ? 132 : 100 }}
+                              >
                                 {item.image && (
                                   <img src={item.image} alt={item.name} className="tile-photo" />
                                 )}
@@ -1410,7 +1462,12 @@ export const CustomerDisplayScreen: React.FC = () => {
                                     className={`tile-promo-tag ${
                                       item.tag === "Today's Special" ? 'special' : 'offer'
                                     }`}
-                                    style={{ fontSize: 8, padding: '2px 0', top: 10, right: -34 }}
+                                    style={{
+                                      fontSize: isFullScreen ? 9.5 : 8,
+                                      padding: '2px 0',
+                                      top: 10,
+                                      right: -34,
+                                    }}
                                   >
                                     {item.tag === "Today's Special"
                                       ? 'Special'
@@ -1418,17 +1475,28 @@ export const CustomerDisplayScreen: React.FC = () => {
                                   </span>
                                 )}
                               </div>
-                              <div className="tile-body" style={{ textAlign: 'left', padding: '7px 9px', gap: 3 }}>
-                                <div className="tile-title-row" style={{ gap: 5, alignItems: 'center' }}>
+                              <div
+                                className="tile-body"
+                                style={{
+                                  textAlign: 'left',
+                                  padding: isFullScreen ? '9px 11px' : '7px 9px',
+                                  gap: 4,
+                                }}
+                              >
+                                <div className="tile-title-row" style={{ gap: 6, alignItems: 'center' }}>
                                   <span
                                     className={`fssai-mark ${item.isVeg ? 'veg' : 'nonveg'}`}
-                                    style={{ transform: 'scale(0.8)', marginTop: 0 }}
+                                    style={{
+                                      transform: isFullScreen ? 'scale(0.9)' : 'scale(0.8)',
+                                      marginTop: 0,
+                                    }}
                                   />
                                   <div
                                     className="tile-name"
                                     style={{
-                                      fontSize: 11.5,
-                                      lineHeight: 1.2,
+                                      fontSize: isFullScreen ? 14 : 12,
+                                      fontWeight: 700,
+                                      lineHeight: 1.25,
                                       overflow: 'hidden',
                                       textOverflow: 'ellipsis',
                                       whiteSpace: 'nowrap',
@@ -1438,7 +1506,10 @@ export const CustomerDisplayScreen: React.FC = () => {
                                   </div>
                                 </div>
                                 <div className="tile-bottom">
-                                  <span className="tile-price" style={{ fontSize: 12.5 }}>
+                                  <span
+                                    className="tile-price"
+                                    style={{ fontSize: isFullScreen ? 15 : 13, fontWeight: 800 }}
+                                  >
                                     {formatCurrency(item.price)}
                                   </span>
                                 </div>
