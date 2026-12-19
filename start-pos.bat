@@ -26,20 +26,21 @@ set "POS_PORT=4177"
 set "URL=http://localhost:%POS_PORT%"
 
 netstat -ano | findstr ":%POS_PORT% " | findstr "LISTENING" >nul 2>&1
-if errorlevel 1 (
-  echo Starting Food on Wheels POS server on %URL% ...
-  start "Food on Wheels POS Server" cmd /k "node server/index.mjs"
-  set /a TRIES=0
-  :WAIT_SERVER
-  set /a TRIES+=1
-  netstat -ano | findstr ":%POS_PORT% " | findstr "LISTENING" >nul 2>&1
-  if errorlevel 1 (
-    if %TRIES% LSS 15 (
-      timeout /t 1 /nobreak >nul
-      goto WAIT_SERVER
-    )
-  )
+if not errorlevel 1 goto OPEN_BROWSER
+
+echo Starting Food on Wheels POS server on %URL% ...
+start "Food on Wheels POS Server" cmd /k "node server/index.mjs"
+set /a TRIES=0
+
+:WAIT_SERVER
+set /a TRIES+=1
+netstat -ano | findstr ":%POS_PORT% " | findstr "LISTENING" >nul 2>&1
+if not errorlevel 1 goto OPEN_BROWSER
+if %TRIES% LSS 15 (
+  timeout /t 1 /nobreak >nul
+  goto WAIT_SERVER
 )
 
+:OPEN_BROWSER
 start "" "%URL%"
 exit /b 0
