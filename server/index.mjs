@@ -7,7 +7,7 @@ import cors from 'cors';
 import { db, DB_PATH, initSchema, seedIfEmpty, migrateStaffUsers, purgeWarehouseData, sanitizeIncomingState, getAuthMeta, setAuthMeta } from './db.mjs';
 import { isCloudConfigured, pullCloudState, pushCloudState } from './cloudSync.mjs';
 import {
-  initAuthSecret, requireAuth, signToken, verifyToken, tokenFromRequest,
+  initAuthSecret, setRuntimeAuthSecret, requireAuth, signToken, verifyToken, tokenFromRequest,
   hashPin, verifyPin, validateNewPin, checkLock, recordFailure, recordSuccess, hitRateLimit,
 } from './auth.mjs';
 
@@ -391,6 +391,7 @@ app.post('/api/change-pin', requireAuth(), (req, res) => {
     row.user_id
   );
   audit('PIN Changed', `${row.user_id} changed their PIN`, row.role);
+  scheduleCloudPush();
   res.json({ ok: true });
 });
 
@@ -696,27 +697,96 @@ function writeStateToSqlite(s) {
 
 let lastCloudSyncAt = '';
 let cloudSyncInFlight = false;
+let cloudPushTimer = null;
+let cloudLocalDirty = false;
+
+/** Full payload for server-to-server TiDB sync (includes hashed staff_users & session_secret, never exposed to /api/state). */
+function readCloudPayload() {
+  return {
+    ...readFullState(),
+    _staffAuth: db.prepare('SELECT user_id, password, role, display_name, counter_id, weak_pin, must_change, profile_json FROM staff_users').all(),
+    _sessionSecret: getAuthMeta('session_secret') || undefined,
+  };
+}
+
+function applyCloudAuth(remoteState) {
+  if (Array.isArray(remoteState?._staffAuth) && remoteState._staffAuth.length > 0) {
+    db.exec('BEGIN');
+    try {
+      db.prepare('DELETE FROM staff_users').run();
+      const ins = db.prepare(
+        'INSERT INTO staff_users (user_id, password, role, display_name, counter_id, weak_pin, must_change, profile_json) VALUES (?, ?, ?, ?, ?, ?, ?, ?)'
+      );
+      for (const u of remoteState._staffAuth) {
+        if (!u?.user_id || !u?.password || !u?.role) continue;
+        ins.run(
+          u.user_id,
+          u.password,
+          u.role,
+          u.display_name || u.user_id,
+          u.counter_id || null,
+          u.weak_pin ? 1 : 0,
+          u.must_change ? 1 : 0,
+          u.profile_json || null
+        );
+      }
+      db.exec('COMMIT');
+    } catch (err) {
+      db.exec('ROLLBACK');
+      throw err;
+    }
+  }
+  if (remoteState?._sessionSecret && !process.env.SESSION_SECRET) {
+    setAuthMeta('session_secret', remoteState._sessionSecret);
+    setRuntimeAuthSecret(remoteState._sessionSecret);
+  }
+}
 
 function scheduleCloudPush() {
   if (!isCloudConfigured()) return;
-  const ts = new Date().toISOString();
-  lastCloudSyncAt = ts;
-  pushCloudState(readFullState(), ts).catch((err) => {
-    console.error('[CloudSync] push failed:', err?.message || err);
-  });
+  cloudLocalDirty = true;
+  if (cloudPushTimer) clearTimeout(cloudPushTimer);
+  cloudPushTimer = setTimeout(async () => {
+    cloudPushTimer = null;
+    if (cloudSyncInFlight) {
+      scheduleCloudPush();
+      return;
+    }
+    cloudSyncInFlight = true;
+    try {
+      const ts = new Date().toISOString();
+      await pushCloudState(readCloudPayload(), ts);
+      lastCloudSyncAt = ts;
+      cloudLocalDirty = false;
+    } catch (err) {
+      console.error('[CloudSync] push failed:', err?.message || err);
+    } finally {
+      cloudSyncInFlight = false;
+    }
+  }, 250);
 }
 
 async function pullFromCloudOnce() {
   if (!isCloudConfigured() || cloudSyncInFlight) return;
   cloudSyncInFlight = true;
   try {
+    if (cloudLocalDirty) {
+      const ts = new Date().toISOString();
+      await pushCloudState(readCloudPayload(), ts);
+      lastCloudSyncAt = ts;
+      cloudLocalDirty = false;
+      return;
+    }
     const remote = await pullCloudState();
     if (!remote) {
-      await pushCloudState(readFullState(), new Date().toISOString());
+      const ts = new Date().toISOString();
+      await pushCloudState(readCloudPayload(), ts);
+      lastCloudSyncAt = ts;
       return;
     }
     if (remote.updatedAt && remote.updatedAt > lastCloudSyncAt && remote.state?.ingredients) {
       writeStateToSqlite(remote.state);
+      applyCloudAuth(remote.state);
       lastCloudSyncAt = remote.updatedAt;
     }
   } catch (err) {

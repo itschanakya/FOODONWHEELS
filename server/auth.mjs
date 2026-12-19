@@ -51,6 +51,12 @@ export function initAuthSecret(getStored, setStored) {
   }
 }
 
+export function setRuntimeAuthSecret(nextSecret) {
+  if (!process.env.SESSION_SECRET && nextSecret) {
+    secret = nextSecret;
+  }
+}
+
 const b64 = (buf) => Buffer.from(buf).toString('base64url');
 
 export function signToken(payload, ttlMs = TOKEN_TTL_MS) {
