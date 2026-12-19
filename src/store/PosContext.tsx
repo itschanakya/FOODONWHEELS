@@ -538,17 +538,27 @@ export const PosProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     return null;
   }, [state.role, state.activeCounterId, loggedInStaffUser]);
 
-  // Hydrate from SQLite backend on mount & poll every 5s for multi-device sync
+  // Hydrate from SQLite backend on mount & poll with ETag (304 Not Modified) when visible
   useEffect(() => {
     let active = true;
+    let lastEtag = '';
     const pullState = async () => {
+      if (typeof document !== 'undefined' && document.hidden) return;
       if (isSyncing.current || Date.now() - lastLocalMutationAt.current < 4000) {
         return;
       }
       const pullStartedAt = Date.now();
       try {
-        const res = await apiFetch('/api/state');
+        const headers: Record<string, string> = {};
+        if (lastEtag) headers['If-None-Match'] = lastEtag;
+        const res = await apiFetch('/api/state', { headers });
+        if (res.status === 304) {
+          if (active) setDbConnected(true);
+          return;
+        }
         if (!res.ok) return;
+        const nextEtag = res.headers.get('etag');
+        if (nextEtag) lastEtag = nextEtag;
         const data = await res.json();
         if (!active) return;
         // Abort if a local mutation or sync started while /api/state was in flight
@@ -647,10 +657,20 @@ export const PosProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     };
 
     pullState();
-    const timer = setInterval(pullState, 5000);
+    const isPortal =
+      typeof window !== 'undefined' &&
+      new URLSearchParams(window.location.search).get('portal') === '1';
+    // Only poll periodically when signed in (or on the customer portal); login screen fetches once.
+    const shouldPoll = Boolean(getAuthToken()) || isPortal;
+    const timer = shouldPoll ? setInterval(pullState, 10000) : null;
+    const onVis = () => {
+      if (shouldPoll && !document.hidden) pullState();
+    };
+    document.addEventListener('visibilitychange', onVis);
     return () => {
       active = false;
-      clearInterval(timer);
+      if (timer) clearInterval(timer);
+      document.removeEventListener('visibilitychange', onVis);
     };
   }, [authVersion]);
 

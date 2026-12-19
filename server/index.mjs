@@ -1,6 +1,7 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import zlib from 'node:zlib';
 import { fileURLToPath } from 'node:url';
 import express from 'express';
 import cors from 'cors';
@@ -293,10 +294,35 @@ app.get('/api/network-info', (_req, res) => {
 });
 
 // Full state for signed-in staff; public subset (menu, locations, basic settings) for everyone else.
+let stateVersion = Date.now();
+function bumpStateVersion() {
+  stateVersion += 1;
+}
+
+function sendJsonCompressed(req, res, data) {
+  const json = JSON.stringify(data);
+  const ae = String(req.headers['accept-encoding'] || '');
+  if (json.length > 1024 && /\bgzip\b/i.test(ae)) {
+    const gz = zlib.gzipSync(json);
+    res.setHeader('Content-Encoding', 'gzip');
+    res.setHeader('Vary', 'Accept-Encoding');
+    res.setHeader('Content-Type', 'application/json; charset=utf-8');
+    return res.send(gz);
+  }
+  res.setHeader('Content-Type', 'application/json; charset=utf-8');
+  return res.send(json);
+}
+
 app.get('/api/state', (req, res) => {
   const payload = verifyToken(tokenFromRequest(req));
-  if (!payload) return res.json(readPublicState());
-  res.json(readFullState());
+  const etag = `${payload ? 's' : 'p'}-${stateVersion}`;
+  res.setHeader('ETag', etag);
+  res.setHeader('Cache-Control', 'no-cache');
+  if (req.headers['if-none-match'] === etag) {
+    return res.status(304).end();
+  }
+  if (!payload) return sendJsonCompressed(req, res, readPublicState());
+  return sendJsonCompressed(req, res, readFullState());
 });
 
 function staffRowToSession(row) {
@@ -391,6 +417,7 @@ app.post('/api/change-pin', requireAuth(), (req, res) => {
     row.user_id
   );
   audit('PIN Changed', `${row.user_id} changed their PIN`, row.role);
+  bumpStateVersion();
   scheduleCloudPush();
   res.json({ ok: true });
 });
@@ -471,6 +498,7 @@ app.put('/api/staff', requireAuth(['Admin', 'Manager']), (req, res) => {
     return res.status(500).json({ error: String(err) });
   }
   audit('Staff Users Updated', `${req.auth.userId} updated ${planned.length} staff account(s)`, req.auth.role);
+  bumpStateVersion();
   scheduleCloudPush();
   res.json({ ok: true, users: readStaffPublic() });
 });
@@ -565,7 +593,8 @@ app.post('/api/online-orders', (req, res) => {
       'New',
       null
     );
-    scheduleCloudPush();
+    bumpStateVersion();
+  scheduleCloudPush();
     return res.json({ ok: true, totalAmount: serverTotal });
   }
 
@@ -576,6 +605,7 @@ app.post('/api/online-orders', (req, res) => {
     o.customerEmail || null, o.deliveryAddress, o.geotagUrl || null,
     JSON.stringify(o.items), o.totalAmount, o.paidSignal, o.status, o.billNo || null
   );
+  bumpStateVersion();
   scheduleCloudPush();
   res.json({ ok: true });
 });
@@ -597,6 +627,7 @@ app.patch('/api/online-orders/:id', requireAuth(), (req, res) => {
   if (paidSignal !== undefined) {
     db.prepare('UPDATE online_orders SET paid_signal = ? WHERE id = ?').run(paidSignal, id);
   }
+  bumpStateVersion();
   scheduleCloudPush();
   res.json({ ok: true });
 });
@@ -627,7 +658,8 @@ app.post('/api/customers', (req, res) => {
       new Date().toISOString(),
       existing ? existing.in_broadcast_group : 0
     );
-    scheduleCloudPush();
+    bumpStateVersion();
+  scheduleCloudPush();
     return res.json({ ok: true });
   }
   db.prepare(
@@ -637,6 +669,7 @@ app.post('/api/customers', (req, res) => {
     c.points ?? 0, c.visitCount ?? 0, c.totalSpent ?? 0,
     c.lastVisitAt || new Date().toISOString(), c.inBroadcastGroup ? 1 : 0
   );
+  bumpStateVersion();
   scheduleCloudPush();
   res.json({ ok: true });
 });
@@ -749,7 +782,8 @@ function scheduleCloudPush() {
   cloudPushTimer = setTimeout(async () => {
     cloudPushTimer = null;
     if (cloudSyncInFlight) {
-      scheduleCloudPush();
+      bumpStateVersion();
+  scheduleCloudPush();
       return;
     }
     cloudSyncInFlight = true;
@@ -787,6 +821,7 @@ async function pullFromCloudOnce() {
     if (remote.updatedAt && remote.updatedAt > lastCloudSyncAt && remote.state?.ingredients) {
       writeStateToSqlite(remote.state);
       applyCloudAuth(remote.state);
+      bumpStateVersion();
       lastCloudSyncAt = remote.updatedAt;
     }
   } catch (err) {
@@ -826,7 +861,8 @@ app.post('/api/sync-state', requireAuth(), (req, res) => {
     const profileUsers = Array.isArray(s.staffUsers) ? s.staffUsers : null;
     writeStateToSqlite(s);
     if (profileUsers && (req.auth.role === 'Admin' || req.auth.role === 'Manager')) mergeStaffProfiles(profileUsers, req.auth.role);
-    scheduleCloudPush();
+    bumpStateVersion();
+  scheduleCloudPush();
     res.json({ ok: true });
   } catch (err) {
     res.status(500).json({ error: String(err) });
@@ -835,6 +871,7 @@ app.post('/api/sync-state', requireAuth(), (req, res) => {
 
 app.post('/api/reset', requireAuth(['Admin']), (_req, res) => {
   seedIfEmpty(true);
+  bumpStateVersion();
   scheduleCloudPush();
   res.json({ ok: true, state: readFullState() });
 });
@@ -883,7 +920,8 @@ app.post('/api/clear-past-billing', requireAuth(['Admin']), (_req, res) => {
       }
       throw txErr;
     }
-    scheduleCloudPush();
+    bumpStateVersion();
+  scheduleCloudPush();
     res.json({ ok: true, backup });
   } catch (err) {
     res.status(500).json({ error: String(err) });
@@ -1011,7 +1049,8 @@ app.post('/api/backups/restore', requireAuth(['Admin']), (req, res) => {
       return res.status(400).json({ error: 'Invalid backup state format' });
     }
     writeStateToSqlite(incomingState);
-    scheduleCloudPush();
+    bumpStateVersion();
+  scheduleCloudPush();
     res.json({ ok: true, state: readFullState() });
   } catch (err) {
     res.status(500).json({ error: String(err) });

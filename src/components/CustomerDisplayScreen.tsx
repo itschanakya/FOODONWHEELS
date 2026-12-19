@@ -204,9 +204,18 @@ export const CustomerDisplayScreen: React.FC = () => {
     };
     window.addEventListener('storage', onStorage);
 
+    let bannerEtag = '';
     const syncBannerFromServer = () => {
-      fetch('/api/state')
-        .then((r) => (r.ok ? r.json() : null))
+      if (typeof document !== 'undefined' && document.hidden) return;
+      const headers: Record<string, string> = {};
+      if (bannerEtag) headers['If-None-Match'] = bannerEtag;
+      fetch('/api/state', { headers })
+        .then((r) => {
+          if (r.status === 304 || !r.ok) return null;
+          const et = r.headers.get('etag');
+          if (et) bannerEtag = et;
+          return r.json();
+        })
         .then((data) => {
           if (data?.appSettings && 'customerDisplayBanner' in data.appSettings) {
             setBannerUrl(data.appSettings.customerDisplayBanner || '');
@@ -215,7 +224,7 @@ export const CustomerDisplayScreen: React.FC = () => {
         .catch(() => {});
     };
     syncBannerFromServer();
-    const bannerTimer = setInterval(syncBannerFromServer, 10000);
+    const bannerTimer = setInterval(syncBannerFromServer, 30000);
 
     return () => {
       channel.close();
