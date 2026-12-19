@@ -176,6 +176,8 @@ function readFullState() {
     status: o.status,
     billNo: o.bill_no || undefined,
     servedAt: o.served_at || undefined,
+    rating: o.rating ?? undefined,
+    ratingNote: o.rating_note || undefined,
   }));
 
   const custRows = db.prepare('SELECT * FROM customers ORDER BY last_visit_at DESC').all();
@@ -189,6 +191,10 @@ function readFullState() {
     totalSpent: c.total_spent,
     lastVisitAt: c.last_visit_at,
     inBroadcastGroup: Boolean(c.in_broadcast_group),
+    lastRating: c.last_rating ?? undefined,
+    lastRatingNote: c.last_rating_note || undefined,
+    lastRatingOrderNo: c.last_rating_order_no || undefined,
+    lastRatedAt: c.last_rated_at || undefined,
   }));
 
   const wastageLogs = db.prepare('SELECT id, timestamp, ingredient_id AS ingredientId, batch_id AS batchId, batch_no AS batchNo, qty, reason, note, actor_role AS actorRole FROM wastage_logs ORDER BY timestamp DESC').all();
@@ -264,6 +270,7 @@ function readPublicState() {
     appSettings: {
       cartName: s.cartName,
       address: s.address,
+      gstin: s.gstin,
       upiId: s.upiId,
       payeeName: s.payeeName,
       fssai: s.fssai,
@@ -528,7 +535,7 @@ app.get('/api/public/portal', (req, res) => {
     status: o.status,
     billNo: o.bill_no || undefined,
     servedAt: o.served_at || undefined,
-    deliveryAddress: '',
+    deliveryAddress: o.delivery_address || '',
   });
   const orders = [];
   if (orderId) {
@@ -545,6 +552,72 @@ app.get('/api/public/portal', (req, res) => {
     if (c) customer = { phone: c.phone, name: c.name, points: c.points, visitCount: c.visit_count, totalSpent: 0, lastVisitAt: '', inBroadcastGroup: false };
   }
   res.json({ orders, customer });
+});
+
+// Public endpoint to record a customer's 1..5 star order rating
+app.post('/api/public/rate', (req, res) => {
+  if (hitRateLimit('rate', getClientIp(req), 20, 15 * 60 * 1000)) {
+    return res.status(429).json({ error: 'Too many requests.' });
+  }
+  const { orderId, phone, name, rating, note } = req.body || {};
+  const stars = Math.round(Number(rating));
+  if (!orderId || !Number.isFinite(stars) || stars < 1 || stars > 5) {
+    return res.status(400).json({ error: 'Invalid rating payload' });
+  }
+  const ord = db.prepare('SELECT order_no, customer_phone, customer_name FROM online_orders WHERE id = ?').get(String(orderId));
+  if (!ord) return res.status(404).json({ error: 'Order not found' });
+  const givenPhone = String(phone || '').replace(/\D/g, '').slice(0, 12);
+  const ordPhone = String(ord.customer_phone || '').replace(/\D/g, '').slice(0, 12);
+  const rawPhone =
+    givenPhone.length >= 10 && givenPhone !== '9800000000'
+      ? givenPhone
+      : ordPhone.length >= 10 && ordPhone !== '9800000000'
+        ? ordPhone
+        : '';
+  const guestKey = `guest-${String(ord.order_no || orderId).slice(0, 30)}`;
+  const customerKey = rawPhone.length >= 10 ? rawPhone : guestKey;
+  const cleanName = String(name || ord.customer_name || 'Guest').slice(0, 80);
+  const displayName =
+    rawPhone.length >= 10
+      ? cleanName
+      : `${cleanName.slice(0, 50)} (${ord.order_no || 'Guest'})`;
+  const now = new Date().toISOString();
+  const cleanNote = note ? String(note).slice(0, 200) : null;
+  if (rawPhone.length >= 10) {
+    // If customer previously rated as Guest and now added their mobile, merge the guest row
+    db.prepare('DELETE FROM customers WHERE phone = ?').run(guestKey);
+    if (ordPhone !== rawPhone) {
+      db.prepare('UPDATE online_orders SET customer_phone = ?, customer_name = ? WHERE id = ?').run(
+        rawPhone,
+        cleanName,
+        String(orderId)
+      );
+    }
+  }
+  const orderNo = String(ord.order_no || '').slice(0, 40) || null;
+  db.prepare('UPDATE online_orders SET rating = ?, rating_note = ? WHERE id = ?').run(
+    stars,
+    cleanNote,
+    String(orderId)
+  );
+  const existing = db.prepare('SELECT phone FROM customers WHERE phone = ?').get(customerKey);
+  if (existing) {
+    db.prepare('UPDATE customers SET name = COALESCE(NULLIF(?, \'\'), name), last_rating = ?, last_rating_note = ?, last_rating_order_no = ?, last_rated_at = ? WHERE phone = ?').run(
+      rawPhone.length >= 10 ? cleanName : '',
+      stars,
+      cleanNote,
+      orderNo,
+      now,
+      customerKey
+    );
+  } else {
+    db.prepare(
+      'INSERT INTO customers (phone, name, points, visit_count, total_spent, last_visit_at, in_broadcast_group, last_rating, last_rating_note, last_rating_order_no, last_rated_at) VALUES (?, ?, 0, 1, 0, ?, 0, ?, ?, ?, ?)'
+    ).run(customerKey, displayName, now, stars, cleanNote, orderNo, now);
+  }
+  bumpStateVersion();
+  scheduleCloudPush();
+  res.json({ ok: true });
 });
 
 // Direct endpoint for Customer Mobile Portal orders (so customer orders don't overwrite POS state)
@@ -705,11 +778,11 @@ function writeStateToSqlite(s) {
     const insDem = db.prepare('INSERT INTO demands (id, demand_no, from_location_id, supply_source_id, created_at, created_by, status, lines_json, manager_note, reject_reason) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)');
     for (const d of s.demands || []) insDem.run(d.id, d.demandNo, d.fromLocationId || 'counter-a', d.supplySourceId || 'main-store', d.createdAt, d.createdBy, d.status, JSON.stringify(d.lines), d.managerNote || null, d.rejectReason || null);
 
-    const insOnl = db.prepare('INSERT INTO online_orders (id, order_no, source, counter_id, created_at, customer_name, customer_phone, customer_email, delivery_address, geotag_url, items_json, total_amount, paid_signal, status, bill_no, served_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)');
-    for (const o of s.onlineOrders || []) insOnl.run(o.id, o.orderNo, o.source, o.counterId || 'counter-a', o.createdAt, o.customerName, o.customerPhone, o.customerEmail || null, o.deliveryAddress, o.geotagUrl || null, JSON.stringify(o.items), o.totalAmount, o.paidSignal, o.status, o.billNo || null, o.servedAt || null);
+    const insOnl = db.prepare('INSERT INTO online_orders (id, order_no, source, counter_id, created_at, customer_name, customer_phone, customer_email, delivery_address, geotag_url, items_json, total_amount, paid_signal, status, bill_no, served_at, rating, rating_note) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)');
+    for (const o of s.onlineOrders || []) insOnl.run(o.id, o.orderNo, o.source, o.counterId || 'counter-a', o.createdAt, o.customerName, o.customerPhone, o.customerEmail || null, o.deliveryAddress, o.geotagUrl || null, JSON.stringify(o.items), o.totalAmount, o.paidSignal, o.status, o.billNo || null, o.servedAt || null, o.rating ?? null, o.ratingNote || null);
 
-    const insCust = db.prepare('INSERT INTO customers (phone, name, email, address, points, visit_count, total_spent, last_visit_at, in_broadcast_group) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)');
-    for (const c of s.customers || []) insCust.run(c.phone, c.name, c.email || null, c.address || null, c.points ?? 0, c.visitCount ?? 0, c.totalSpent ?? 0, c.lastVisitAt, c.inBroadcastGroup ? 1 : 0);
+    const insCust = db.prepare('INSERT INTO customers (phone, name, email, address, points, visit_count, total_spent, last_visit_at, in_broadcast_group, last_rating, last_rating_note, last_rating_order_no, last_rated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)');
+    for (const c of s.customers || []) insCust.run(c.phone, c.name, c.email || null, c.address || null, c.points ?? 0, c.visitCount ?? 0, c.totalSpent ?? 0, c.lastVisitAt, c.inBroadcastGroup ? 1 : 0, c.lastRating ?? null, c.lastRatingNote || null, c.lastRatingOrderNo || null, c.lastRatedAt || null);
 
     const insWst = db.prepare('INSERT INTO wastage_logs (id, timestamp, ingredient_id, batch_id, batch_no, qty, reason, note, actor_role) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)');
     for (const w of s.wastageLogs || []) insWst.run(w.id, w.timestamp, w.ingredientId, w.batchId || null, w.batchNo || null, w.qty, w.reason, w.note || null, w.actorRole);

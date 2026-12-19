@@ -478,66 +478,69 @@ export const OnlineOrdersScreen: React.FC<OnlineOrdersScreenProps> = ({
                               onClick={(e) => e.stopPropagation()}
                             >
                               {o.status === 'New' && (
+                                <button
+                                  className="btn btn-danger-outline btn-sm"
+                                  onClick={() => {
+                                    rejectOnlineOrder(o.id);
+                                    onShowToast(`${o.orderNo} rejected`);
+                                  }}
+                                  title="Reject"
+                                >
+                                  <X size={13} />
+                                </button>
+                              )}
+                              {!o.billNo ? (
+                                onOpenBilling ? (
+                                  <button
+                                    className="btn btn-primary btn-sm"
+                                    style={{ flex: 1, fontWeight: 700 }}
+                                    onClick={() => {
+                                      loadOnlineOrderToBilling(o.id);
+                                      onOpenBilling();
+                                    }}
+                                  >
+                                    <Receipt size={13} /> Bill in POS &rarr;
+                                  </button>
+                                ) : (
+                                  <span className="pill pill-amber" style={{ flex: 1, justifyContent: 'center' }}>
+                                    Awaiting Counter Billing
+                                  </span>
+                                )
+                              ) : (
                                 <>
-                                  <button
-                                    className="btn btn-danger-outline btn-sm"
-                                    onClick={() => {
-                                      rejectOnlineOrder(o.id);
-                                      onShowToast(`${o.orderNo} rejected`);
-                                    }}
-                                    title="Reject"
-                                  >
-                                    <X size={13} />
-                                  </button>
-                                  <button
-                                    className="btn btn-success btn-sm"
-                                    style={{ flex: 1 }}
-                                    onClick={() => {
-                                      acceptOnlineOrder(o.id);
-                                      onShowToast(`${o.orderNo} accepted! Moved to Preparing.`);
-                                    }}
-                                  >
-                                    <Check size={13} /> Accept &rarr;
-                                  </button>
+                                  {o.status === 'New' && (
+                                    <button
+                                      className="btn btn-success btn-sm"
+                                      style={{ flex: 1 }}
+                                      onClick={() => {
+                                        acceptOnlineOrder(o.id);
+                                        onShowToast(`${o.orderNo} accepted! Moved to Preparing.`);
+                                      }}
+                                    >
+                                      <Check size={13} /> Accept &rarr;
+                                    </button>
+                                  )}
+                                  {nextStep && (
+                                    <button
+                                      className="btn btn-primary btn-sm"
+                                      style={{ flex: 1 }}
+                                      onClick={() => {
+                                        advanceOnlineOrder(o.id, nextStep.next);
+                                        onShowToast(
+                                          `${o.orderNo} → ${
+                                            nextStep.next === 'Delivered' && isLocalCart
+                                              ? 'Served (At Cart)'
+                                              : nextStep.next
+                                          }`
+                                        );
+                                      }}
+                                    >
+                                      {o.status === 'Accepted' && <ChefHat size={13} />}
+                                      {o.status === 'Ready' && !isLocalCart && <Truck size={13} />}
+                                      {nextStep.label} &rarr;
+                                    </button>
+                                  )}
                                 </>
-                              )}
-                              {isUnpaid && !o.billNo && (
-                                <button
-                                  className="btn btn-secondary btn-sm"
-                                  style={{
-                                    flex: 1,
-                                    background: '#eff6ff',
-                                    color: '#1d4ed8',
-                                    borderColor: '#93c5fd',
-                                    fontWeight: 700,
-                                  }}
-                                  onClick={() => {
-                                    loadOnlineOrderToBilling(o.id);
-                                    onOpenBilling?.();
-                                  }}
-                                >
-                                  <Receipt size={13} /> Bill in POS &rarr;
-                                </button>
-                              )}
-                              {nextStep && (
-                                <button
-                                  className="btn btn-primary btn-sm"
-                                  style={{ flex: 1 }}
-                                  onClick={() => {
-                                    advanceOnlineOrder(o.id, nextStep.next);
-                                    onShowToast(
-                                      `${o.orderNo} → ${
-                                        nextStep.next === 'Delivered' && isLocalCart
-                                          ? 'Served (At Cart)'
-                                          : nextStep.next
-                                      }`
-                                    );
-                                  }}
-                                >
-                                  {o.status === 'Accepted' && <ChefHat size={13} />}
-                                  {o.status === 'Ready' && !isLocalCart && <Truck size={13} />}
-                                  {nextStep.label} &rarr;
-                                </button>
                               )}
                             </div>
                           )}
@@ -728,63 +731,65 @@ export const OnlineOrdersScreen: React.FC<OnlineOrdersScreenProps> = ({
                         >
                           <div className="row-actions" style={{ justifyContent: 'flex-end', gap: 6 }}>
                             {o.status === 'New' && (
+                              <button
+                                className="btn btn-danger-outline btn-sm"
+                                onClick={() => {
+                                  rejectOnlineOrder(o.id);
+                                  onShowToast(`${o.orderNo} rejected`);
+                                }}
+                                title="Reject"
+                              >
+                                <X size={13} />
+                              </button>
+                            )}
+                            {!o.billNo ? (
+                              onOpenBilling ? (
+                                <button
+                                  className="btn btn-primary btn-sm"
+                                  style={{ fontWeight: 700 }}
+                                  onClick={() => {
+                                    loadOnlineOrderToBilling(o.id);
+                                    onOpenBilling();
+                                  }}
+                                >
+                                  <Receipt size={13} /> Bill in POS &rarr;
+                                </button>
+                              ) : (
+                                <span className="pill pill-amber">Awaiting Counter Billing</span>
+                              )
+                            ) : (
                               <>
-                                <button
-                                  className="btn btn-danger-outline btn-sm"
-                                  onClick={() => {
-                                    rejectOnlineOrder(o.id);
-                                    onShowToast(`${o.orderNo} rejected`);
-                                  }}
-                                  title="Reject"
-                                >
-                                  <X size={13} />
-                                </button>
-                                <button
-                                  className="btn btn-success btn-sm"
-                                  onClick={() => {
-                                    acceptOnlineOrder(o.id);
-                                    onShowToast(
-                                      `${o.orderNo} accepted! Moved to Preparing.`
-                                    );
-                                  }}
-                                >
-                                  <Check size={13} /> Accept &rarr;
-                                </button>
-                              </>
-                            )}
-                            {isUnpaid && !o.billNo && (
-                              <button
-                                className="btn btn-secondary btn-sm"
-                                style={{
-                                  background: '#eff6ff',
-                                  color: '#1d4ed8',
-                                  borderColor: '#93c5fd',
-                                  fontWeight: 700,
-                                }}
-                                onClick={() => {
-                                  loadOnlineOrderToBilling(o.id);
-                                  onOpenBilling?.();
-                                }}
-                              >
-                                <Receipt size={13} /> Bill in POS &rarr;
-                              </button>
-                            )}
-                            {nextStep && (
-                              <button
-                                className="btn btn-primary btn-sm"
-                                onClick={() => {
-                                  advanceOnlineOrder(o.id, nextStep.next);
-                                  onShowToast(
-                                    `${o.orderNo} → ${nextStep.next}`
-                                  );
-                                }}
-                              >
-                                {o.status === 'Accepted' && (
-                                  <ChefHat size={13} />
+                                {o.status === 'New' && (
+                                  <button
+                                    className="btn btn-success btn-sm"
+                                    onClick={() => {
+                                      acceptOnlineOrder(o.id);
+                                      onShowToast(
+                                        `${o.orderNo} accepted! Moved to Preparing.`
+                                      );
+                                    }}
+                                  >
+                                    <Check size={13} /> Accept &rarr;
+                                  </button>
                                 )}
-                                {o.status === 'Ready' && <Truck size={13} />}
-                                {nextStep.label} &rarr;
-                              </button>
+                                {nextStep && (
+                                  <button
+                                    className="btn btn-primary btn-sm"
+                                    onClick={() => {
+                                      advanceOnlineOrder(o.id, nextStep.next);
+                                      onShowToast(
+                                        `${o.orderNo} → ${nextStep.next}`
+                                      );
+                                    }}
+                                  >
+                                    {o.status === 'Accepted' && (
+                                      <ChefHat size={13} />
+                                    )}
+                                    {o.status === 'Ready' && <Truck size={13} />}
+                                    {nextStep.label} &rarr;
+                                  </button>
+                                )}
+                              </>
                             )}
                           </div>
                         </td>

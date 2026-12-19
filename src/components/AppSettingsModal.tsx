@@ -146,7 +146,10 @@ export const AppSettingsScreen: React.FC<AppSettingsScreenProps> = ({
 
   useEffect(() => {
     if (!dirty) {
-      setForm({ ...appSettings });
+      setForm({
+        ...appSettings,
+        gstin: appSettings.gstin || '',
+      });
     }
   }, [appSettings, dirty]);
 

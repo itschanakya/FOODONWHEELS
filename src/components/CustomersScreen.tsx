@@ -232,6 +232,7 @@ export const CustomersScreen: React.FC<CustomersScreenProps> = ({
               <th align="right">Visits</th>
               <th align="right">Total Spent</th>
               <th align="right">Loyalty Points</th>
+              <th>Rating</th>
               <th>Broadcast Group</th>
               <th align="right">Send Offer</th>
             </tr>
@@ -245,12 +246,31 @@ export const CustomersScreen: React.FC<CustomersScreenProps> = ({
                     <span className="pill pill-green ml-xs">Repeater</span>
                   )}
                 </td>
-                <td>+91 {c.phone}</td>
+                <td>{c.phone.startsWith('guest-') ? <span className="muted">Guest</span> : `+91 ${c.phone}`}</td>
                 <td className="muted">{c.email || '—'}</td>
                 <td align="right">{c.visitCount}</td>
                 <td align="right">{formatCurrency(c.totalSpent)}</td>
                 <td align="right">
                   <strong>{c.points} pts</strong>
+                </td>
+                <td>
+                  {c.lastRating ? (
+                    <div title={c.lastRatingNote || undefined}>
+                      <span
+                        className={`pill ${c.lastRating >= 4 ? 'pill-green' : c.lastRating === 3 ? 'pill-amber' : 'pill-red'}`}
+                        style={{ fontWeight: 700 }}
+                      >
+                        ★ {c.lastRating}/5{c.lastRatingOrderNo ? ` • ${c.lastRatingOrderNo}` : ''}
+                      </span>
+                      {c.lastRatingNote && (
+                        <div className="muted" style={{ fontSize: 11, marginTop: 2 }}>
+                          {c.lastRatingNote}
+                        </div>
+                      )}
+                    </div>
+                  ) : (
+                    <span className="muted">—</span>
+                  )}
                 </td>
                 <td>
                   <button

@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import {
   ArrowLeft,
@@ -19,8 +19,9 @@ import {
 } from 'lucide-react';
 import { BrandLogo } from './BrandLogo';
 import { usePos } from '../store/PosContext';
-import type { CustomerProfile, OnlineOrder, OnlineOrderStatus } from '../types';
+import type { CustomerProfile, OnlineOrder } from '../types';
 import { formatCurrency, formatDateTime } from '../utils/inventory';
+import { bindAudioUnlock, playOnlineOrderSound } from '../utils/notificationSound';
 import { downloadCustomerBillPdf } from '../utils/pdfBill';
 import type { ConfirmationResult } from 'firebase/auth';
 import {
@@ -36,15 +37,6 @@ interface CustomerMobilePortalProps {
   standalone?: boolean;
   initialCart?: Record<string, number>;
 }
-
-const ORDER_STEPS: OnlineOrderStatus[] = [
-  'New',
-  'Accepted',
-  'Preparing',
-  'Ready',
-  'Dispatched',
-  'Delivered',
-];
 
 const CUST_STORAGE_KEY = 'frostbyte_customer_profile_v1';
 const ACTIVE_ORDER_STORAGE_KEY = 'frostbyte_customer_active_order_v1';
@@ -185,6 +177,10 @@ export const CustomerMobilePortal: React.FC<CustomerMobilePortalProps> = ({
   const [showCrackers, setShowCrackers] = useState(false);
   const [showBillModal, setShowBillModal] = useState(false);
   const [compliments, setCompliments] = useState<string[]>(['⚡ Fast Served']);
+  const [postRateName, setPostRateName] = useState('');
+  const [postRatePhone, setPostRatePhone] = useState('');
+  const [postRateSaved, setPostRateSaved] = useState(false);
+  const [postRateErr, setPostRateErr] = useState('');
   const [nowMs, setNowMs] = useState(() => Date.now());
   const frozenAtRef = React.useRef<Record<string, number>>({});
 
@@ -350,6 +346,36 @@ export const CustomerMobilePortal: React.FC<CustomerMobilePortalProps> = ({
     }
     return undefined;
   }, [activeOrderId, onlineOrders, custPhone]);
+
+  const readyBellPlayedRef = useRef<string>('');
+
+  useEffect(() => {
+    return bindAudioUnlock();
+  }, []);
+
+  useEffect(() => {
+    if (
+      trackedOrder?.status === 'Ready' &&
+      readyBellPlayedRef.current !== trackedOrder.id
+    ) {
+      readyBellPlayedRef.current = trackedOrder.id;
+      playOnlineOrderSound();
+      if (typeof navigator !== 'undefined' && 'vibrate' in navigator) {
+        try {
+          navigator.vibrate([220, 100, 220]);
+        } catch {
+          // ignore
+        }
+      }
+    }
+  }, [trackedOrder?.id, trackedOrder?.status]);
+
+  useEffect(() => {
+    setRating(0);
+    setRatingSubmitted(false);
+    setPostRateSaved(false);
+    setPostRateErr('');
+  }, [trackedOrder?.id]);
 
   useEffect(() => {
     if (view !== 'tracker') return;
@@ -555,6 +581,19 @@ export const CustomerMobilePortal: React.FC<CustomerMobilePortalProps> = ({
     if (stars === 5) {
       setShowCrackers(true);
       setTimeout(() => setShowCrackers(false), 3800);
+    }
+    if (trackedOrder?.id) {
+      fetch('/api/public/rate', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          orderId: trackedOrder.id,
+          phone: postRateSaved ? postRatePhone : trackedOrder.customerPhone,
+          name: postRateSaved ? postRateName : trackedOrder.customerName,
+          rating: stars,
+          note: compliments.join(', '),
+        }),
+      }).catch(() => {});
     }
   };
 
@@ -1527,17 +1566,80 @@ export const CustomerMobilePortal: React.FC<CustomerMobilePortalProps> = ({
           )}
 
           {view === 'tracker' && trackedOrder && (() => {
-            const isPickupOrder = /at cart|takeaway|self-pickup/i.test(
+            const isPickupOrder = /dine-?in|at cart|takeaway|self-pickup/i.test(
               trackedOrder.deliveryAddress || ''
             );
-            const steps = isPickupOrder
-              ? ORDER_STEPS.filter((s) => s !== 'Dispatched')
-              : ORDER_STEPS;
-            const currentIdx = steps.indexOf(trackedOrder.status);
+            const isBillPaid = Boolean(trackedOrder.billNo);
+            const trackingSteps: Array<{
+              key: string;
+              icon: string;
+              label: string;
+              sub: string;
+              cls: string;
+            }> = [
+              {
+                key: 'New',
+                icon: '📝',
+                label: 'Order Placed',
+                sub: 'Sent to counter',
+                cls: 'new',
+              },
+              {
+                key: 'Bill',
+                icon: isBillPaid ? '💳' : '⏳',
+                label: isBillPaid ? 'Bill Paid' : 'Bill Not Yet Paid',
+                sub: isBillPaid
+                  ? `Bill ${trackedOrder.billNo} confirmed`
+                  : 'Counter will verify payment & generate bill',
+                cls: isBillPaid ? 'accepted' : 'new',
+              },
+              {
+                key: 'Accepted',
+                icon: '👍',
+                label: 'Accepted',
+                sub: 'Queued in kitchen',
+                cls: 'accepted',
+              },
+              {
+                key: 'Preparing',
+                icon: '👨‍🍳',
+                label: 'Preparing',
+                sub: 'Cooking fresh & hot...',
+                cls: 'preparing',
+              },
+              {
+                key: 'Ready',
+                icon: '🔔',
+                label: 'Ready',
+                sub: isPickupOrder ? 'Collect from counter!' : 'Packed for dispatch',
+                cls: 'ready',
+              },
+              ...(!isPickupOrder
+                ? [
+                    {
+                      key: 'Dispatched',
+                      icon: '🛵',
+                      label: 'Dispatched',
+                      sub: 'On the way to you',
+                      cls: 'dispatched',
+                    },
+                  ]
+                : []),
+              {
+                key: 'Delivered',
+                icon: '🎉',
+                label: isPickupOrder ? 'Served' : 'Delivered',
+                sub: 'Enjoy your meal!',
+                cls: 'delivered',
+              },
+            ];
+            const currentKey =
+              trackedOrder.status === 'New' ? 'Bill' : trackedOrder.status;
+            const currentIdx = trackingSteps.findIndex((s) => s.key === currentKey);
             const progressPct =
               trackedOrder.status === 'Rejected' || currentIdx < 0
                 ? 0
-                : Math.round((currentIdx / Math.max(1, steps.length - 1)) * 100);
+                : Math.round((currentIdx / Math.max(1, trackingSteps.length - 1)) * 100);
             const cleanTrackedPhone = (trackedOrder.customerPhone || '').replace(/\D/g, '');
             const isGuestOrder =
               cleanTrackedPhone.length < 10 ||
@@ -1625,7 +1727,7 @@ export const CustomerMobilePortal: React.FC<CustomerMobilePortalProps> = ({
                   ) : isServed ? (
                     '🎉'
                   ) : trackedOrder.status === 'Ready' ? (
-                    '🔔'
+                    <span className="mob-bell-ring">🔔</span>
                   ) : trackedOrder.status === 'Preparing' ? (
                     '👨‍🍳'
                   ) : trackedOrder.status === 'Dispatched' ? (
@@ -1652,9 +1754,9 @@ export const CustomerMobilePortal: React.FC<CustomerMobilePortalProps> = ({
                     ? 'Kitchen is Preparing Your Order'
                     : trackedOrder.status === 'Accepted'
                     ? 'Order Accepted by Counter!'
-                    : /pending|unpaid/i.test(trackedOrder.paidSignal)
-                    ? 'Order Placed — Pay at Counter'
-                    : 'Order Placed — Waiting for Accept'}
+                    : isBillPaid
+                    ? 'Bill Paid — Waiting for Kitchen Accept'
+                    : 'Order Placed — Bill Not Yet Paid'}
                 </h3>
                 <div className="muted" style={{ fontSize: 11.5 }}>
                   {trackedOrder.orderNo} • {trackedOrder.paidSignal}
@@ -1667,7 +1769,7 @@ export const CustomerMobilePortal: React.FC<CustomerMobilePortalProps> = ({
                 )}
                 {trackedOrder.status === 'Ready' && isPickupOrder && (
                   <div className="mob-collect-banner">
-                    🔔 Your order is ready! Please collect it from the counter.
+                    <span className="mob-bell-ring">🔔</span> Your order is ready! Please collect it from the counter.
                   </div>
                 )}
                 <div className="mob-tracker-amt" style={isServed ? { fontSize: 20, marginTop: 4 } : undefined}>
@@ -1756,6 +1858,95 @@ export const CustomerMobilePortal: React.FC<CustomerMobilePortalProps> = ({
                         ))}
                       </div>
                     </div>
+
+                    {isGuestOrder && (
+                      <div
+                        style={{
+                          marginTop: 10,
+                          padding: '10px 12px',
+                          borderRadius: 10,
+                          background: '#ffffff',
+                          border: '1px solid #e2e8f0',
+                          textAlign: 'left',
+                        }}
+                      >
+                        {postRateSaved ? (
+                          <div style={{ fontSize: 12.5, fontWeight: 700, color: '#15803d', textAlign: 'center' }}>
+                            ✓ Saved {postRateName} (+91 {postRatePhone}) to Customers!
+                          </div>
+                        ) : (
+                          <form
+                            onSubmit={async (e) => {
+                              e.preventDefault();
+                              const cleanNm = postRateName.trim();
+                              const cleanPh = postRatePhone.replace(/\D/g, '').slice(0, 10);
+                              if (!cleanNm || cleanPh.length < 10) {
+                                setPostRateErr('Enter your name and 10-digit mobile no.');
+                                return;
+                              }
+                              setPostRateErr('');
+                              setCustName(cleanNm);
+                              setCustPhone(cleanPh);
+                              addCustomer(cleanNm, cleanPh, true);
+                              await fetch('/api/customers', {
+                                method: 'POST',
+                                headers: { 'Content-Type': 'application/json' },
+                                body: JSON.stringify({ name: cleanNm, phone: cleanPh }),
+                              }).catch(() => {});
+                              if (trackedOrder?.id && rating > 0) {
+                                await fetch('/api/public/rate', {
+                                  method: 'POST',
+                                  headers: { 'Content-Type': 'application/json' },
+                                  body: JSON.stringify({
+                                    orderId: trackedOrder.id,
+                                    phone: cleanPh,
+                                    name: cleanNm,
+                                    rating,
+                                    note: compliments.join(', '),
+                                  }),
+                                }).catch(() => {});
+                              }
+                              setPostRateSaved(true);
+                            }}
+                            style={{ display: 'flex', flexDirection: 'column', gap: 6 }}
+                          >
+                            <div style={{ fontSize: 11.5, fontWeight: 700, color: '#334155' }}>
+                              Add your Name &amp; Mobile No (optional)
+                            </div>
+                            <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+                              <input
+                                type="text"
+                                className="input input-sm"
+                                style={{ flex: '1 1 120px' }}
+                                placeholder="Your Name"
+                                value={postRateName}
+                                onChange={(e) => setPostRateName(e.target.value)}
+                              />
+                              <input
+                                type="tel"
+                                inputMode="numeric"
+                                maxLength={10}
+                                className="input input-sm"
+                                style={{ flex: '1 1 120px' }}
+                                placeholder="10-digit Mobile"
+                                value={postRatePhone}
+                                onChange={(e) =>
+                                  setPostRatePhone(e.target.value.replace(/\D/g, '').slice(0, 10))
+                                }
+                              />
+                              <button type="submit" className="btn btn-primary btn-sm">
+                                Save
+                              </button>
+                            </div>
+                            {postRateErr && (
+                              <div className="error-text" style={{ fontSize: 11 }}>
+                                {postRateErr}
+                              </div>
+                            )}
+                          </form>
+                        )}
+                      </div>
+                    )}
                   </div>
 
                   <div className="mob-card-box" style={{ padding: '8px 12px' }}>
@@ -1782,36 +1973,20 @@ export const CustomerMobilePortal: React.FC<CustomerMobilePortalProps> = ({
                         />
                       </div>
                       <div className="mob-steps animated rich">
-                        {steps.map((st, idx) => {
-                          const done = idx <= currentIdx;
+                        {trackingSteps.map((meta, idx) => {
+                          const done =
+                            meta.key === 'New'
+                              ? true
+                              : meta.key === 'Bill'
+                                ? isBillPaid
+                                : idx <= currentIdx;
                           const isCurrent = idx === currentIdx;
-                          const stepMeta: Record<
-                            OnlineOrderStatus,
-                            { icon: string; label: string; sub: string }
-                          > = {
-                            New: { icon: '📝', label: 'Order Placed', sub: 'Sent to counter' },
-                            Accepted: { icon: '👍', label: 'Accepted', sub: 'Queued in kitchen' },
-                            Preparing: { icon: '👨‍🍳', label: 'Preparing', sub: 'Cooking fresh & hot...' },
-                            Ready: {
-                              icon: '🔔',
-                              label: 'Ready',
-                              sub: isPickupOrder ? 'Collect from counter!' : 'Packed for dispatch',
-                            },
-                            Dispatched: { icon: '🛵', label: 'Dispatched', sub: 'On the way to you' },
-                            Delivered: {
-                              icon: '🎉',
-                              label: isPickupOrder ? 'Served' : 'Delivered',
-                              sub: 'Enjoy your meal!',
-                            },
-                            Rejected: { icon: '✕', label: 'Rejected', sub: 'Order cancelled' },
-                          };
-                          const meta = stepMeta[st];
                           return (
                             <div
-                              key={st}
+                              key={meta.key}
                               className={`mob-step-rich ${done ? 'done' : ''} ${isCurrent ? 'current' : ''}`}
                             >
-                              <div className={`mob-step-icon-badge ${st.toLowerCase()} ${isCurrent ? 'motion' : ''}`}>
+                              <div className={`mob-step-icon-badge ${meta.cls} ${isCurrent ? 'motion' : ''}`}>
                                 {done && !isCurrent ? '✓' : meta.icon}
                               </div>
                               <div className="mob-step-text">

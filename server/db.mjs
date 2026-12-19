@@ -202,6 +202,12 @@ export function initSchema() {
     "ALTER TABLE menu_items ADD COLUMN last_inactive_at TEXT;",
     "ALTER TABLE menu_items ADD COLUMN discount_value REAL DEFAULT 0;",
     "ALTER TABLE menu_items ADD COLUMN discount_prefix TEXT DEFAULT '%';",
+    "ALTER TABLE customers ADD COLUMN last_rating INTEGER;",
+    "ALTER TABLE customers ADD COLUMN last_rating_note TEXT;",
+    "ALTER TABLE customers ADD COLUMN last_rating_order_no TEXT;",
+    "ALTER TABLE customers ADD COLUMN last_rated_at TEXT;",
+    "ALTER TABLE online_orders ADD COLUMN rating INTEGER;",
+    "ALTER TABLE online_orders ADD COLUMN rating_note TEXT;",
   ];
   for (const sql of migrations) {
     try {
@@ -310,6 +316,12 @@ export function seedIfEmpty(force = false) {
     "ALTER TABLE menu_items ADD COLUMN last_inactive_at TEXT;",
     "ALTER TABLE menu_items ADD COLUMN discount_value REAL DEFAULT 0;",
     "ALTER TABLE menu_items ADD COLUMN discount_prefix TEXT DEFAULT '%';",
+    "ALTER TABLE customers ADD COLUMN last_rating INTEGER;",
+    "ALTER TABLE customers ADD COLUMN last_rating_note TEXT;",
+    "ALTER TABLE customers ADD COLUMN last_rating_order_no TEXT;",
+    "ALTER TABLE customers ADD COLUMN last_rated_at TEXT;",
+    "ALTER TABLE online_orders ADD COLUMN rating INTEGER;",
+    "ALTER TABLE online_orders ADD COLUMN rating_note TEXT;",
   ];
   for (const sql of migrations) {
     try {

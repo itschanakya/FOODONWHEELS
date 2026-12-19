@@ -292,6 +292,8 @@ export interface OnlineOrder {
   status: OnlineOrderStatus;
   billNo?: string; // linked Bill once accepted & stock deducted
   servedAt?: string; // ISO timestamp when marked Delivered / Served
+  rating?: number;
+  ratingNote?: string;
 }
 
 export interface CustomerProfile {
@@ -304,6 +306,10 @@ export interface CustomerProfile {
   totalSpent: number;
   lastVisitAt: string;
   inBroadcastGroup: boolean;
+  lastRating?: number;
+  lastRatingNote?: string;
+  lastRatingOrderNo?: string;
+  lastRatedAt?: string;
 }
 
 export interface AppSettings {

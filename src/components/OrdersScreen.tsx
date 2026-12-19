@@ -59,6 +59,7 @@ export const OrdersScreen: React.FC<OrdersScreenProps> = ({ onShowToast }) => {
     locations,
     bills,
     onlineOrders,
+    customers,
     advanceCounterOrderStatus,
   } = usePos();
 
@@ -147,6 +148,12 @@ export const OrdersScreen: React.FC<OrdersScreenProps> = ({ onShowToast }) => {
     search,
   ]);
 
+  const getLinkedStatus = (b: Bill): 'Preparing' | 'Served' => {
+    const linked = onlineOrders.find((o) => o.billNo === b.billNo);
+    if (linked?.status === 'Delivered') return 'Served';
+    return getEffectiveStatus(b, startOfToday);
+  };
+
   const counts = useMemo(() => {
     let preparing = 0;
     let served = 0;
@@ -154,7 +161,7 @@ export const OrdersScreen: React.FC<OrdersScreenProps> = ({ onShowToast }) => {
 
     for (const b of counterOnlyBills) {
       revenue += b.grandTotal;
-      const st = getEffectiveStatus(b, startOfToday);
+      const st = getLinkedStatus(b);
       if (st === 'Preparing') preparing += 1;
       else served += 1;
     }
@@ -165,15 +172,17 @@ export const OrdersScreen: React.FC<OrdersScreenProps> = ({ onShowToast }) => {
       served,
       revenue,
     };
-  }, [counterOnlyBills, startOfToday]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [counterOnlyBills, onlineOrders, startOfToday]);
 
   const visibleOrders = useMemo(
     () =>
       counterOnlyBills.filter((b) => {
-        const st = getEffectiveStatus(b, startOfToday);
+        const st = getLinkedStatus(b);
         return statusTab === 'preparing' ? st === 'Preparing' : st === 'Served';
       }),
-    [counterOnlyBills, statusTab, startOfToday]
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [counterOnlyBills, onlineOrders, statusTab, startOfToday]
   );
 
   const getCounterLabel = (counterId?: string) => {
@@ -453,16 +462,22 @@ export const OrdersScreen: React.FC<OrdersScreenProps> = ({ onShowToast }) => {
                   <th align="right">Total</th>
                   <th>Status</th>
                   <th>Timer</th>
+                  <th>Rating</th>
                   <th align="right">Actions</th>
                 </tr>
               </thead>
               <tbody>
                 {visibleOrders.map((b) => {
-                  const st = getEffectiveStatus(b, startOfToday);
+                  const linkedOrd = onlineOrders.find((o) => o.billNo === b.billNo);
+                  const st: 'Preparing' | 'Served' =
+                    linkedOrd?.status === 'Delivered'
+                      ? 'Served'
+                      : getEffectiveStatus(b, startOfToday);
                   const expanded = expandedId === b.id;
                   const itemCount = b.items.reduce((s, it) => s + it.qty, 0);
-                  const startMs = new Date(b.createdAt).getTime();
-                  const endMs = b.servedAt ? new Date(b.servedAt).getTime() : null;
+                  const startMs = new Date(linkedOrd?.createdAt || b.createdAt).getTime();
+                  const servedIso = b.servedAt || linkedOrd?.servedAt;
+                  const endMs = servedIso ? new Date(servedIso).getTime() : null;
                   const elapsedMs =
                     st === 'Preparing'
                       ? Math.max(0, nowMs - startMs)
@@ -557,6 +572,31 @@ export const OrdersScreen: React.FC<OrdersScreenProps> = ({ onShowToast }) => {
                             <span className="muted">—</span>
                           )}
                         </td>
+                        <td>
+                          {(() => {
+                            const custRec = b.customerPhone
+                              ? customers.find((c) => c.phone === b.customerPhone)
+                              : undefined;
+                            const stars = linkedOrd?.rating ?? custRec?.lastRating;
+                            const note = linkedOrd?.ratingNote ?? custRec?.lastRatingNote;
+                            if (!stars) return <span className="muted">—</span>;
+                            return (
+                              <div title={note || undefined}>
+                                <span
+                                  className={`pill ${stars >= 4 ? 'pill-green' : stars === 3 ? 'pill-amber' : 'pill-red'}`}
+                                  style={{ fontWeight: 700 }}
+                                >
+                                  ★ {stars}/5
+                                </span>
+                                {note && (
+                                  <div className="muted" style={{ fontSize: 10.5, marginTop: 2 }}>
+                                    {note}
+                                  </div>
+                                )}
+                              </div>
+                            );
+                          })()}
+                        </td>
                         <td align="right">
                           <div className="row-actions" style={{ justifyContent: 'flex-end', gap: 6 }}>
                             {isCounter && st === 'Preparing' && (
@@ -582,7 +622,7 @@ export const OrdersScreen: React.FC<OrdersScreenProps> = ({ onShowToast }) => {
 
                       {expanded && (
                         <tr>
-                          <td colSpan={isCounter ? 9 : 10} style={{ background: '#f8fafc', padding: '10px 16px' }}>
+                          <td colSpan={isCounter ? 10 : 11} style={{ background: '#f8fafc', padding: '10px 16px' }}>
                             <div style={{ display: 'flex', flexWrap: 'wrap', gap: 16, justifyContent: 'space-between' }}>
                               <div style={{ flex: '1 1 320px' }}>
                                 <div style={{ fontWeight: 700, fontSize: 12.5, marginBottom: 6 }}>

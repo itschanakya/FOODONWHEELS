@@ -482,105 +482,117 @@ export const AccountsScreen: React.FC<AccountsScreenProps> = ({ onShowToast }) =
           );
 
           return (
-            <div
-              style={{
-                display: 'grid',
-                gridTemplateColumns: 'repeat(auto-fill, minmax(46px, 1fr))',
-                gap: 6,
-                marginTop: 12,
-                paddingTop: 10,
-                borderTop: '1px dashed var(--border)',
-              }}
-            >
-              {Array.from({ length: daysInMonth }, (_, i) => {
-                const dayNum = i + 1;
-                const dd = String(dayNum).padStart(2, '0');
-                const dateStr = `${baseYm}-${dd}`;
-                const dow = new Date(yr, mo - 1, dayNum).getDay();
-                const dayLabel = weekdays[dow];
-                const isSat = dow === 6;
-                const isSun = dow === 0;
-                const isSelected = fromDate === dateStr && toDate === dateStr;
-                const hasSales = billDays.has(dateStr);
+            <div style={{ overflowX: 'auto', marginTop: 12, paddingTop: 10, borderTop: '1px dashed var(--border)' }}>
+              <div
+                style={{
+                  display: 'grid',
+                  gridTemplateColumns: `repeat(${daysInMonth}, minmax(34px, 1fr))`,
+                  gap: 5,
+                  width: '100%',
+                }}
+              >
+                {Array.from({ length: daysInMonth }, (_, i) => {
+                  const dayNum = i + 1;
+                  const dd = String(dayNum).padStart(2, '0');
+                  const dateStr = `${baseYm}-${dd}`;
+                  const dow = new Date(yr, mo - 1, dayNum).getDay();
+                  const dayLabel = weekdays[dow];
+                  const isSat = dow === 6;
+                  const isSun = dow === 0;
+                  const isSelected = fromDate === dateStr && toDate === dateStr;
+                  const hasSales = billDays.has(dateStr);
 
-                const bg = isSelected
-                  ? isSun
-                    ? '#e11d48'
-                    : isSat
-                      ? '#2563eb'
-                      : '#0f766e'
-                  : isSun
-                    ? '#ffe4e6'
-                    : isSat
-                      ? '#dbeafe'
-                      : hasSales
-                        ? '#dcfce7'
-                        : '#f8fafc';
-                const fg = isSelected
-                  ? '#ffffff'
-                  : isSun
-                    ? '#be123c'
-                    : isSat
-                      ? '#1d4ed8'
-                      : hasSales
-                        ? '#15803d'
-                        : '#334155';
-                const borderColor = isSelected
-                  ? bg
-                  : isSun
-                    ? '#fda4af'
-                    : isSat
-                      ? '#93c5fd'
-                      : hasSales
-                        ? '#86efac'
-                        : '#cbd5e1';
+                  const bg = isSelected
+                    ? isSun
+                      ? 'linear-gradient(135deg, #f43f5e, #e11d48)'
+                      : isSat
+                        ? 'linear-gradient(135deg, #3b82f6, #1d4ed8)'
+                        : 'linear-gradient(135deg, #10b981, #047857)'
+                    : isSun
+                      ? 'linear-gradient(180deg, #fff1f2, #ffe4e6)'
+                      : isSat
+                        ? 'linear-gradient(180deg, #eff6ff, #dbeafe)'
+                        : hasSales
+                          ? 'linear-gradient(180deg, #f0fdf4, #dcfce7)'
+                          : 'linear-gradient(180deg, #ffffff, #f8fafc)';
+                  const fg = isSelected
+                    ? '#ffffff'
+                    : isSun
+                      ? '#be123c'
+                      : isSat
+                        ? '#1d4ed8'
+                        : hasSales
+                          ? '#15803d'
+                          : '#334155';
+                  const borderColor = isSelected
+                    ? 'transparent'
+                    : isSun
+                      ? '#fda4af'
+                      : isSat
+                        ? '#93c5fd'
+                        : hasSales
+                          ? '#86efac'
+                          : '#cbd5e1';
 
-                return (
-                  <button
-                    key={dateStr}
-                    type="button"
-                    onClick={() => {
-                      setFromDate(dateStr);
-                      setToDate(dateStr);
-                    }}
-                    title={`${dateStr} (${dayLabel})${hasSales ? ' • Has Sales' : ''}`}
-                    style={{
-                      display: 'flex',
-                      flexDirection: 'column',
-                      alignItems: 'center',
-                      justifyContent: 'center',
-                      padding: '5px 4px',
-                      borderRadius: 8,
-                      border: `1.5px solid ${borderColor}`,
-                      background: bg,
-                      color: fg,
-                      cursor: 'pointer',
-                      lineHeight: 1.15,
-                      fontWeight: 700,
-                      boxShadow: isSelected ? '0 3px 10px rgba(15, 23, 42, 0.18)' : 'none',
-                      position: 'relative',
-                    }}
-                  >
-                    <span style={{ fontSize: 13 }}>{dd}</span>
-                    <span style={{ fontSize: 9.5, fontWeight: 800, opacity: isSelected ? 0.95 : 0.85 }}>
-                      {dayLabel}
-                    </span>
-                    {hasSales && !isSelected && (
+                  return (
+                    <button
+                      key={dateStr}
+                      type="button"
+                      onClick={() => {
+                        setFromDate(dateStr);
+                        setToDate(dateStr);
+                      }}
+                      title={`${dateStr} (${dayLabel})${hasSales ? ' • Has Sales' : ''}`}
+                      style={{
+                        display: 'flex',
+                        flexDirection: 'column',
+                        alignItems: 'center',
+                        justifyContent: 'center',
+                        padding: '7px 2px',
+                        borderRadius: 10,
+                        border: `1.5px solid ${borderColor}`,
+                        background: bg,
+                        color: fg,
+                        cursor: 'pointer',
+                        lineHeight: 1.15,
+                        fontWeight: 700,
+                        boxShadow: isSelected
+                          ? '0 4px 12px rgba(15, 23, 42, 0.22)'
+                          : '0 1px 2px rgba(15, 23, 42, 0.04)',
+                        transform: isSelected ? 'translateY(-1px)' : 'none',
+                        transition: 'transform 120ms ease, box-shadow 120ms ease',
+                        position: 'relative',
+                        minWidth: 0,
+                      }}
+                    >
+                      <span style={{ fontSize: 13 }}>{dd}</span>
                       <span
                         style={{
-                          position: 'absolute',
-                          top: 3,
-                          right: 3,
-                          width: 5,
-                          height: 5,
-                          borderRadius: '50%',
-                          background: '#16a34a',
+                          fontSize: 9.5,
+                          fontWeight: 800,
+                          letterSpacing: '0.02em',
+                          opacity: isSelected ? 0.95 : 0.85,
                         }}
-                      />
-                    )}
-                  </button>
-                );
-              })}
+                      >
+                        {dayLabel}
+                      </span>
+                      {hasSales && !isSelected && (
+                        <span
+                          style={{
+                            position: 'absolute',
+                            top: 4,
+                            right: 4,
+                            width: 5,
+                            height: 5,
+                            borderRadius: '50%',
+                            background: '#16a34a',
+                          }}
+                        />
+                      )}
+                    </button>
+                  );
+                })}
+              </div>
             </div>
           );
         })()}

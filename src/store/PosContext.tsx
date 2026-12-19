@@ -636,7 +636,9 @@ export const PosProvider: React.FC<{ children: React.ReactNode }> = ({ children 
             heldBills: data.heldBills ?? prev.heldBills,
             physicalCounts: data.physicalCounts ?? prev.physicalCounts,
             shift: data.shift ?? prev.shift,
-            appSettings: data.appSettings ?? prev.appSettings,
+            appSettings: data.appSettings
+              ? { ...prev.appSettings, ...data.appSettings }
+              : prev.appSettings,
             locations: cleanedLocations,
             vendors: data.vendors ?? prev.vendors,
             expenses: loadedExpenses,
@@ -1239,15 +1241,10 @@ export const PosProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       const updatedOnlineOrders = linkedOrderId
         ? prev.onlineOrders.map((o) => {
             if (o.id !== linkedOrderId) return o;
-            const nextStatus: OnlineOrderStatus =
-              o.status === 'Delivered' || o.status === 'Dispatched'
-                ? o.status
-                : 'Ready';
             return {
               ...o,
               paidSignal: paidSignalFromBill,
               billNo,
-              status: nextStatus,
             };
           })
         : prev.onlineOrders;
@@ -1282,18 +1279,12 @@ export const PosProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
     if (linkedOrderId) {
       const paidSignalFromBill = `Paid (${payments.map((p) => p.mode).join(' + ')})`;
-      const existing = state.onlineOrders.find((o) => o.id === linkedOrderId);
-      const nextStatus: OnlineOrderStatus =
-        existing?.status === 'Delivered' || existing?.status === 'Dispatched'
-          ? existing.status
-          : 'Ready';
       apiFetch(`/api/online-orders/${encodeURIComponent(linkedOrderId)}`, {
         method: 'PATCH',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           paidSignal: paidSignalFromBill,
           billNo,
-          status: nextStatus,
         }),
       }).catch(() => {});
     }
@@ -1307,6 +1298,11 @@ export const PosProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     nextStatus: 'Preparing' | 'Served'
   ) => {
     if (state.role !== 'Counter') return;
+    const now = new Date().toISOString();
+    const targetBill = state.bills.find((b) => b.id === billId);
+    const linkedOnline = targetBill?.billNo
+      ? state.onlineOrders.find((o) => o.billNo === targetBill.billNo)
+      : undefined;
     setState((prev) => ({
       ...prev,
       bills: prev.bills.map((b) =>
@@ -1314,11 +1310,26 @@ export const PosProvider: React.FC<{ children: React.ReactNode }> = ({ children 
           ? {
               ...b,
               fulfillmentStatus: nextStatus,
-              servedAt: nextStatus === 'Served' ? new Date().toISOString() : b.servedAt,
+              servedAt: nextStatus === 'Served' ? now : b.servedAt,
             }
           : b
       ),
+      onlineOrders:
+        nextStatus === 'Served' && linkedOnline
+          ? prev.onlineOrders.map((o) =>
+              o.id === linkedOnline.id
+                ? { ...o, status: 'Delivered', servedAt: now }
+                : o
+            )
+          : prev.onlineOrders,
     }));
+    if (nextStatus === 'Served' && linkedOnline) {
+      apiFetch(`/api/online-orders/${encodeURIComponent(linkedOnline.id)}`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ status: 'Delivered', servedAt: now }),
+      }).catch(() => {});
+    }
   };
 
   const voidBill = (billId: string, reason: string) => {
@@ -3218,14 +3229,27 @@ export const PosProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   ) => {
     lastLocalMutationAt.current = Date.now();
     const servedAt = nextStatus === 'Delivered' ? new Date().toISOString() : undefined;
-    setState((prev) => ({
-      ...prev,
-      onlineOrders: prev.onlineOrders.map((o) =>
-        o.id === orderId
-          ? { ...o, status: nextStatus, ...(servedAt ? { servedAt } : {}) }
-          : o
-      ),
-    }));
+    setState((prev) => {
+      const target = prev.onlineOrders.find((o) => o.id === orderId);
+      const linkedBillNo = target?.billNo;
+      return {
+        ...prev,
+        onlineOrders: prev.onlineOrders.map((o) =>
+          o.id === orderId
+            ? { ...o, status: nextStatus, ...(servedAt ? { servedAt } : {}) }
+            : o
+        ),
+        // Also mark the linked POS Bill as Served in Orders so staff don't have to mark it twice
+        bills:
+          nextStatus === 'Delivered' && linkedBillNo
+            ? prev.bills.map((b) =>
+                b.billNo === linkedBillNo
+                  ? { ...b, fulfillmentStatus: 'Served', servedAt }
+                  : b
+              )
+            : prev.bills,
+      };
+    });
     apiFetch(`/api/online-orders/${encodeURIComponent(orderId)}`, {
       method: 'PATCH',
       headers: { 'Content-Type': 'application/json' },
