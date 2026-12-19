@@ -158,13 +158,21 @@ const PosShell: React.FC = () => {
     }
   }, [isAuthenticated, demands, role, activeCounterId]);
 
-  // Global F1-F7 screen shortcuts
+  // Global screen shortcuts (Ctrl+1..4 + F-keys)
   useEffect(() => {
     const handler = (e: KeyboardEvent) => {
-      if (e.key === 'F1' && role !== 'Manager' && role !== 'Admin') {
+      if ((e.ctrlKey && e.key === '1') || (e.key === 'F1' && role !== 'Manager' && role !== 'Admin')) {
+        if (role !== 'Manager' && role !== 'Admin') {
+          e.preventDefault();
+          setActiveTab('billing');
+        }
+      } else if ((e.ctrlKey && e.key === '2') || (e.altKey && (e.key === 'c' || e.key === 'C'))) {
         e.preventDefault();
-        setActiveTab('billing');
-      } else if (e.key === 'F2') {
+        setActiveTab('orders');
+      } else if ((e.ctrlKey && e.key === '3') || (e.altKey && (e.key === 'o' || e.key === 'O'))) {
+        e.preventDefault();
+        setActiveTab('online');
+      } else if ((e.ctrlKey && e.key === '4') || e.key === 'F2') {
         e.preventDefault();
         setActiveTab('bills');
       } else if (e.key === 'F3') {
@@ -185,12 +193,6 @@ const PosShell: React.FC = () => {
       } else if (e.key === 'F8' && role === 'Admin') {
         e.preventDefault();
         setActiveTab('accounts');
-      } else if (e.altKey && (e.key === 'o' || e.key === 'O')) {
-        e.preventDefault();
-        setActiveTab('online');
-      } else if (e.altKey && (e.key === 'c' || e.key === 'C')) {
-        e.preventDefault();
-        setActiveTab('orders');
       }
     };
     window.addEventListener('keydown', handler);
