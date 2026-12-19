@@ -89,9 +89,22 @@ export const BillingScreen: React.FC<BillingScreenProps> = ({ onShowToast }) => 
     holdCurrentBill,
     recallHeldBill,
     deleteHeldBill,
+    loadOnlineOrderToBilling,
     confirmBill,
     verifyManagerPin,
   } = usePos();
+
+  const pendingOnlineForRecall = useMemo(
+    () =>
+      onlineOrders.filter(
+        (o) =>
+          !o.billNo &&
+          o.status !== 'Rejected' &&
+          (o.counterId || 'counter-a') === activeCounterId
+      ),
+    [onlineOrders, activeCounterId]
+  );
+  const totalRecallCount = heldBills.length + pendingOnlineForRecall.length;
 
   const [selectedCategory, setSelectedCategory] = useState<CategoryFilter>('All');
   const [search, setSearch] = useState('');
@@ -746,7 +759,7 @@ export const BillingScreen: React.FC<BillingScreenProps> = ({ onShowToast }) => 
               title="Recall held bill (F9)"
             >
               <Clock size={16} />
-              <span>Recall ({heldBills.length})</span>
+              <span>Recall ({totalRecallCount})</span>
             </button>
 
             <button
@@ -1612,7 +1625,7 @@ export const BillingScreen: React.FC<BillingScreenProps> = ({ onShowToast }) => 
         <div className="modal-backdrop" onClick={() => setShowHoldDrawer(false)}>
           <div className="modal-card" onClick={(e) => e.stopPropagation()}>
             <div className="modal-header">
-              <h3>Held Bills ({heldBills.length})</h3>
+              <h3>Recall Bills &amp; Online Orders ({totalRecallCount})</h3>
               <button
                 className="icon-btn"
                 onClick={() => setShowHoldDrawer(false)}
@@ -1620,39 +1633,93 @@ export const BillingScreen: React.FC<BillingScreenProps> = ({ onShowToast }) => 
                 ✕
               </button>
             </div>
-            {heldBills.length === 0 ? (
-              <p className="muted">No bills currently on hold.</p>
+            {totalRecallCount === 0 ? (
+              <p className="muted">No held bills or pending online orders.</p>
             ) : (
-              <div className="stack-sm">
-                {heldBills.map((h) => (
-                  <div key={h.id} className="held-row">
-                    <div>
-                      <strong>{h.label}</strong>
-                      <div className="muted">
-                        {h.items.reduce((s, i) => s + i.qty, 0)} items •{' '}
-                        {new Date(h.createdAt).toLocaleTimeString('en-IN')}
-                      </div>
+              <div className="stack-md">
+                {pendingOnlineForRecall.length > 0 && (
+                  <div className="stack-sm">
+                    <div className="bom-title" style={{ margin: 0 }}>
+                      Pending Online Orders ({pendingOnlineForRecall.length})
                     </div>
-                    <div className="row-actions">
-                      <button
-                        className="btn btn-primary btn-sm"
-                        onClick={() => {
-                          recallHeldBill(h.id);
-                          setShowHoldDrawer(false);
-                          onShowToast(`Recalled ${h.label}`);
-                        }}
-                      >
-                        <Play size={14} /> Recall
-                      </button>
-                      <button
-                        className="icon-btn danger"
-                        onClick={() => deleteHeldBill(h.id)}
-                      >
-                        <Trash2 size={14} />
-                      </button>
-                    </div>
+                    {pendingOnlineForRecall.map((o) => {
+                      const custLabel = o.customerName?.trim() || 'Guest';
+                      const isPayAtCounter = /pending|unpaid|pay at counter/i.test(
+                        o.paidSignal || ''
+                      );
+                      return (
+                        <div key={o.id} className="held-row">
+                          <div>
+                            <strong>
+                              {o.orderNo} • {custLabel}
+                            </strong>
+                            <div className="muted" style={{ fontSize: 12 }}>
+                              {o.items.reduce((s, i) => s + i.qty, 0)} items •{' '}
+                              {formatCurrency(o.totalAmount)} •{' '}
+                              <span
+                                style={{
+                                  color: isPayAtCounter ? '#b45309' : '#15803d',
+                                  fontWeight: 600,
+                                }}
+                              >
+                                {o.paidSignal}
+                              </span>
+                            </div>
+                          </div>
+                          <div className="row-actions">
+                            <button
+                              className="btn btn-primary btn-sm"
+                              onClick={() => {
+                                loadOnlineOrderToBilling(o.id);
+                                setShowHoldDrawer(false);
+                                onShowToast(`Recalled ${o.orderNo} (${custLabel})`);
+                              }}
+                            >
+                              <Play size={14} /> Recall
+                            </button>
+                          </div>
+                        </div>
+                      );
+                    })}
                   </div>
-                ))}
+                )}
+
+                {heldBills.length > 0 && (
+                  <div className="stack-sm">
+                    <div className="bom-title" style={{ margin: 0 }}>
+                      Held Bills ({heldBills.length})
+                    </div>
+                    {heldBills.map((h) => (
+                      <div key={h.id} className="held-row">
+                        <div>
+                          <strong>{h.label}</strong>
+                          <div className="muted">
+                            {h.items.reduce((s, i) => s + i.qty, 0)} items •{' '}
+                            {new Date(h.createdAt).toLocaleTimeString('en-IN')}
+                          </div>
+                        </div>
+                        <div className="row-actions">
+                          <button
+                            className="btn btn-primary btn-sm"
+                            onClick={() => {
+                              recallHeldBill(h.id);
+                              setShowHoldDrawer(false);
+                              onShowToast(`Recalled ${h.label}`);
+                            }}
+                          >
+                            <Play size={14} /> Recall
+                          </button>
+                          <button
+                            className="icon-btn danger"
+                            onClick={() => deleteHeldBill(h.id)}
+                          >
+                            <Trash2 size={14} />
+                          </button>
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                )}
               </div>
             )}
           </div>
