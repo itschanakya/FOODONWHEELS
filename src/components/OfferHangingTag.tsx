@@ -33,13 +33,15 @@ export const OfferHangingTag: React.FC<OfferHangingTagProps> = ({
       className={`offer-hang-wrap ${compact ? 'compact' : ''}`}
       style={{
         position: 'absolute',
-        top: compact ? 4 : 6,
-        left: compact ? 5 : 6,
+        top: compact ? 4 : 5,
+        left: compact ? 4 : 5,
         zIndex: 3,
         pointerEvents: 'none',
         display: 'flex',
         flexDirection: 'column',
         alignItems: 'flex-start',
+        transform: compact ? 'scale(0.72)' : 'scale(0.86)',
+        transformOrigin: 'top left',
       }}
     >
       {hasOffer && (
