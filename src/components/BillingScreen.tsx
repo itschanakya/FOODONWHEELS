@@ -102,12 +102,19 @@ export const BillingScreen: React.FC<BillingScreenProps> = ({ onShowToast }) => 
         : undefined,
     [activeOnlineOrderId, onlineOrders]
   );
-  const [orderType, setOrderType] = useState<OrderType>(() =>
-    linkedOnlineOrder &&
-    !/at cart|takeaway|self-pickup/i.test(linkedOnlineOrder.deliveryAddress || '')
-      ? 'Delivery'
-      : 'Takeout'
-  );
+  const inferOrderType = (ord?: typeof linkedOnlineOrder): OrderType => {
+    if (!ord) return 'Dine-In';
+    const addr = ord.deliveryAddress || '';
+    if (/dine-?in/i.test(addr)) return 'Dine-In';
+    if (/takeaway|takeout|self-pickup|at cart/i.test(addr)) return 'Takeout';
+    return 'Delivery';
+  };
+  const [orderType, setOrderType] = useState<OrderType>(() => inferOrderType(linkedOnlineOrder));
+
+  useEffect(() => {
+    setOrderType(inferOrderType(linkedOnlineOrder));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [linkedOnlineOrder?.id]);
   const [showCustomerBar, setShowCustomerBar] = useState(false);
   const [custPadTarget, setCustPadTarget] = useState<'phone' | 'name' | null>(null);
   const [showDiscountBar, setShowDiscountBar] = useState(false);
@@ -711,8 +718,8 @@ export const BillingScreen: React.FC<BillingScreenProps> = ({ onShowToast }) => 
               onChange={(e) => setOrderType(e.target.value as OrderType)}
               aria-label="Order Type"
             >
-              <option value="Takeout">Takeout</option>
               <option value="Dine-In">Dine-In</option>
+              <option value="Takeout">Takeout</option>
               <option value="Delivery">Delivery</option>
             </select>
           </div>
