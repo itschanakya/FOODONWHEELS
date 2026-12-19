@@ -1655,17 +1655,32 @@ export const CustomerDisplayScreen: React.FC = () => {
                                       item.tag === "Today's Special" ? 'special' : 'offer'
                                     }`}
                                     style={{
-                                      fontSize: isFullScreen ? 9.5 : 8,
-                                      padding: '2px 0',
-                                      top: 10,
-                                      right: -34,
+                                      fontSize: isFullScreen ? 9.5 : 8.5,
+                                      padding: '2px 7px',
+                                      top: 6,
+                                      left: 6,
                                     }}
                                   >
                                     {item.tag === "Today's Special"
-                                      ? 'Special'
+                                      ? item.offerText || 'Special'
                                       : item.offerText || 'Offer'}
                                   </span>
                                 )}
+                                {item.discountValue && item.discountValue > 0 ? (
+                                  <span
+                                    className="tile-discount-tag"
+                                    style={{
+                                      fontSize: isFullScreen ? 9.5 : 8.5,
+                                      padding: '2px 7px',
+                                      bottom: 6,
+                                      left: 6,
+                                    }}
+                                  >
+                                    {item.discountPrefix === '₹'
+                                      ? `₹${item.discountValue} OFF`
+                                      : `${item.discountValue}% OFF`}
+                                  </span>
+                                ) : null}
                               </div>
                               <div
                                 className="tile-body"

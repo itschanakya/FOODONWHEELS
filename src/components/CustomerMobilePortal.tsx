@@ -1291,6 +1291,13 @@ export const CustomerMobilePortal: React.FC<CustomerMobilePortalProps> = ({
                                         : `⚡ ${m.offerText || 'Offer'}`}
                                     </span>
                                   )}
+                                  {m.discountValue && m.discountValue > 0 ? (
+                                    <span className="mob-discount-tag">
+                                      {m.discountPrefix === '₹'
+                                        ? `₹${m.discountValue} OFF`
+                                        : `${m.discountValue}% OFF`}
+                                    </span>
+                                  ) : null}
                                 </div>
                                 <div className="mob-dish-name">{m.name}</div>
                                 <div className="mob-dish-price">

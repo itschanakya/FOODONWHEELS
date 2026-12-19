@@ -498,8 +498,40 @@ input[type='number'] {
 }
 
 .tile-promo-tag.offer {
-  background: #e11d48;
+  background: linear-gradient(135deg, #e11d48, #f43f5e);
   color: #fff;
+}
+
+.tile-discount-tag {
+  position: absolute;
+  bottom: 7px;
+  left: 7px;
+  background: linear-gradient(135deg, #059669, #10b981);
+  color: #ffffff;
+  border-radius: 6px;
+  font-size: 10px;
+  font-weight: 800;
+  padding: 2px 8px;
+  letter-spacing: 0.03em;
+  text-transform: uppercase;
+  box-shadow: 0 2px 6px rgba(5, 150, 105, 0.35);
+  z-index: 2;
+  pointer-events: none;
+  white-space: nowrap;
+}
+
+.mob-discount-tag {
+  display: inline-flex;
+  align-items: center;
+  background: linear-gradient(135deg, #059669, #10b981);
+  color: #ffffff;
+  border-radius: 5px;
+  font-size: 10px;
+  font-weight: 800;
+  padding: 2px 6px;
+  letter-spacing: 0.03em;
+  text-transform: uppercase;
+  white-space: nowrap;
 }
 
 .tile-body {

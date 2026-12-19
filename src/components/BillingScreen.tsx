@@ -697,6 +697,13 @@ export const BillingScreen: React.FC<BillingScreenProps> = ({ onShowToast }) => 
                         : item.offerText || 'Offer'}
                     </span>
                   )}
+                  {item.discountValue && item.discountValue > 0 ? (
+                    <span className="tile-discount-tag">
+                      {item.discountPrefix === '₹'
+                        ? `₹${item.discountValue} OFF`
+                        : `${item.discountValue}% OFF`}
+                    </span>
+                  ) : null}
                 </div>
                 <div className="tile-body">
                   <div className="tile-title-row">
