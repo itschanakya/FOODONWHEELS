@@ -446,11 +446,10 @@ input[type='number'] {
 }
 
 .menu-tiles .tile-promo-tag {
-  top: 10px;
-  right: -34px;
-  width: 105px;
-  font-size: 8px;
-  padding: 2px 0;
+  top: 6px;
+  left: 6px;
+  font-size: 9px;
+  padding: 2px 7px;
 }
 
 .menu-tile:hover {
@@ -476,16 +475,18 @@ input[type='number'] {
 
 .tile-promo-tag {
   position: absolute;
-  top: 15px;
-  right: -30px;
-  width: 118px;
-  text-align: center;
-  transform: rotate(45deg);
-  font-size: 9.5px;
+  top: 8px;
+  left: 8px;
+  max-width: calc(100% - 16px);
+  border-radius: 6px;
+  font-size: 10px;
   font-weight: 800;
-  padding: 3px 0;
+  padding: 3px 8px;
   text-transform: uppercase;
-  letter-spacing: 0.04em;
+  letter-spacing: 0.03em;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
   box-shadow: 0 2px 6px rgba(0, 0, 0, 0.25);
   z-index: 2;
   pointer-events: none;
