@@ -13,7 +13,7 @@ import {
   UtensilsCrossed,
 } from 'lucide-react';
 import { usePos } from '../store/PosContext';
-import type { Bill, PaymentMode } from '../types';
+import type { Bill } from '../types';
 import { formatCurrency, formatDateTime } from '../utils/inventory';
 import { ReceiptModal } from './ReceiptModal';
 
