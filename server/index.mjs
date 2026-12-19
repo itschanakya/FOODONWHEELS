@@ -258,6 +258,7 @@ function readPublicState() {
 app.get('/api/health', (_req, res) => {
   res.json({
     ok: true,
+    app: 'food-on-wheels',
     db: isCloudConfigured() ? 'sqlite+cloud' : 'sqlite',
     cloudSync: isCloudConfigured(),
     lastCloudSyncAt,
@@ -868,7 +869,7 @@ if (fs.existsSync(path.join(distDir, 'index.html'))) {
   });
 }
 
-const PORT = Number(process.env.PORT) || 4000;
+const PORT = Number(process.env.PORT) || 4177;
 const HOST = process.env.PORT ? '0.0.0.0' : '127.0.0.1';
 app.listen(PORT, HOST, () => {
   console.log(`FrostByte POS SQLite API running on http://${HOST}:${PORT} (DB: ${DB_PATH})`);

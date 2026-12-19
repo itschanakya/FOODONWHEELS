@@ -140,7 +140,7 @@ export const CustomerDisplayScreen: React.FC = () => {
       window.location.hostname === '127.0.0.1';
     const baseOrigin =
       isLocal && lanHost
-        ? `${window.location.protocol}//${lanHost}:${window.location.port || '5173'}`
+        ? `${window.location.protocol}//${lanHost}:${window.location.port || '5177'}`
         : window.location.origin;
     const portalUrl = `${baseOrigin}/?portal=1&cart=${encodeURIComponent(effectiveCounterId)}`;
     QRCode.toDataURL(portalUrl, {
