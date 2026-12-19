@@ -16,6 +16,7 @@ import {
   Utensils,
 } from 'lucide-react';
 import { BrandLogo } from './BrandLogo';
+import { OfferHangingTag } from './OfferHangingTag';
 import { SEED_MENU_ITEMS } from '../data/seed';
 import type { MenuItem } from '../types';
 import { formatCurrency, formatDateTime } from '../utils/inventory';
@@ -1649,38 +1650,19 @@ export const CustomerDisplayScreen: React.FC = () => {
                                 {item.image && (
                                   <img src={item.image} alt={item.name} className="tile-photo" />
                                 )}
-                                {item.tag && (
-                                  <span
-                                    className={`tile-promo-tag ${
-                                      item.tag === "Today's Special" ? 'special' : 'offer'
-                                    }`}
-                                    style={{
-                                      fontSize: isFullScreen ? 9.5 : 8.5,
-                                      padding: '2px 7px',
-                                      top: 6,
-                                      left: 6,
-                                    }}
-                                  >
-                                    {item.tag === "Today's Special"
-                                      ? item.offerText || 'Special'
-                                      : item.offerText || 'Offer'}
-                                  </span>
-                                )}
-                                {item.discountValue && item.discountValue > 0 ? (
-                                  <span
-                                    className="tile-discount-tag"
-                                    style={{
-                                      fontSize: isFullScreen ? 9.5 : 8.5,
-                                      padding: '2px 7px',
-                                      bottom: 6,
-                                      left: 6,
-                                    }}
-                                  >
-                                    {item.discountPrefix === '₹'
-                                      ? `₹${item.discountValue} OFF`
-                                      : `${item.discountValue}% OFF`}
-                                  </span>
-                                ) : null}
+                                <OfferHangingTag
+                                  offerLabel={
+                                    item.tag
+                                      ? item.tag === "Today's Special"
+                                        ? item.offerText || 'Special'
+                                        : item.offerText || 'Offer'
+                                      : undefined
+                                  }
+                                  isSpecial={item.tag === "Today's Special"}
+                                  discountValue={item.discountValue}
+                                  discountPrefix={item.discountPrefix}
+                                  compact={!isFullScreen}
+                                />
                               </div>
                               <div
                                 className="tile-body"

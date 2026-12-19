@@ -446,10 +446,10 @@ input[type='number'] {
 }
 
 .menu-tiles .tile-promo-tag {
-  top: 6px;
-  left: 6px;
+  top: 7px;
+  left: 7px;
   font-size: 9px;
-  padding: 2px 7px;
+  padding: 2px 8px 2px 15px;
 }
 
 .menu-tile:hover {
@@ -477,28 +477,61 @@ input[type='number'] {
   position: absolute;
   top: 8px;
   left: 8px;
-  max-width: calc(100% - 16px);
-  border-radius: 6px;
-  font-size: 10px;
+  max-width: calc(100% - 18px);
+  border-radius: 5px 8px 8px 5px;
+  font-size: 9.5px;
   font-weight: 800;
-  padding: 3px 8px;
+  padding: 3px 9px 3px 17px;
   text-transform: uppercase;
-  letter-spacing: 0.03em;
+  letter-spacing: 0.04em;
   white-space: nowrap;
-  overflow: hidden;
+  overflow: visible;
   text-overflow: ellipsis;
-  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.25);
+  box-shadow: 0 4px 10px rgba(0, 0, 0, 0.3);
+  border: 1px solid rgba(255, 255, 255, 0.3);
+  transform: rotate(-4deg);
+  transform-origin: 6px 50%;
   z-index: 2;
   pointer-events: none;
 }
 
+.tile-promo-tag::before {
+  content: '';
+  position: absolute;
+  left: 6px;
+  top: 50%;
+  transform: translateY(-50%);
+  width: 5.5px;
+  height: 5.5px;
+  border-radius: 50%;
+  background: #ffffff;
+  box-shadow: inset 0 1px 2px rgba(0, 0, 0, 0.35);
+}
+
+.tile-promo-tag::after {
+  content: '';
+  position: absolute;
+  left: -6px;
+  top: -5px;
+  width: 12px;
+  height: 10px;
+  border: 1.5px solid #dc2626;
+  border-radius: 50%;
+  transform: rotate(-28deg);
+  pointer-events: none;
+}
+
 .tile-promo-tag.special {
-  background: #f59e0b;
+  background: linear-gradient(135deg, #f59e0b 0%, #d97706 100%);
   color: #fff;
 }
 
+.tile-promo-tag.special::after {
+  border-color: #d97706;
+}
+
 .tile-promo-tag.offer {
-  background: linear-gradient(135deg, #e11d48, #f43f5e);
+  background: linear-gradient(135deg, #dc2626 0%, #b91c1c 100%);
   color: #fff;
 }
 
@@ -508,16 +541,31 @@ input[type='number'] {
   left: 7px;
   background: linear-gradient(135deg, #059669, #10b981);
   color: #ffffff;
-  border-radius: 6px;
-  font-size: 10px;
+  border-radius: 5px 8px 8px 5px;
+  font-size: 9.5px;
   font-weight: 800;
-  padding: 2px 8px;
+  padding: 2px 8px 2px 15px;
   letter-spacing: 0.03em;
   text-transform: uppercase;
-  box-shadow: 0 2px 6px rgba(5, 150, 105, 0.35);
+  box-shadow: 0 3px 8px rgba(5, 150, 105, 0.38);
+  border: 1px solid rgba(255, 255, 255, 0.28);
+  transform: rotate(-2deg);
   z-index: 2;
   pointer-events: none;
   white-space: nowrap;
+}
+
+.tile-discount-tag::before {
+  content: '';
+  position: absolute;
+  left: 5px;
+  top: 50%;
+  transform: translateY(-50%);
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  background: #ffffff;
+  box-shadow: inset 0 1px 2px rgba(0, 0, 0, 0.3);
 }
 
 .mob-discount-tag {

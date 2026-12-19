@@ -23,6 +23,7 @@ import {
   X,
 } from 'lucide-react';
 import { CART_SETTINGS } from '../data/seed';
+import { OfferHangingTag } from './OfferHangingTag';
 import { usePos } from '../store/PosContext';
 import type { Bill, MenuItem, PaymentSplit } from '../types';
 import { formatCurrency, getUsableStock } from '../utils/inventory';
@@ -686,24 +687,19 @@ export const BillingScreen: React.FC<BillingScreenProps> = ({ onShowToast }) => 
                   {inCartQty > 0 && (
                     <span className="tile-qty-badge">{inCartQty}</span>
                   )}
-                  {item.tag && (
-                    <span
-                      className={`tile-promo-tag ${
-                        item.tag === "Today's Special" ? 'special' : 'offer'
-                      }`}
-                    >
-                      {item.tag === "Today's Special"
-                        ? item.offerText || 'Best Seller'
-                        : item.offerText || 'Offer'}
-                    </span>
-                  )}
-                  {item.discountValue && item.discountValue > 0 ? (
-                    <span className="tile-discount-tag">
-                      {item.discountPrefix === '₹'
-                        ? `₹${item.discountValue} OFF`
-                        : `${item.discountValue}% OFF`}
-                    </span>
-                  ) : null}
+                  <OfferHangingTag
+                    offerLabel={
+                      item.tag
+                        ? item.tag === "Today's Special"
+                          ? item.offerText || 'Best Seller'
+                          : item.offerText || 'Offer'
+                        : undefined
+                    }
+                    isSpecial={item.tag === "Today's Special"}
+                    discountValue={item.discountValue}
+                    discountPrefix={item.discountPrefix}
+                    compact
+                  />
                 </div>
                 <div className="tile-body">
                   <div className="tile-title-row">
