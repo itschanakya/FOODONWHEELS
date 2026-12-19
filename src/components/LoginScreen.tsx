@@ -40,7 +40,7 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({
   cartCounts = {},
   onUpdateCart,
 }) => {
-  const { loginStaff, menuItems } = usePos();
+  const { loginStaff, menuItems, staffUsers } = usePos();
 
   const [userId, setUserId] = useState('');
   const [password, setPassword] = useState('');
@@ -403,16 +403,36 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({
             <form onSubmit={handleSubmit} className="site-hero-login-form">
               <label className="field" style={{ gap: 5 }}>
                 <span style={{ fontSize: 12.5, fontWeight: 700, color: '#1f2937' }}>User ID</span>
-                <input
-                  type="text"
-                  className="login-pill-input"
-                  value={userId}
-                  onChange={(e) => {
-                    setUserId(e.target.value);
-                    setError('');
-                  }}
-                  placeholder="Enter your user ID"
-                />
+                {staffUsers && staffUsers.length > 0 ? (
+                  <select
+                    className="login-pill-input"
+                    value={userId}
+                    onChange={(e) => {
+                      setUserId(e.target.value);
+                      setPassword('');
+                      setError('');
+                      if (e.target.value) pinInputRef.current?.focus();
+                    }}
+                  >
+                    <option value="">Select your User ID</option>
+                    {staffUsers.map((u) => (
+                      <option key={u.userId} value={u.userId.toUpperCase()}>
+                        {u.userId.toUpperCase()} — {u.displayName} ({u.role})
+                      </option>
+                    ))}
+                  </select>
+                ) : (
+                  <input
+                    type="text"
+                    className="login-pill-input"
+                    value={userId}
+                    onChange={(e) => {
+                      setUserId(e.target.value);
+                      setError('');
+                    }}
+                    placeholder="Enter your user ID"
+                  />
+                )}
               </label>
 
               <label className="field" style={{ gap: 5 }}>
@@ -423,6 +443,7 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({
                     type={showPin ? 'text' : 'password'}
                     inputMode="numeric"
                     pattern="[0-9]*"
+                    autoComplete="off"
                     value={password}
                     onChange={(e) => {
                       setPassword(e.target.value.replace(/\D/g, '').slice(0, 12));

@@ -23,12 +23,12 @@ if not exist "dist\index.html" (
 )
 
 set "POS_PORT=4177"
-set "URL=http://127.0.0.1:%POS_PORT%"
+set "URL=http://localhost:%POS_PORT%"
 
 netstat -ano | findstr ":%POS_PORT% " | findstr "LISTENING" >nul 2>&1
 if errorlevel 1 (
   echo Starting Food on Wheels POS server on %URL% ...
-  start "Food on Wheels POS Server" /min cmd /c "node server/index.mjs"
+  start "Food on Wheels POS Server" cmd /k "node server/index.mjs"
   set /a TRIES=0
   :WAIT_SERVER
   set /a TRIES+=1
@@ -41,8 +41,5 @@ if errorlevel 1 (
   )
 )
 
-echo.
-echo   Food on Wheels POS is running at: %URL%
-echo.
 start "" "%URL%"
 exit /b 0

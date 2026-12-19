@@ -254,6 +254,11 @@ function readPublicState() {
     menuItems: full.menuItems,
     locations: full.locations,
     counterProperties: full.counterProperties,
+    staffUsers: readStaffPublic().map(({ userId, displayName, role }) => ({
+      userId,
+      displayName,
+      role,
+    })),
     appSettings: {
       cartName: s.cartName,
       address: s.address,
@@ -1069,9 +1074,20 @@ if (fs.existsSync(path.join(distDir, 'index.html'))) {
 }
 
 const PORT = Number(process.env.PORT) || 4177;
-const HOST = process.env.PORT ? '0.0.0.0' : '127.0.0.1';
+const HOST = '0.0.0.0';
 app.listen(PORT, HOST, () => {
-  console.log(`FrostByte POS SQLite API running on http://${HOST}:${PORT} (DB: ${DB_PATH})`);
+  console.log('');
+  console.log(`  Food on Wheels POS running (DB: ${DB_PATH})`);
+  console.log(`  -> Local:   http://localhost:${PORT}/`);
+  const nets = os.networkInterfaces();
+  for (const name of Object.keys(nets)) {
+    for (const net of nets[name] || []) {
+      if (net.family === 'IPv4' && !net.internal) {
+        console.log(`  -> Network: http://${net.address}:${PORT}/`);
+      }
+    }
+  }
+  console.log('');
   // Take an initial backup if none exists in the last hour, then auto-backup every 1 hour
   try {
     const existing = fs
