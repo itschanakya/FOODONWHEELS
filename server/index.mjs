@@ -703,9 +703,20 @@ app.patch('/api/online-orders/:id', requireAuth(), (req, res) => {
     } else {
       db.prepare('UPDATE online_orders SET status = ? WHERE id = ?').run(status, id);
     }
+  } else if (billNo !== undefined) {
+    db.prepare('UPDATE online_orders SET bill_no = ? WHERE id = ?').run(billNo, id);
   }
   if (paidSignal !== undefined) {
     db.prepare('UPDATE online_orders SET paid_signal = ? WHERE id = ?').run(paidSignal, id);
+  }
+  if (status === 'Delivered') {
+    const ordRow = db.prepare('SELECT bill_no FROM online_orders WHERE id = ?').get(id);
+    if (ordRow?.bill_no) {
+      db.prepare("UPDATE bills SET fulfillment_status = 'Served', served_at = COALESCE(?, served_at) WHERE bill_no = ?").run(
+        servedAt || new Date().toISOString(),
+        ordRow.bill_no
+      );
+    }
   }
   bumpStateVersion();
   scheduleCloudPush();
