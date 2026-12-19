@@ -2,7 +2,9 @@ export type Role = 'Counter' | 'Manager' | 'Admin';
 
 export interface StaffUser {
   userId: string;
-  password: string;
+  /** Write-only: set to change a PIN. The server never sends PINs back. */
+  password?: string;
+  weakPin?: boolean;
   role: Role;
   displayName: string;
   phone?: string;
@@ -36,7 +38,7 @@ export interface Ingredient {
 export interface StockBatch {
   id: string;
   ingredientId: string;
-  locationId: string; // e.g. 'counter-a', 'counter-b', 'main-store', 'warehouse'
+  locationId: string; // e.g. 'counter-a', 'counter-b', 'main-store'
   batchNo: string;
   expiryDate: string; // YYYY-MM-DD
   qtyInitial: number;
@@ -220,7 +222,7 @@ export interface DemandOrder {
   createdAt: string;
   createdBy: Role;
   fromLocationId: string; // requesting counter, e.g. 'counter-a'
-  supplySourceId: string; // 'main-store' | 'warehouse' | 'counter-b' | 'vendor-...'
+  supplySourceId: string; // 'main-store' | 'counter-b' | 'vendor-...'
   status: DemandStatus;
   lines: DemandLine[];
   managerNote?: string;
@@ -230,7 +232,7 @@ export interface DemandOrder {
 export interface StoreLocation {
   id: string;
   name: string;
-  type: 'Counter' | 'MainStore' | 'Warehouse';
+  type: 'Counter' | 'MainStore';
   address?: string;
   geotag?: string;
   createdByManager?: string;

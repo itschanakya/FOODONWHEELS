@@ -9,6 +9,7 @@ import { CustomerDisplayScreen } from './components/CustomerDisplayScreen';
 import { DayEndReportScreen } from './components/DayEndReportScreen';
 import { DemandScreen } from './components/DemandScreen';
 import { LoginScreen } from './components/LoginScreen';
+import { PinSecurityPrompt } from './components/PinSecurityPrompt';
 import { OnlineOrdersScreen } from './components/OnlineOrdersScreen';
 import { OrdersScreen } from './components/OrdersScreen';
 import { RecipesScreen } from './components/RecipesScreen';
@@ -31,6 +32,7 @@ const PosShell: React.FC = () => {
     allowedCounterIds,
     onlineOrders,
     demands,
+    authReady,
   } = usePos();
   const [activeTab, setActiveTabState] = useState<ScreenTab>(() => {
     const saved = sessionStorage.getItem('fow_active_tab') as ScreenTab | null;
@@ -204,6 +206,11 @@ const PosShell: React.FC = () => {
     return () => window.removeEventListener('keydown', handler);
   }, [role]);
 
+  if (!authReady) {
+    // Waiting for the server to validate any stored session token
+    return null;
+  }
+
   if (!isAuthenticated) {
     return (
       <>
@@ -228,6 +235,7 @@ const PosShell: React.FC = () => {
 
   return (
     <div className={`app-shell ${activeTab === 'billing' ? 'pos-locked' : ''}`}>
+      <PinSecurityPrompt />
       <TopBar
         activeTab={activeTab}
         setActiveTab={setActiveTab}

@@ -50,7 +50,7 @@ export const StockScreen: React.FC<StockScreenProps> = ({ onShowToast }) => {
 
   const canViewAllLocations = role === 'Manager' || role === 'Admin';
   const sortedLocations = useMemo(() => {
-    const rank = (t: string) => (t === 'Warehouse' ? 0 : t === 'MainStore' ? 1 : 2);
+    const rank = (t: string) => (t === 'MainStore' ? 0 : 1);
     return [...locations]
       .filter((l) => {
         if (role === 'Manager' && allowedCounterIds && l.type === 'Counter') {
@@ -390,7 +390,7 @@ export const StockScreen: React.FC<StockScreenProps> = ({ onShowToast }) => {
               {canViewAllLocations &&
                 sortedLocations.map((loc) => (
                   <th key={loc.id}>
-                    {loc.id === 'warehouse' ? 'Warehouse' : loc.name.split(' (')[0]}
+                    {loc.name.split(' (')[0]}
                   </th>
                 ))}
               <th>Expired</th>

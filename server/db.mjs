@@ -2,6 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { DatabaseSync } from 'node:sqlite';
+import { hashPin, isHashed } from './auth.mjs';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 export const DB_PATH = process.env.DB_PATH || path.join(__dirname, 'pos.db');
@@ -16,7 +17,13 @@ export function initSchema() {
       user_id TEXT PRIMARY KEY,
       password TEXT NOT NULL,
       role TEXT NOT NULL,
-      display_name TEXT NOT NULL
+      display_name TEXT NOT NULL,
+      counter_id TEXT
+    );
+
+    CREATE TABLE IF NOT EXISTS auth_meta (
+      key TEXT PRIMARY KEY,
+      value TEXT NOT NULL
     );
 
     CREATE TABLE IF NOT EXISTS ingredients (
@@ -187,7 +194,7 @@ export function initSchema() {
     "ALTER TABLE online_orders ADD COLUMN counter_id TEXT NOT NULL DEFAULT 'counter-a';",
     "ALTER TABLE online_orders ADD COLUMN served_at TEXT;",
     "ALTER TABLE demands ADD COLUMN from_location_id TEXT NOT NULL DEFAULT 'counter-a';",
-    "ALTER TABLE demands ADD COLUMN supply_source_id TEXT NOT NULL DEFAULT 'warehouse';",
+    "ALTER TABLE demands ADD COLUMN supply_source_id TEXT NOT NULL DEFAULT 'main-store';",
     "ALTER TABLE menu_items ADD COLUMN is_active INTEGER NOT NULL DEFAULT 1;",
     "ALTER TABLE menu_items ADD COLUMN last_active_by TEXT;",
     "ALTER TABLE menu_items ADD COLUMN last_active_at TEXT;",
@@ -269,7 +276,6 @@ export function seedIfEmpty(force = false) {
 
   if (force) {
     const tables = [
-      'staff_users',
       'ingredients',
       'stock_batches',
       'inventory_ledger',
@@ -294,7 +300,7 @@ export function seedIfEmpty(force = false) {
     "ALTER TABLE online_orders ADD COLUMN counter_id TEXT NOT NULL DEFAULT 'counter-a';",
     "ALTER TABLE online_orders ADD COLUMN served_at TEXT;",
     "ALTER TABLE demands ADD COLUMN from_location_id TEXT NOT NULL DEFAULT 'counter-a';",
-    "ALTER TABLE demands ADD COLUMN supply_source_id TEXT NOT NULL DEFAULT 'warehouse';",
+    "ALTER TABLE demands ADD COLUMN supply_source_id TEXT NOT NULL DEFAULT 'main-store';",
     "ALTER TABLE menu_items ADD COLUMN is_active INTEGER NOT NULL DEFAULT 1;",
     "ALTER TABLE menu_items ADD COLUMN last_active_by TEXT;",
     "ALTER TABLE menu_items ADD COLUMN last_active_at TEXT;",
@@ -308,15 +314,6 @@ export function seedIfEmpty(force = false) {
       // already exists
     }
   }
-
-  // Staff Users
-  const insUser = db.prepare(
-    'INSERT OR IGNORE INTO staff_users (user_id, password, role, display_name) VALUES (?, ?, ?, ?)'
-  );
-  insUser.run('counter', '123', 'Counter', 'Counter Staff');
-  insUser.run('warehouse', '456', 'Warehouse', 'Frozen Warehouse');
-  insUser.run('manager', '1234', 'Manager', 'Cart Manager');
-  insUser.run('admin', '9999', 'Admin', 'Owner / Admin');
 
   // Ingredients
   const ingredients = [
@@ -387,20 +384,17 @@ export function seedIfEmpty(force = false) {
   );
   for (const row of ingredients) insIng.run(...row);
 
-  // Stock Batches (Counter A, Counter B, Main Store / Frozen Warehouse)
+  // Stock Batches (Counter A, Counter B, Main Store)
   const batches = [];
   ingredients.forEach(([id, , unit, reorderLevel, , category], idx) => {
     const code = id.replace('ing-', '').toUpperCase().slice(0, 6);
     const counterQty = unit === 'g' || unit === 'ml' ? Math.max(reorderLevel * 3, 1500) : Math.max(reorderLevel * 2, 40);
-    const warehouseQty = unit === 'g' || unit === 'ml' ? counterQty * 4 : counterQty * 5;
+    const bulkQty = unit === 'g' || unit === 'ml' ? counterQty * 4 : counterQty * 5;
     const expiryDays = category === 'Veggies' || category === 'Bakery' ? 5 + (idx % 4) : category === 'Packaging' ? 365 : 30 + (idx % 30);
     batches.push([`b-ca-${id}`, id, 'counter-a', `${code}-CA1`, offsetDate(expiryDays), counterQty, counterQty, todayIso(24)]);
     batches.push([`b-cb-${id}`, id, 'counter-b', `${code}-CB1`, offsetDate(expiryDays), Math.round(counterQty * 0.75), Math.round(counterQty * 0.75), todayIso(24)]);
-    if (category === 'Frozen') {
-      batches.push([`b-wh-${id}`, id, 'warehouse', `${code}-WH1`, offsetDate(60), warehouseQty, warehouseQty, todayIso(48)]);
-    } else {
-      batches.push([`b-ms-${id}`, id, 'main-store', `${code}-MS1`, offsetDate(expiryDays + 15), warehouseQty, warehouseQty, todayIso(48)]);
-    }
+    const mainStoreExpiry = category === 'Frozen' ? 60 : expiryDays + 15;
+    batches.push([`b-ms-${id}`, id, 'main-store', `${code}-MS1`, offsetDate(mainStoreExpiry), bulkQty, bulkQty, todayIso(48)]);
   });
   const insBatch = db.prepare(
     'INSERT INTO stock_batches (id, ingredient_id, location_id, batch_no, expiry_date, qty_initial, qty_remaining, received_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)'
@@ -473,7 +467,7 @@ export function seedIfEmpty(force = false) {
   const insDem = db.prepare(
     'INSERT INTO demands (id, demand_no, from_location_id, supply_source_id, created_at, created_by, status, lines_json, manager_note, reject_reason) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)'
   );
-  insDem.run('dem-101', 'DEM-101', 'counter-a', 'warehouse', todayIso(2), 'Counter', 'Requested', JSON.stringify([
+  insDem.run('dem-101', 'DEM-101', 'counter-a', 'main-store', todayIso(2), 'Counter', 'Requested', JSON.stringify([
     { ingredientId: 'ing-fries-9mm', ingredientName: 'French Fries 9mm', unit: 'g', demandedQty: 2000 },
     { ingredientId: 'ing-chk-momo', ingredientName: 'Chicken Momo', unit: 'pcs', demandedQty: 30 },
   ]), null, null);
@@ -501,4 +495,126 @@ export function seedIfEmpty(force = false) {
     'INSERT INTO audit_logs (id, timestamp, actor_role, action, details) VALUES (?, ?, ?, ?, ?)'
   );
   insAud.run('aud-1', todayIso(6), 'Admin', 'Database Initialized', 'SQLite pos.db seeded with Food on Wheels Excel menu & ingredients');
+}
+
+// ---------------------------------------------------------------------------
+// Auth / staff + Warehouse removal migrations (idempotent, run at every startup)
+// ---------------------------------------------------------------------------
+const DEFAULT_STAFF = [
+  ['counter', '123', 'Counter', 'Counter A', 'counter-a'],
+  ['manager', '1234', 'Manager', 'Cart Manager', null],
+  ['admin', '9999', 'Admin', 'Owner / Admin', null],
+];
+
+export function getAuthMeta(key) {
+  const row = db.prepare('SELECT value FROM auth_meta WHERE key = ?').get(key);
+  return row ? row.value : null;
+}
+
+export function setAuthMeta(key, value) {
+  db.prepare('INSERT OR REPLACE INTO auth_meta (key, value) VALUES (?, ?)').run(key, String(value));
+}
+
+/** Staff: ensure counter_id column, import legacy kv staff, hash plaintext PINs, drop Warehouse user. */
+export function migrateStaffUsers() {
+  for (const col of [
+    'counter_id TEXT',
+    'weak_pin INTEGER NOT NULL DEFAULT 0',
+    'must_change INTEGER',
+    'profile_json TEXT',
+  ]) {
+    try {
+      db.exec(`ALTER TABLE staff_users ADD COLUMN ${col};`);
+    } catch {
+      // already exists
+    }
+  }
+
+  // Import legacy staffUsers blob from app_kv (client-managed) then remove it.
+  const kvRow = db.prepare("SELECT value_json FROM app_kv WHERE key = 'staffUsers'").get();
+  if (kvRow) {
+    try {
+      const legacy = JSON.parse(kvRow.value_json);
+      if (Array.isArray(legacy)) {
+        const upsert = db.prepare(
+          'INSERT OR REPLACE INTO staff_users (user_id, password, role, display_name, counter_id, profile_json) VALUES (?, ?, ?, ?, ?, ?)'
+        );
+        for (const u of legacy) {
+          if (!u?.userId || !u?.role) continue;
+          const pin = String(u.password ?? '').replace(/\D/g, '') || '123456';
+          upsert.run(String(u.userId).trim().toLowerCase(), pin, u.role, u.displayName || u.userId, u.counterId || null, JSON.stringify({ phone: u.phone, assignedCounterIds: u.assignedCounterIds, shiftName: u.shiftName, managerId: u.managerId }));
+        }
+      }
+    } catch {
+      // ignore malformed legacy data
+    }
+    db.prepare("DELETE FROM app_kv WHERE key = 'staffUsers'").run();
+  }
+
+  // Remove Warehouse login
+  db.prepare("DELETE FROM staff_users WHERE LOWER(user_id) = 'warehouse' OR role = 'Warehouse'").run();
+
+  // Seed defaults only when there is no account for that role
+  const hasRole = db.prepare('SELECT 1 FROM staff_users WHERE role = ? LIMIT 1');
+  const ins = db.prepare(
+    'INSERT OR IGNORE INTO staff_users (user_id, password, role, display_name, counter_id) VALUES (?, ?, ?, ?, ?)'
+  );
+  for (const [uid, pin, role, name, counterId] of DEFAULT_STAFF) {
+    if (!hasRole.get(role)) ins.run(uid, pin, role, name, counterId);
+  }
+
+  // Legacy default migration
+  db.prepare("UPDATE staff_users SET password = '9999' WHERE LOWER(user_id) = 'admin' AND password = 'admin123'").run();
+
+  // Hash every remaining plaintext PIN
+  const rows = db.prepare('SELECT user_id, password FROM staff_users').all();
+  const upd = db.prepare('UPDATE staff_users SET password = ?, weak_pin = ? WHERE user_id = ?');
+  for (const r of rows) {
+    if (!isHashed(r.password)) {
+      upd.run(hashPin(r.password), String(r.password).length < 6 ? 1 : 0, r.user_id);
+    }
+  }
+  // Owner must replace the shipped default Admin PIN on first login
+  db.prepare("UPDATE staff_users SET must_change = 1 WHERE LOWER(user_id) = 'admin' AND weak_pin = 1 AND must_change IS NULL").run();
+}
+
+/** Warehouse stock location -> Main Store. Safe to run repeatedly. */
+export function purgeWarehouseData() {
+  db.prepare("UPDATE stock_batches SET location_id = 'main-store' WHERE location_id = 'warehouse'").run();
+  db.prepare("UPDATE demands SET supply_source_id = 'main-store' WHERE supply_source_id = 'warehouse'").run();
+  db.prepare("UPDATE demands SET from_location_id = 'main-store' WHERE from_location_id = 'warehouse'").run();
+  const locRow = db.prepare("SELECT value_json FROM app_kv WHERE key = 'locations'").get();
+  if (locRow) {
+    try {
+      const locs = JSON.parse(locRow.value_json);
+      if (Array.isArray(locs)) {
+        const cleaned = locs.filter((l) => l?.id !== 'warehouse' && l?.type !== 'Warehouse');
+        if (cleaned.length !== locs.length) {
+          db.prepare("UPDATE app_kv SET value_json = ? WHERE key = 'locations'").run(JSON.stringify(cleaned));
+        }
+      }
+    } catch {
+      // ignore
+    }
+  }
+}
+
+/** Same cleanup for an in-memory state payload (backup restore / cloud pull / client sync). */
+export function sanitizeIncomingState(s) {
+  if (!s || typeof s !== 'object') return s;
+  const fix = (id) => (id === 'warehouse' ? 'main-store' : id);
+  if (Array.isArray(s.batches)) s.batches = s.batches.map((b) => ({ ...b, locationId: fix(b.locationId) }));
+  if (Array.isArray(s.demands)) {
+    s.demands = s.demands.map((d) => ({
+      ...d,
+      supplySourceId: fix(d.supplySourceId),
+      fromLocationId: fix(d.fromLocationId),
+    }));
+  }
+  if (Array.isArray(s.locations)) {
+    s.locations = s.locations.filter((l) => l?.id !== 'warehouse' && l?.type !== 'Warehouse');
+  }
+  // Staff accounts are server-owned; never accept them from client payloads.
+  delete s.staffUsers;
+  return s;
 }

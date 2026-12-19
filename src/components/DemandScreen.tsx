@@ -733,7 +733,7 @@ export const DemandScreen: React.FC<DemandScreenProps> = ({ onShowToast }) => {
         </div>
       </div>
 
-      {/* COUNTER / MANAGER-TO-WAREHOUSE VIEW: TAB 1 — LEFT CATEGORY SIDEBAR + BEAUTIFUL DEMAND TABLE */}
+      {/* COUNTER-TO-MAIN-STORE VIEW: TAB 1 — LEFT CATEGORY SIDEBAR + BEAUTIFUL DEMAND TABLE */}
       {((isCounter && counterTab === 'new') || (isManager && managerTab === 'new')) && (
         <div className="demand-cat-layout">
           <aside className="pos-cat-rail demand-cat-rail" aria-label="Ingredient categories">
@@ -1015,7 +1015,7 @@ export const DemandScreen: React.FC<DemandScreenProps> = ({ onShowToast }) => {
         </div>
       )}
 
-      {/* MANAGER / WAREHOUSE VIEW: 3-COLUMN REVIEW & DISPATCH (MATCHING COUNTER UI) */}
+      {/* MANAGER / MAIN STORE VIEW: 3-COLUMN REVIEW & DISPATCH (MATCHING COUNTER UI) */}
       {!isCounter && managerTab === 'review' && (
         <div className="demand-cat-layout">
           {/* Left Sidebar: Demands List */}

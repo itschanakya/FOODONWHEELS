@@ -19,7 +19,7 @@ import {
 } from 'lucide-react';
 import { BrandLogo } from './BrandLogo';
 import { usePos } from '../store/PosContext';
-import type { OnlineOrderStatus } from '../types';
+import type { CustomerProfile, OnlineOrder, OnlineOrderStatus } from '../types';
 import { formatCurrency, formatDateTime } from '../utils/inventory';
 import { downloadCustomerBillPdf } from '../utils/pdfBill';
 import type { ConfirmationResult } from 'firebase/auth';
@@ -57,9 +57,9 @@ export const CustomerMobilePortal: React.FC<CustomerMobilePortalProps> = ({
 }) => {
   const {
     menuItems,
-    onlineOrders,
+    onlineOrders: localOrders,
     bills,
-    customers,
+    customers: localCustomers,
     locations,
     activeCounterId,
     appSettings,
@@ -290,6 +290,49 @@ export const CustomerMobilePortal: React.FC<CustomerMobilePortalProps> = ({
     0
   );
   const grandTotal = Number((subtotal + gstTotal).toFixed(2));
+
+  // Customers are not signed in: order tracking & loyalty come from a minimal public endpoint
+  // (the full staff state is never sent to unauthenticated visitors).
+  const [publicOrders, setPublicOrders] = useState<OnlineOrder[]>([]);
+  const [publicCustomer, setPublicCustomer] = useState<CustomerProfile | null>(null);
+  const portalPhone = custPhone.replace(/\D/g, '');
+  useEffect(() => {
+    if (!activeOrderId && portalPhone.length < 10) {
+      setPublicOrders([]);
+      setPublicCustomer(null);
+      return;
+    }
+    let cancelled = false;
+    const load = async () => {
+      try {
+        const qs = new URLSearchParams();
+        if (activeOrderId) qs.set('orderId', activeOrderId);
+        if (portalPhone.length >= 10) qs.set('phone', portalPhone);
+        const res = await fetch(`/api/public/portal?${qs.toString()}`);
+        if (!res.ok || cancelled) return;
+        const data = await res.json();
+        setPublicOrders(Array.isArray(data.orders) ? data.orders : []);
+        setPublicCustomer(data.customer || null);
+      } catch {
+        // offline: keep last known data
+      }
+    };
+    load();
+    const timer = setInterval(load, 4000);
+    return () => {
+      cancelled = true;
+      clearInterval(timer);
+    };
+  }, [activeOrderId, portalPhone]);
+
+  const onlineOrders = useMemo(() => {
+    const seen = new Set(publicOrders.map((o) => o.id));
+    return [...publicOrders, ...localOrders.filter((o) => !seen.has(o.id))];
+  }, [publicOrders, localOrders]);
+  const customers = useMemo(
+    () => (publicCustomer ? [publicCustomer, ...localCustomers] : localCustomers),
+    [publicCustomer, localCustomers]
+  );
 
   const trackedOrder = useMemo(() => {
     if (activeOrderId) {

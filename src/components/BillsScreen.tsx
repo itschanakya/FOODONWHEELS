@@ -64,7 +64,6 @@ export const BillsScreen: React.FC<BillsScreenProps> = ({ onShowToast }) => {
     ingredients,
     voidBill,
     verifyManagerPin,
-    staffUsers,
   } = usePos();
   const isCounterRole = role === 'Counter';
   const isManager = role === 'Manager' || role === 'Admin';
@@ -89,13 +88,10 @@ export const BillsScreen: React.FC<BillsScreenProps> = ({ onShowToast }) => {
   const [netProfitPwd, setNetProfitPwd] = useState('');
   const [netProfitErr, setNetProfitErr] = useState('');
 
-  const handleUnlockNetProfit = (e: React.FormEvent) => {
+  const handleUnlockNetProfit = async (e: React.FormEvent) => {
     e.preventDefault();
     const entered = netProfitPwd.trim();
-    const matchesAdmin = (staffUsers || []).some(
-      (u) => u.role === 'Admin' && u.password === entered
-    );
-    if (matchesAdmin || entered === '9999' || verifyManagerPin(entered)) {
+    if (await verifyManagerPin(entered)) {
       setNetProfitUnlocked(true);
       setNetProfitPromptOpen(false);
       setNetProfitPwd('');
@@ -849,14 +845,14 @@ export const BillsScreen: React.FC<BillsScreenProps> = ({ onShowToast }) => {
     onShowToast(`Exported ${filteredBills.length} bill(s) to CSV`);
   };
 
-  const handleConfirmVoid = () => {
+  const handleConfirmVoid = async () => {
     if (!voidTarget) return;
     if (!voidReason.trim()) {
       setError('Please enter a void reason.');
       return;
     }
-    if (role === 'Counter' && !verifyManagerPin(pin)) {
-      setError('Manager PIN required (demo: 1234).');
+    if (role === 'Counter' && !(await verifyManagerPin(pin))) {
+      setError('A valid Manager PIN is required.');
       return;
     }
     voidBill(voidTarget.id, voidReason.trim());
@@ -2495,7 +2491,7 @@ export const BillsScreen: React.FC<BillsScreenProps> = ({ onShowToast }) => {
               </label>
               {role === 'Counter' && (
                 <label className="field">
-                  <span>Manager PIN (demo: 1234)</span>
+                  <span>Manager PIN</span>
                   <input
                     type="password"
                     className="input"

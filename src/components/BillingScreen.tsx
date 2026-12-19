@@ -1523,7 +1523,7 @@ export const BillingScreen: React.FC<BillingScreenProps> = ({ onShowToast }) => 
             </div>
             <p className="muted">
               Counter limit is {CART_SETTINGS.maxCounterDiscountPct}%. Enter Manager PIN
-              (demo: <code>1234</code>) to apply {pendingDiscount}% discount.
+              to apply {pendingDiscount}% discount.
             </p>
             <input
               type="password"
@@ -1547,13 +1547,13 @@ export const BillingScreen: React.FC<BillingScreenProps> = ({ onShowToast }) => 
               </button>
               <button
                 className="btn btn-primary"
-                onClick={() => {
-                  if (verifyManagerPin(pinInput)) {
+                onClick={async () => {
+                  if (await verifyManagerPin(pinInput)) {
                     setDiscountPct(pendingDiscount);
                     setPinModalOpen(false);
                     onShowToast(`Manager approved ${pendingDiscount}% discount`);
                   } else {
-                    setPinError('Invalid PIN (try 1234)');
+                    setPinError('Invalid Manager PIN.');
                   }
                 }}
               >

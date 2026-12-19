@@ -24,6 +24,7 @@ import {
   Upload,
 } from 'lucide-react';
 import { usePos } from '../store/PosContext';
+import { apiFetch } from '../utils/api';
 import type { AppSettings, Role, StaffUser, UserLoginLog, WastageLog } from '../types';
 import { formatCurrency, formatDate } from '../utils/inventory';
 
@@ -51,6 +52,37 @@ type SettingsSection =
   | 'integrations'
   | 'loginLogs'
   | 'backup';
+
+function formatDeviceLabel(userAgent?: string): { deviceId: string; summary: string } {
+  const raw = userAgent || '';
+  const idMatch = raw.match(/^\[(DEV-[A-Z0-9]+)\]\s*/);
+  const deviceId = idMatch ? idMatch[1] : '';
+  const ua = idMatch ? raw.slice(idMatch[0].length) : raw;
+
+  const os = /Android/i.test(ua)
+    ? 'Android'
+    : /iPhone|iPad|iPod/i.test(ua)
+      ? 'iPhone / iPad'
+      : /Windows/i.test(ua)
+        ? 'Windows PC'
+        : /Mac OS X|Macintosh/i.test(ua)
+          ? 'Mac'
+          : /Linux/i.test(ua)
+            ? 'Linux'
+            : 'Unknown Device';
+
+  const browser = /Edg\//i.test(ua)
+    ? 'Edge'
+    : /Chrome\//i.test(ua) && !/Edg\//i.test(ua)
+      ? 'Chrome'
+      : /Safari\//i.test(ua) && !/Chrome\//i.test(ua)
+        ? 'Safari'
+        : /Firefox\//i.test(ua)
+          ? 'Firefox'
+          : 'Browser';
+
+  return { deviceId, summary: `${os} • ${browser}` };
+}
 
 export const AppSettingsScreen: React.FC<AppSettingsScreenProps> = ({
   onShowToast,
@@ -241,7 +273,7 @@ export const AppSettingsScreen: React.FC<AppSettingsScreenProps> = ({
   const fetchLoginLogs = async () => {
     setLogsLoading(true);
     try {
-      const r = await fetch('/api/login-logs');
+      const r = await apiFetch('/api/login-logs');
       if (r.ok) {
         const d = await r.json();
         setLoginLogs(d.logs || []);
@@ -256,7 +288,7 @@ export const AppSettingsScreen: React.FC<AppSettingsScreenProps> = ({
   const fetchBackups = async () => {
     setBackupsLoading(true);
     try {
-      const r = await fetch('/api/backups');
+      const r = await apiFetch('/api/backups');
       if (r.ok) {
         const d = await r.json();
         setServerBackups(d.backups || []);
@@ -545,12 +577,12 @@ export const AppSettingsScreen: React.FC<AppSettingsScreenProps> = ({
                         ? 'ADMIN'
                         : loggedInDisplayName
                       : 'ADMIN',
-                  password: '123',
+                  password: '',
                 },
               ]);
             };
 
-            const saveAllUsers = () => {
+            const saveAllUsers = async () => {
               const cleaned = editableUsers
                 .map((u) => ({
                   ...u,
@@ -567,15 +599,35 @@ export const AppSettingsScreen: React.FC<AppSettingsScreenProps> = ({
                   shiftName: u.shiftName ? u.shiftName.trim().toUpperCase() : undefined,
                   managerId: u.managerId ? u.managerId.trim().toUpperCase() : undefined,
                 }))
-                .filter((u) => u.userId && u.password);
+                .filter((u) => u.userId);
               if (cleaned.length === 0) {
-                onShowToast('At least one valid user with ID and password is required.');
+                onShowToast('At least one valid user is required.');
                 return;
               }
-              updateStaffUsers(cleaned);
+              for (const u of cleaned) {
+                const typed = (u.password || '').trim();
+                if (!isExistingStaff(u.userId) && !typed) {
+                  onShowToast(`${u.userId}: a PIN is required for new users.`);
+                  return;
+                }
+                if (typed && (!/^\d+$/.test(typed) || typed.length < 6)) {
+                  onShowToast(`${u.userId}: PIN must be at least 6 digits.`);
+                  return;
+                }
+              }
+              const res = await updateStaffUsers(cleaned);
+              if (!res.ok) {
+                onShowToast(res.error || 'Could not save users.');
+                return;
+              }
               setUsersDirty(false);
               onShowToast(`Saved ${cleaned.length} user accounts.`);
             };
+
+            const isExistingStaff = (userId: string) =>
+              (staffUsers || []).some(
+                (s) => s.userId.trim().toLowerCase() === userId.trim().toLowerCase()
+              );
 
             const reportingOptions = Array.from(
               new Set([
@@ -1017,10 +1069,10 @@ export const AppSettingsScreen: React.FC<AppSettingsScreenProps> = ({
                                         type={showPasswords[idx] ? 'text' : 'password'}
                                         inputMode="numeric"
                                         pattern="[0-9]*"
-                                        placeholder="PIN"
+                                        placeholder={isExistingStaff(u.userId) ? 'Unchanged' : 'PIN (6+ digits)'}
                                         className="input input-sm"
                                         style={{ width: 95 }}
-                                        value={u.password}
+                                        value={u.password ?? ''}
                                         onChange={(e) => {
                                           setUsersDirty(true);
                                           const val = e.target.value.replace(/\D/g, '');
@@ -1043,7 +1095,7 @@ export const AppSettingsScreen: React.FC<AppSettingsScreenProps> = ({
                                   ) : (
                                     <div className="row-actions" style={{ gap: 6 }}>
                                       <span style={{ fontFamily: 'monospace', letterSpacing: 1 }}>
-                                        {showPasswords[idx] ? u.password : '•'.repeat(Math.max(3, u.password.length))}
+                                        {u.password ? (showPasswords[idx] ? u.password : '•'.repeat(u.password.length)) : '••••••'}
                                       </span>
                                       <button
                                         type="button"
@@ -1325,10 +1377,10 @@ export const AppSettingsScreen: React.FC<AppSettingsScreenProps> = ({
                                       type={showPasswords[idx] ? 'text' : 'password'}
                                       inputMode="numeric"
                                       pattern="[0-9]*"
-                                      placeholder="PIN"
+                                      placeholder={isExistingStaff(u.userId) ? 'Unchanged' : 'PIN (6+ digits)'}
                                       className="input input-sm"
                                       style={{ width: 90 }}
-                                      value={u.password}
+                                      value={u.password ?? ''}
                                       onChange={(e) => {
                                         setUsersDirty(true);
                                         const val = e.target.value.replace(/\D/g, '');
@@ -1502,6 +1554,7 @@ export const AppSettingsScreen: React.FC<AppSettingsScreenProps> = ({
                       <th>User</th>
                       <th>Role</th>
                       <th>IP Address</th>
+                      <th>Device / PC</th>
                       <th>Login From &rarr; To</th>
                       <th>Login Time</th>
                       <th>Logout Time</th>
@@ -1511,12 +1564,14 @@ export const AppSettingsScreen: React.FC<AppSettingsScreenProps> = ({
                   <tbody>
                     {loginLogs.length === 0 ? (
                       <tr>
-                        <td colSpan={7} className="empty-state">
+                        <td colSpan={8} className="empty-state">
                           No login logs recorded yet. Sign in to record IP &amp; session logs.
                         </td>
                       </tr>
                     ) : (
-                      loginLogs.map((l) => (
+                      loginLogs.map((l) => {
+                        const dev = formatDeviceLabel(l.userAgent);
+                        return (
                         <tr key={l.id}>
                           <td>
                             <strong>{l.displayName}</strong>
@@ -1527,6 +1582,14 @@ export const AppSettingsScreen: React.FC<AppSettingsScreenProps> = ({
                           <td>{l.role}</td>
                           <td>
                             <code style={{ fontSize: 12 }}>{l.ipAddress}</code>
+                          </td>
+                          <td style={{ fontSize: 12 }}>
+                            <strong>{dev.summary}</strong>
+                            {dev.deviceId && (
+                              <div className="muted" style={{ fontSize: 11 }}>
+                                {dev.deviceId}
+                              </div>
+                            )}
                           </td>
                           <td style={{ fontSize: 12 }}>
                             {l.switchedFrom ? (
@@ -1555,7 +1618,8 @@ export const AppSettingsScreen: React.FC<AppSettingsScreenProps> = ({
                             </span>
                           </td>
                         </tr>
-                      ))
+                        );
+                      })
                     )}
                   </tbody>
                 </table>
@@ -1623,7 +1687,7 @@ export const AppSettingsScreen: React.FC<AppSettingsScreenProps> = ({
                     type="button"
                     className="btn btn-ghost"
                     onClick={async () => {
-                      const r = await fetch('/api/backups/now', { method: 'POST' });
+                      const r = await apiFetch('/api/backups/now', { method: 'POST' });
                       if (r.ok) {
                         onShowToast('Server backup created');
                         fetchBackups();
@@ -1673,18 +1737,29 @@ export const AppSettingsScreen: React.FC<AppSettingsScreenProps> = ({
                           <td align="right">{(b.sizeBytes / 1024).toFixed(1)} KB</td>
                           <td align="right">
                             <div className="row-actions justify-end">
-                              <a
-                                href={`/api/backups/${encodeURIComponent(b.filename)}`}
+                              <button
+                                type="button"
                                 className="btn btn-secondary btn-sm"
-                                download
+                                onClick={async () => {
+                                  const r = await apiFetch(
+                                    `/api/backups/${encodeURIComponent(b.filename)}`
+                                  );
+                                  if (!r.ok) return;
+                                  const url = URL.createObjectURL(await r.blob());
+                                  const a = document.createElement('a');
+                                  a.href = url;
+                                  a.download = b.filename;
+                                  a.click();
+                                  URL.revokeObjectURL(url);
+                                }}
                               >
                                 <Download size={13} /> Download
-                              </a>
+                              </button>
                               <button
                                 type="button"
                                 className="btn btn-primary btn-sm"
                                 onClick={async () => {
-                                  const r = await fetch('/api/backups/restore', {
+                                  const r = await apiFetch('/api/backups/restore', {
                                     method: 'POST',
                                     headers: { 'Content-Type': 'application/json' },
                                     body: JSON.stringify({ filename: b.filename }),

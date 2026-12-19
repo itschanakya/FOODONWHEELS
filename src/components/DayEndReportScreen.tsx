@@ -696,7 +696,7 @@ export const DayEndReportScreen: React.FC<DayEndReportScreenProps> = ({ onShowTo
       {/* Location Stock Split (Manager / Admin only — Counter already sees its stock in top KPI card) */}
       {isManager && (
         <div className="card pad-md">
-          <h3>Total Stock Balance by Location (Counter / Main Store / Warehouse)</h3>
+          <h3>Total Stock Balance by Location (Counter / Main Store)</h3>
           <div
             className="mode-grid"
             style={{

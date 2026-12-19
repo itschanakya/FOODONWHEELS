@@ -40,13 +40,11 @@ export const CART_SETTINGS = {
   ownerEmail: 'owner@foodonwheels.in',
   autoReportTime: '08:00',
   autoReportEnabled: true,
-  managerPin: '1234',
   maxCounterDiscountPct: 10,
 };
 
 export const SEED_LOCATIONS: StoreLocation[] = [
   { id: 'main-store', name: 'Main Store (Manager)', type: 'MainStore' },
-  { id: 'warehouse', name: 'Frozen Warehouse', type: 'Warehouse' },
 ];
 
 export const SEED_VENDORS: Vendor[] = [
@@ -1036,11 +1034,11 @@ export const SEED_MENU_ITEMS: MenuItem[] = RAW_SEED_MENU_ITEMS.map((item) =>
       }
 );
 
-// Generate initial stock batches for Counter A, Counter B, Main Store, and Frozen Warehouse
+// Generate initial stock batches for Counter A, Counter B and Main Store
 export const SEED_BATCHES: StockBatch[] = SEED_INGREDIENTS.flatMap((ing, idx) => {
   const code = ing.id.replace('ing-', '').toUpperCase().slice(0, 6);
   const counterQty = ing.unit === 'g' || ing.unit === 'ml' ? Math.max(ing.reorderLevel * 3, 1500) : Math.max(ing.reorderLevel * 2, 40);
-  const warehouseQty = ing.unit === 'g' || ing.unit === 'ml' ? counterQty * 4 : counterQty * 5;
+  const bulkQty = ing.unit === 'g' || ing.unit === 'ml' ? counterQty * 4 : counterQty * 5;
   const expiryDays = ing.category === 'Packaging' ? 365 : 60 + (idx % 15);
 
   const batches: StockBatch[] = [
@@ -1066,29 +1064,16 @@ export const SEED_BATCHES: StockBatch[] = SEED_INGREDIENTS.flatMap((ing, idx) =>
     },
   ];
 
-  if (ing.category === 'Frozen') {
-    batches.push({
-      id: `b-wh-${ing.id}`,
-      ingredientId: ing.id,
-      locationId: 'warehouse',
-      batchNo: `${code}-WH1`,
-      expiryDate: offsetDate(60),
-      qtyInitial: warehouseQty,
-      qtyRemaining: warehouseQty,
-      receivedAt: todayIso(48),
-    });
-  } else {
-    batches.push({
-      id: `b-ms-${ing.id}`,
-      ingredientId: ing.id,
-      locationId: 'main-store',
-      batchNo: `${code}-MS1`,
-      expiryDate: offsetDate(expiryDays + 15),
-      qtyInitial: warehouseQty,
-      qtyRemaining: warehouseQty,
-      receivedAt: todayIso(48),
-    });
-  }
+  batches.push({
+    id: `b-ms-${ing.id}`,
+    ingredientId: ing.id,
+    locationId: 'main-store',
+    batchNo: `${code}-MS1`,
+    expiryDate: offsetDate(ing.category === 'Frozen' ? 60 : expiryDays + 15),
+    qtyInitial: bulkQty,
+    qtyRemaining: bulkQty,
+    receivedAt: todayIso(48),
+  });
 
   return batches;
 });
@@ -1216,7 +1201,7 @@ export const SEED_DEMANDS: DemandOrder[] = [
     id: 'dem-101',
     demandNo: 'DEM-101',
     fromLocationId: 'counter-a',
-    supplySourceId: 'warehouse',
+    supplySourceId: 'main-store',
     createdAt: todayIso(2),
     createdBy: 'Counter',
     status: 'Requested',

@@ -14,8 +14,20 @@ import {
 } from 'lucide-react';
 import { BrandLogo } from './BrandLogo';
 import { CART_SETTINGS } from '../data/seed';
-import { STAFF_CREDENTIALS, usePos } from '../store/PosContext';
+import { usePos } from '../store/PosContext';
 import { formatCurrency } from '../utils/inventory';
+
+/**
+ * Demo role shortcuts. Only rendered in development builds (or when VITE_DEMO_MODE=true).
+ * These are the factory demo accounts of a fresh dev database - never read from live staff data.
+ */
+const DEMO_MODE =
+  import.meta.env.DEV || import.meta.env.VITE_DEMO_MODE === 'true';
+const DEMO_ROLES = [
+  { role: 'Counter', userId: 'COUNTER', pin: '123' },
+  { role: 'Manager', userId: 'MANAGER', pin: '1234' },
+  { role: 'Admin', userId: 'ADMIN', pin: '9999' },
+] as const;
 
 interface LoginScreenProps {
   onOpenCustomerPortal: () => void;
@@ -28,12 +40,13 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({
   cartCounts = {},
   onUpdateCart,
 }) => {
-  const { loginStaff, menuItems, staffUsers } = usePos();
+  const { loginStaff, menuItems } = usePos();
 
   const [userId, setUserId] = useState('');
   const [password, setPassword] = useState('');
   const [showPin, setShowPin] = useState(false);
   const [error, setError] = useState('');
+  const [busy, setBusy] = useState(false);
   const loginConsoleRef = useRef<HTMLDivElement | null>(null);
   const pinInputRef = useRef<HTMLInputElement | null>(null);
 
@@ -53,13 +66,19 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({
     return s + (it ? it.price * qty : 0);
   }, 0);
 
-  const handleSubmit = (e: React.FormEvent) => {
+  const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    const res = loginStaff(userId, password);
-    if (!res.ok) {
-      setError(res.error || 'Invalid User ID or Numeric PIN');
-    } else {
-      setError('');
+    if (busy) return;
+    setBusy(true);
+    try {
+      const res = await loginStaff(userId.trim(), password);
+      if (!res.ok) {
+        setError(res.error || 'Invalid User ID or Numeric PIN');
+      } else {
+        setError('');
+      }
+    } finally {
+      setBusy(false);
     }
   };
 
@@ -377,7 +396,7 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({
               <div className="fow-badge-square">FOW</div>
               <div>
                 <h3>Staff sign in</h3>
-                <p>Counter, warehouse, manager &amp; admin</p>
+                <p>Counter, manager &amp; admin</p>
               </div>
             </div>
 
@@ -461,41 +480,34 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({
 
               <button
                 type="submit"
+                disabled={busy}
                 className={`login-submit-pill ${userId.trim() && password.trim() ? 'ready' : ''}`}
               >
-                Sign in
+                {busy ? 'Signing in…' : 'Sign in'}
               </button>
             </form>
 
-            <div className="login-demo-roles">
-              <div className="login-demo-roles-title">Quick demo roles</div>
-              <div className="login-demo-roles-list">
-                {(['Counter', 'Manager', 'Admin'] as const).map((r) => {
-                  const fallbackList = Object.entries(STAFF_CREDENTIALS).map(([uid, info]) => ({
-                    userId: uid,
-                    ...info,
-                  }));
-                  const match =
-                    (staffUsers && staffUsers.find((u) => u.role === r)) ||
-                    fallbackList.find((u) => u.role === r);
-                  if (!match) return null;
-                  return (
+            {DEMO_MODE && (
+              <div className="login-demo-roles">
+                <div className="login-demo-roles-title">Quick demo roles (dev only)</div>
+                <div className="login-demo-roles-list">
+                  {DEMO_ROLES.map((d) => (
                     <button
-                      key={r}
+                      key={d.role}
                       type="button"
                       className="login-role-pill"
                       onClick={() => {
-                        setUserId(match.userId.toUpperCase());
-                        setPassword(match.password);
+                        setUserId(d.userId);
+                        setPassword(d.pin);
                         setError('');
                       }}
                     >
-                      {r}
+                      {d.role}
                     </button>
-                  );
-                })}
+                  ))}
+                </div>
               </div>
-            </div>
+            )}
           </div>
         </div>
       </section>

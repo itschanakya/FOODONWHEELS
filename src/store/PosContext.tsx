@@ -55,6 +55,13 @@ import {
   getExpiryStatus,
   getUsableStock,
 } from '../utils/inventory';
+import {
+  apiFetch,
+  AUTH_EXPIRED_EVENT,
+  clearAuthToken,
+  getAuthToken,
+  setAuthToken,
+} from '../utils/api';
 
 const STORAGE_KEY = 'frostbyte_pos_state_v2';
 const SESSION_AUTH_KEY = 'fow_session_auth';
@@ -79,15 +86,6 @@ function extendBatchesToTwoMonths(batches: StockBatch[]): { batches: StockBatch[
   });
   return { batches: next, changed };
 }
-
-export const STAFF_CREDENTIALS: Record<
-  string,
-  { password: string; role: Role; displayName: string; counterId?: string }
-> = {
-  counter: { password: '123', role: 'Counter', displayName: 'Counter A', counterId: 'counter-a' },
-  manager: { password: '1234', role: 'Manager', displayName: 'Cart Manager' },
-  admin: { password: '9999', role: 'Admin', displayName: 'Owner / Admin' },
-};
 
 interface PersistedState {
   isAuthenticated: boolean;
@@ -118,40 +116,35 @@ interface PersistedState {
   isOffline: boolean;
 }
 
-const DEFAULT_STAFF_USERS: StaffUser[] = Object.entries(STAFF_CREDENTIALS).map(
-  ([userId, info]) => ({
-    userId,
-    password: info.password,
-    role: info.role,
-    displayName: info.displayName,
-    counterId: info.counterId,
-  })
-);
-
-function normalizeNumericStaffUsers(users: StaffUser[]): StaffUser[] {
-  const normalized = users
+/** Staff accounts are owned by the server; the client only holds non-secret profile data. */
+function sanitizeStaffProfiles(users: StaffUser[] | undefined): StaffUser[] {
+  return (Array.isArray(users) ? users : [])
     .filter((u) => (u.role as string) !== 'Warehouse' && u.userId.trim().toLowerCase() !== 'warehouse')
     .map((u) => {
-      const key = u.userId.trim().toLowerCase();
-      const raw = String(u.password ?? '');
-      if (/^\d+$/.test(raw)) return u;
-      if (key === 'admin' && raw === 'admin123') return { ...u, password: '9999' };
-      const digitsOnly = raw.replace(/\D/g, '');
-      return {
-        ...u,
-        password: digitsOnly || STAFF_CREDENTIALS[key]?.password || '123',
-      };
+      const { password: _discard, ...rest } = u;
+      void _discard;
+      return rest as StaffUser;
     });
-  if (!normalized.some((u) => u.role === 'Counter')) {
-    normalized.unshift({
-      userId: 'counter',
-      password: STAFF_CREDENTIALS.counter.password,
-      role: 'Counter',
-      displayName: STAFF_CREDENTIALS.counter.displayName,
-      counterId: STAFF_CREDENTIALS.counter.counterId,
-    });
+}
+
+/** One-time cleanup of the removed Warehouse location in cached browser state. */
+function stripWarehouse(parsed: PersistedState) {
+  const fix = (id: string) => (id === 'warehouse' ? 'main-store' : id);
+  if (Array.isArray(parsed.batches)) {
+    parsed.batches = parsed.batches.map((b) => ({ ...b, locationId: fix(b.locationId) }));
   }
-  return normalized;
+  if (Array.isArray(parsed.demands)) {
+    parsed.demands = parsed.demands.map((d) => ({
+      ...d,
+      supplySourceId: fix(d.supplySourceId),
+      fromLocationId: fix(d.fromLocationId),
+    }));
+  }
+  if (Array.isArray(parsed.locations)) {
+    parsed.locations = parsed.locations.filter(
+      (l) => l.id !== 'warehouse' && (l.type as string) !== 'Warehouse'
+    );
+  }
 }
 
 function loadInitialState(): PersistedState {
@@ -159,10 +152,7 @@ function loadInitialState(): PersistedState {
     const raw = localStorage.getItem(STORAGE_KEY);
     if (raw) {
       const parsed = JSON.parse(raw) as PersistedState;
-      parsed.staffUsers =
-        Array.isArray(parsed.staffUsers) && parsed.staffUsers.length > 0
-          ? normalizeNumericStaffUsers(parsed.staffUsers)
-          : DEFAULT_STAFF_USERS;
+      parsed.staffUsers = sanitizeStaffProfiles(parsed.staffUsers);
       parsed.menuItems = parsed.menuItems.map((m) => {
         const seedMatch = SEED_MENU_ITEMS.find((s) => s.id === m.id);
         return {
@@ -214,30 +204,9 @@ function loadInitialState(): PersistedState {
       parsed.demands = parsed.demands ?? SEED_DEMANDS;
       parsed.customers = parsed.customers ?? SEED_CUSTOMERS;
       parsed.onlineOrders = parsed.onlineOrders ?? SEED_ONLINE_ORDERS;
-      // Require password login again whenever browser is closed & reopened (sessionStorage clears on browser close)
-      let sessionAuth: { userId?: string; role?: Role; activeCounterId?: string } | null = null;
-      try {
-        const rawSess = sessionStorage.getItem(SESSION_AUTH_KEY);
-        if (rawSess) sessionAuth = JSON.parse(rawSess);
-      } catch {
-        sessionAuth = null;
-      }
-      const matchedSessionUser = sessionAuth?.userId
-        ? parsed.staffUsers.find(
-            (u) => u.userId.trim().toLowerCase() === sessionAuth!.userId!.trim().toLowerCase()
-          )
-        : undefined;
-      if (matchedSessionUser) {
-        parsed.isAuthenticated = true;
-        parsed.loggedInUser = matchedSessionUser.userId;
-        parsed.role = matchedSessionUser.role;
-        if (sessionAuth?.activeCounterId) {
-          parsed.activeCounterId = sessionAuth.activeCounterId;
-        }
-      } else {
-        parsed.isAuthenticated = false;
-        parsed.loggedInUser = '';
-      }
+      // Sign-in is verified by the server (/api/session). Nothing in browser storage can grant access.
+      parsed.isAuthenticated = false;
+      parsed.loggedInUser = '';
       parsed.appSettings = parsed.appSettings ?? {
         cartName: CART_SETTINGS.cartName,
         address: CART_SETTINGS.address,
@@ -265,9 +234,8 @@ function loadInitialState(): PersistedState {
         Array.isArray(parsed.counterProperties) && parsed.counterProperties.length > 0
           ? parsed.counterProperties
           : SEED_COUNTER_PROPERTIES;
-      if ((parsed.role as string) === 'Warehouse') {
-        parsed.role = 'Manager';
-      }
+      parsed.role = (parsed.role as string) === 'Warehouse' ? 'Counter' : parsed.role;
+      stripWarehouse(parsed);
       parsed.activeCounterId =
         parsed.activeCounterId === 'warehouse'
           ? 'counter-a'
@@ -314,12 +282,19 @@ function loadInitialState(): PersistedState {
     locations: SEED_LOCATIONS,
     vendors: SEED_VENDORS,
     expenses: SEED_EXPENSES,
-    staffUsers: DEFAULT_STAFF_USERS,
+    staffUsers: [],
     interTransfers: [],
     counterProperties: SEED_COUNTER_PROPERTIES,
     activeCounterId: 'counter-a',
     isOffline: false,
   };
+}
+
+export interface LoginResult {
+  ok: boolean;
+  error?: string;
+  weakPin?: boolean;
+  mustChangePin?: boolean;
 }
 
 interface ConfirmBillResult {
@@ -337,7 +312,12 @@ interface PosContextValue extends PersistedState {
   customerName: string;
   customerPhone: string;
   redeemPoints: number;
-  loginStaff: (userId: string, password: string) => { ok: boolean; error?: string };
+  loginStaff: (userId: string, password: string) => Promise<LoginResult>;
+  authReady: boolean;
+  weakPin: boolean;
+  mustChangePin: boolean;
+  changeOwnPin: (currentPin: string, newPin: string) => Promise<{ ok: boolean; error?: string }>;
+  dismissWeakPinWarning: () => void;
   logoutStaff: () => void;
   setRole: (role: Role) => void;
   exportBackupJson: () => string;
@@ -507,9 +487,9 @@ interface PosContextValue extends PersistedState {
   ) => void;
   deleteCashDeposit: (depositId: string) => void;
   updateAppSettings: (settings: AppSettings) => void;
-  updateStaffUsers: (users: StaffUser[]) => void;
+  updateStaffUsers: (users: StaffUser[]) => Promise<{ ok: boolean; error?: string }>;
   resetDemoData: () => void;
-  verifyManagerPin: (pin: string) => boolean;
+  verifyManagerPin: (pin: string) => Promise<boolean>;
 }
 
 const PosContext = createContext<PosContextValue | null>(null);
@@ -527,11 +507,15 @@ export const PosProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const [customerPhone, setCustomerPhone] = useState<string>('');
   const [redeemPoints, setRedeemPoints] = useState<number>(0);
   const [shiftCheckPending, setShiftCheckPending] = useState<boolean>(false);
+  const [authReady, setAuthReady] = useState<boolean>(false);
+  const [weakPin, setWeakPin] = useState<boolean>(false);
+  const [mustChangePin, setMustChangePin] = useState<boolean>(false);
+  const [authVersion, setAuthVersion] = useState<number>(0);
   const [activeOnlineOrderId, setActiveOnlineOrderId] = useState<string | null>(null);
 
   const loggedInStaffUser = useMemo(() => {
     const key = (state.loggedInUser || '').trim().toLowerCase();
-    return (state.staffUsers || DEFAULT_STAFF_USERS).find(
+    return (state.staffUsers || []).find(
       (u) => u.userId.trim().toLowerCase() === key
     );
   }, [state.loggedInUser, state.staffUsers]);
@@ -563,7 +547,7 @@ export const PosProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       }
       const pullStartedAt = Date.now();
       try {
-        const res = await fetch('/api/state');
+        const res = await apiFetch('/api/state');
         if (!res.ok) return;
         const data = await res.json();
         if (!active) return;
@@ -644,12 +628,9 @@ export const PosProvider: React.FC<{ children: React.ReactNode }> = ({ children 
                 : prev.counterProperties && prev.counterProperties.length > 0
                   ? prev.counterProperties
                   : SEED_COUNTER_PROPERTIES,
-            staffUsers:
-              Array.isArray(data.staffUsers) && data.staffUsers.length > 0
-                ? normalizeNumericStaffUsers(data.staffUsers)
-                : prev.staffUsers?.length
-                ? normalizeNumericStaffUsers(prev.staffUsers)
-                : DEFAULT_STAFF_USERS,
+            staffUsers: Array.isArray(data.staffUsers)
+              ? sanitizeStaffProfiles(data.staffUsers)
+              : prev.staffUsers,
           };
         });
         if (shouldExtendExpiry) {
@@ -671,7 +652,7 @@ export const PosProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       active = false;
       clearInterval(timer);
     };
-  }, []);
+  }, [authVersion]);
 
   useEffect(() => {
     try {
@@ -694,9 +675,10 @@ export const PosProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       return;
     }
 
+    if (!getAuthToken()) return;
     lastLocalMutationAt.current = Date.now();
     isSyncing.current = true;
-    fetch('/api/sync-state', {
+    apiFetch('/api/sync-state', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(state),
@@ -724,91 +706,186 @@ export const PosProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     ...prev.auditLogs,
   ];
 
-  const loginStaff = (
-    userId: string,
-    password: string
-  ): { ok: boolean; error?: string } => {
-    const key = userId.trim().toLowerCase();
-    const usersList =
-      state.staffUsers && state.staffUsers.length > 0
-        ? state.staffUsers
-        : DEFAULT_STAFF_USERS;
-    const account = usersList.find((u) => u.userId.trim().toLowerCase() === key);
-    if (!account || account.password !== password) {
-      return { ok: false, error: 'Invalid User ID or Password.' };
-    }
+  const applyServerSession = (
+    acct: {
+      userId: string;
+      role: Role;
+      displayName: string;
+      counterId?: string;
+      weakPin?: boolean;
+      mustChangePin?: boolean;
+    },
+    opts: { freshLogin: boolean; sessionLogId?: string; switchedFrom?: string }
+  ) => {
+    const key = acct.userId.trim().toLowerCase();
     const resolvedCounterId =
-      account.counterId ??
-      STAFF_CREDENTIALS[key]?.counterId ??
-      (account.role === 'Counter'
-        ? key === 'counterb'
-          ? 'counter-b'
-          : 'counter-a'
-        : undefined);
-    const sessionLogId = `log-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
-    let switchedFrom: string | undefined;
+      acct.counterId ?? (acct.role === 'Counter' ? 'counter-a' : undefined);
     try {
-      switchedFrom = localStorage.getItem(LAST_LOGIN_USER_KEY) || undefined;
-      localStorage.setItem(
-        LAST_LOGIN_USER_KEY,
-        `${account.displayName} (${account.role})`
-      );
       sessionStorage.setItem(
         SESSION_AUTH_KEY,
         JSON.stringify({
-          sessionLogId,
-          userId: key,
-          role: account.role,
+          sessionLogId: opts.sessionLogId,
           activeCounterId: resolvedCounterId ?? state.activeCounterId,
         })
       );
     } catch {
       // ignore
     }
-    fetch('/api/login-logs/login', {
+    setWeakPin(Boolean(acct.weakPin));
+    setMustChangePin(Boolean(acct.mustChangePin));
+    setState((prev) => ({
+      ...prev,
+      isAuthenticated: true,
+      loggedInUser: key,
+      role: acct.role,
+      activeCounterId: resolvedCounterId ?? prev.activeCounterId,
+      auditLogs: opts.freshLogin
+        ? appendAudit(
+            prev,
+            'Staff Login',
+            `${acct.displayName} (${key}) signed in as ${acct.role}${opts.switchedFrom ? ` (from ${opts.switchedFrom})` : ''}`,
+            acct.role
+          )
+        : prev.auditLogs,
+    }));
+    setAuthVersion((v) => v + 1);
+  };
+
+  const loginStaff = async (userId: string, password: string): Promise<LoginResult> => {
+    let data: {
+      ok?: boolean;
+      error?: string;
+      token?: string;
+      userId: string;
+      role: Role;
+      displayName: string;
+      counterId?: string;
+      weakPin?: boolean;
+      mustChangePin?: boolean;
+    };
+    try {
+      const res = await fetch('/api/login', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ userId, password }),
+      });
+      data = await res.json().catch(() => ({}) as typeof data);
+      if (!res.ok || !data.ok || !data.token) {
+        return { ok: false, error: data.error || 'Invalid User ID or Password.' };
+      }
+    } catch {
+      return { ok: false, error: 'Cannot reach the server. Sign-in needs a connection.' };
+    }
+    setAuthToken(data.token);
+    const key = data.userId.trim().toLowerCase();
+    const sessionLogId = `log-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
+    let switchedFrom: string | undefined;
+    let deviceId = '';
+    try {
+      switchedFrom = localStorage.getItem(LAST_LOGIN_USER_KEY) || undefined;
+      localStorage.setItem(LAST_LOGIN_USER_KEY, `${data.displayName} (${data.role})`);
+      deviceId = localStorage.getItem('fow_device_id') || '';
+      if (!deviceId) {
+        deviceId = `DEV-${Math.random().toString(36).slice(2, 6).toUpperCase()}`;
+        localStorage.setItem('fow_device_id', deviceId);
+      }
+    } catch {
+      // ignore
+    }
+    apiFetch('/api/login-logs/login', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
         id: sessionLogId,
         userId: key,
-        displayName: account.displayName,
-        role: account.role,
-        counterId: resolvedCounterId ?? state.activeCounterId,
+        displayName: data.displayName,
+        role: data.role,
+        counterId: data.counterId ?? state.activeCounterId,
         switchedFrom,
+        deviceId,
       }),
     }).catch(() => {});
-    setState((prev) => ({
-      ...prev,
-      isAuthenticated: true,
-      loggedInUser: key,
-      role: account.role,
-      activeCounterId: resolvedCounterId ?? prev.activeCounterId,
-      auditLogs: appendAudit(
-        prev,
-        'Staff Login',
-        `${account.displayName} (${key}) signed in as ${account.role}${switchedFrom ? ` (from ${switchedFrom})` : ''}`,
-        account.role
-      ),
-    }));
-    setShiftCheckPending(account.role === 'Counter');
-    return { ok: true };
+    applyServerSession(data, { freshLogin: true, sessionLogId, switchedFrom });
+    setShiftCheckPending(data.role === 'Counter');
+    return { ok: true, weakPin: data.weakPin, mustChangePin: data.mustChangePin };
   };
+
+  // Restore a session after reload: the token must be accepted by the server.
+  useEffect(() => {
+    let cancelled = false;
+    (async () => {
+      if (getAuthToken()) {
+        try {
+          const res = await apiFetch('/api/session');
+          if (res.ok) {
+            const acct = await res.json();
+            if (!cancelled) applyServerSession(acct, { freshLogin: false });
+          } else {
+            clearAuthToken();
+          }
+        } catch {
+          // server unreachable: stay signed out
+        }
+      }
+      if (!cancelled) setAuthReady(true);
+    })();
+    const onExpired = () => {
+      setShiftCheckPending(false);
+      setWeakPin(false);
+      setMustChangePin(false);
+      setState((prev) => ({ ...prev, isAuthenticated: false, loggedInUser: '' }));
+    };
+    window.addEventListener(AUTH_EXPIRED_EVENT, onExpired);
+    return () => {
+      cancelled = true;
+      window.removeEventListener(AUTH_EXPIRED_EVENT, onExpired);
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  const changeOwnPin = async (
+    currentPin: string,
+    newPin: string
+  ): Promise<{ ok: boolean; error?: string }> => {
+    try {
+      const res = await apiFetch('/api/change-pin', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ currentPin, newPin }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok || !data.ok) return { ok: false, error: data.error || 'Could not change PIN.' };
+      setWeakPin(false);
+      setMustChangePin(false);
+      return { ok: true };
+    } catch {
+      return { ok: false, error: 'Cannot reach the server.' };
+    }
+  };
+
+  const dismissWeakPinWarning = () => setWeakPin(false);
 
   const logoutStaff = () => {
     setShiftCheckPending(false);
+    setWeakPin(false);
+    setMustChangePin(false);
     try {
       const rawSess = sessionStorage.getItem(SESSION_AUTH_KEY);
       const parsedSess = rawSess ? JSON.parse(rawSess) : null;
       sessionStorage.removeItem(SESSION_AUTH_KEY);
       if (parsedSess?.sessionLogId) {
-        fetch('/api/login-logs/logout', {
+        apiFetch('/api/login-logs/logout', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ id: parsedSess.sessionLogId }),
-        }).catch(() => {});
+        })
+          .catch(() => {})
+          .finally(() => clearAuthToken());
+      } else {
+        clearAuthToken();
       }
     } catch {
-      // ignore
+      clearAuthToken();
     }
     setState((prev) => ({
       ...prev,
@@ -816,6 +893,7 @@ export const PosProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       loggedInUser: '',
       auditLogs: appendAudit(prev, 'Staff Logout', `${prev.role} signed out`),
     }));
+    setAuthVersion((v) => v + 1);
   };
 
   const dismissShiftCheckOnLogin = () => {
@@ -1163,7 +1241,7 @@ export const PosProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         existing?.status === 'Delivered' || existing?.status === 'Dispatched'
           ? existing.status
           : 'Ready';
-      fetch(`/api/online-orders/${encodeURIComponent(linkedOrderId)}`, {
+      apiFetch(`/api/online-orders/${encodeURIComponent(linkedOrderId)}`, {
         method: 'PATCH',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -1538,7 +1616,7 @@ export const PosProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     lines: DemandLine[],
     asDraft = false,
     fromLocationId = state.activeCounterId,
-    supplySourceId = 'warehouse',
+    supplySourceId = 'main-store',
     managerNote?: string
   ) => {
     const cleanLines = lines.filter((l) => l.demandedQty > 0);
@@ -2631,7 +2709,9 @@ export const PosProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     }));
   };
 
-  const updateStaffUsers = (users: StaffUser[]) => {
+  const updateStaffUsers = async (
+    users: StaffUser[]
+  ): Promise<{ ok: boolean; error?: string }> => {
     const normalized = users.map((u) => ({
       ...u,
       userId: u.userId.trim().toUpperCase(),
@@ -2644,15 +2724,28 @@ export const PosProvider: React.FC<{ children: React.ReactNode }> = ({ children 
           ? u.assignedCounterIds
           : undefined,
     }));
-    setState((prev) => ({
-      ...prev,
-      staffUsers: normalized,
-      auditLogs: appendAudit(
-        prev,
-        'Staff Users Updated',
-        `Updated ${normalized.length} staff login account(s)`
-      ),
-    }));
+    try {
+      const res = await apiFetch('/api/staff', {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ users: normalized }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok || !data.ok) return { ok: false, error: data.error || 'Could not save users.' };
+      lastLocalMutationAt.current = Date.now();
+      setState((prev) => ({
+        ...prev,
+        staffUsers: sanitizeStaffProfiles(data.users),
+        auditLogs: appendAudit(
+          prev,
+          'Staff Users Updated',
+          `Updated ${normalized.length} staff login account(s)`
+        ),
+      }));
+      return { ok: true };
+    } catch {
+      return { ok: false, error: 'Cannot reach the server.' };
+    }
   };
 
   const exportBackupJson = (): string => {
@@ -2683,7 +2776,7 @@ export const PosProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       ) {
         return { ok: false, error: 'Invalid backup file: missing ingredients or menuItems.' };
       }
-      const res = await fetch('/api/backups/restore', {
+      const res = await apiFetch('/api/backups/restore', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ state: incoming }),
@@ -2714,7 +2807,7 @@ export const PosProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       return { ok: false, error: 'Only Admin can clear past billing.' };
     }
     try {
-      const res = await fetch('/api/clear-past-billing', { method: 'POST' });
+      const res = await apiFetch('/api/clear-past-billing', { method: 'POST' });
       if (!res.ok) {
         const errData = await res.json().catch(() => ({}));
         return { ok: false, error: errData.error || 'Server failed to clear billing.' };
@@ -2748,7 +2841,7 @@ export const PosProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const resetDemoData = () => {
     localStorage.removeItem(STORAGE_KEY);
     clearCart();
-    fetch('/api/reset', { method: 'POST' })
+    apiFetch('/api/reset', { method: 'POST' })
       .then((r) => r.json())
       .then((data) => {
         if (data?.state) {
@@ -2761,7 +2854,20 @@ export const PosProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       });
   };
 
-  const verifyManagerPin = (pin: string) => pin === CART_SETTINGS.managerPin;
+  const verifyManagerPin = async (pin: string): Promise<boolean> => {
+    try {
+      const res = await apiFetch('/api/verify-manager-pin', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ pin }),
+      });
+      if (!res.ok) return false;
+      const data = await res.json().catch(() => ({}));
+      return Boolean(data.ok);
+    } catch {
+      return false;
+    }
+  };
 
   const placeOnlineOrder = (input: {
     source: OnlineSource;
@@ -2832,7 +2938,7 @@ export const PosProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         `${orderNo} from ${input.source} (₹${totalAmount} — ${paidSignal})`
       ),
     }));
-    fetch('/api/online-orders', {
+    apiFetch('/api/online-orders', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(created),
@@ -2862,7 +2968,7 @@ export const PosProvider: React.FC<{ children: React.ReactNode }> = ({ children 
           : prev.auditLogs,
       };
     });
-    fetch(`/api/online-orders/${encodeURIComponent(orderId)}`, {
+    apiFetch(`/api/online-orders/${encodeURIComponent(orderId)}`, {
       method: 'PATCH',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ paidSignal }),
@@ -2904,7 +3010,7 @@ export const PosProvider: React.FC<{ children: React.ReactNode }> = ({ children 
           `${order.orderNo} (${order.source}) moved to Preparing (awaiting billing)`
         ),
       }));
-      fetch(`/api/online-orders/${encodeURIComponent(orderId)}`, {
+      apiFetch(`/api/online-orders/${encodeURIComponent(orderId)}`, {
         method: 'PATCH',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ status: 'Accepted' }),
@@ -2995,7 +3101,7 @@ export const PosProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         `${order.orderNo} (${order.source}) accepted → ${billNo} & recipe stock deducted`
       ),
     }));
-    fetch(`/api/online-orders/${encodeURIComponent(orderId)}`, {
+    apiFetch(`/api/online-orders/${encodeURIComponent(orderId)}`, {
       method: 'PATCH',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ status: 'Accepted', billNo }),
@@ -3016,7 +3122,7 @@ export const PosProvider: React.FC<{ children: React.ReactNode }> = ({ children 
           : o
       ),
     }));
-    fetch(`/api/online-orders/${encodeURIComponent(orderId)}`, {
+    apiFetch(`/api/online-orders/${encodeURIComponent(orderId)}`, {
       method: 'PATCH',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ status: nextStatus, ...(servedAt ? { servedAt } : {}) }),
@@ -3037,7 +3143,7 @@ export const PosProvider: React.FC<{ children: React.ReactNode }> = ({ children 
           : prev.auditLogs,
       };
     });
-    fetch(`/api/online-orders/${encodeURIComponent(orderId)}`, {
+    apiFetch(`/api/online-orders/${encodeURIComponent(orderId)}`, {
       method: 'PATCH',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ status: 'Rejected' }),
@@ -3116,6 +3222,11 @@ export const PosProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         customerPhone,
         redeemPoints,
         loginStaff,
+    authReady,
+    weakPin,
+    mustChangePin,
+    changeOwnPin,
+    dismissWeakPinWarning,
         logoutStaff,
         setRole,
         exportBackupJson,

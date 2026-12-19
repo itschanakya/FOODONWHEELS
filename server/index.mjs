@@ -4,15 +4,35 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import express from 'express';
 import cors from 'cors';
-import { db, DB_PATH, initSchema, seedIfEmpty } from './db.mjs';
+import { db, DB_PATH, initSchema, seedIfEmpty, migrateStaffUsers, purgeWarehouseData, sanitizeIncomingState, getAuthMeta, setAuthMeta } from './db.mjs';
 import { isCloudConfigured, pullCloudState, pushCloudState } from './cloudSync.mjs';
+import {
+  initAuthSecret, requireAuth, signToken, verifyToken, tokenFromRequest,
+  hashPin, verifyPin, validateNewPin, checkLock, recordFailure, recordSuccess,
+} from './auth.mjs';
 
 initSchema();
 seedIfEmpty(false);
+migrateStaffUsers();
+purgeWarehouseData();
+initAuthSecret(() => getAuthMeta('session_secret'), (v) => setAuthMeta('session_secret', v));
 
 const app = express();
 app.set('trust proxy', true);
-app.use(cors());
+const ALLOWED_ORIGINS = (process.env.ALLOWED_ORIGINS || '')
+  .split(',')
+  .map((s) => s.trim())
+  .filter(Boolean);
+app.use(
+  cors({
+    origin(origin, cb) {
+      // same-origin / non-browser requests carry no Origin header
+      if (!origin || ALLOWED_ORIGINS.includes(origin)) return cb(null, true);
+      if (ALLOWED_ORIGINS.length === 0 && process.env.NODE_ENV !== 'production') return cb(null, true);
+      return cb(null, false);
+    },
+  })
+);
 app.use(express.json({ limit: '10mb' }));
 
 const __serverDir = path.dirname(fileURLToPath(import.meta.url));
@@ -118,7 +138,7 @@ function readFullState() {
     id: d.id,
     demandNo: d.demand_no,
     fromLocationId: d.from_location_id || 'counter-a',
-    supplySourceId: d.supply_source_id || 'warehouse',
+    supplySourceId: d.supply_source_id || 'main-store',
     createdAt: d.created_at,
     createdBy: d.created_by,
     status: d.status,
@@ -185,9 +205,53 @@ function readFullState() {
     locations: kv.locations || null,
     vendors: kv.vendors || null,
     expenses: kv.expenses || null,
-    staffUsers: kv.staffUsers || null,
+    staffUsers: readStaffPublic(),
     interTransfers: kv.interTransfers || [],
     counterProperties: kv.counterProperties || [],
+  };
+}
+
+function readStaffPublic() {
+  return db
+    .prepare('SELECT user_id, role, display_name, counter_id, weak_pin, profile_json FROM staff_users ORDER BY user_id')
+    .all()
+    .map((u) => {
+      let profile = {};
+      try {
+        profile = u.profile_json ? JSON.parse(u.profile_json) : {};
+      } catch {
+        profile = {};
+      }
+      return {
+        userId: u.user_id,
+        role: u.role,
+        displayName: u.display_name,
+        counterId: u.counter_id || undefined,
+        weakPin: Boolean(u.weak_pin),
+        phone: profile.phone,
+        assignedCounterIds: profile.assignedCounterIds,
+        shiftName: profile.shiftName,
+        managerId: profile.managerId,
+      };
+    });
+}
+
+/** What an unauthenticated visitor (customer QR portal / login page) may see. */
+function readPublicState() {
+  const full = readFullState();
+  const s = full.appSettings || {};
+  return {
+    public: true,
+    menuItems: full.menuItems,
+    locations: full.locations,
+    counterProperties: full.counterProperties,
+    appSettings: {
+      cartName: s.cartName,
+      address: s.address,
+      upiId: s.upiId,
+      payeeName: s.payeeName,
+      fssai: s.fssai,
+    },
   };
 }
 
@@ -218,19 +282,220 @@ app.get('/api/network-info', (_req, res) => {
   res.json({ ip: preferred, all: ips });
 });
 
-app.get('/api/state', (_req, res) => {
+// Full state for signed-in staff; public subset (menu, locations, basic settings) for everyone else.
+app.get('/api/state', (req, res) => {
+  const payload = verifyToken(tokenFromRequest(req));
+  if (!payload) return res.json(readPublicState());
   res.json(readFullState());
 });
 
+function staffRowToSession(row) {
+  const profile = row.profile_json ? JSON.parse(row.profile_json) : {};
+  return {
+    userId: row.user_id,
+    role: row.role,
+    displayName: row.display_name,
+    counterId: row.counter_id || profile.counterId || undefined,
+    weakPin: Boolean(row.weak_pin),
+    mustChangePin: Boolean(row.must_change),
+  };
+}
+
+function audit(action, details, role = 'System') {
+  try {
+    db.prepare(
+      'INSERT INTO audit_logs (id, timestamp, actor_role, action, details) VALUES (?, ?, ?, ?, ?)'
+    ).run(`aud-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`, new Date().toISOString(), role, action, details);
+  } catch {
+    // ignore
+  }
+}
+
 app.post('/api/login', (req, res) => {
-  const { userId, password } = req.body || {};
+  const userId = String(req.body?.userId || '').trim().toLowerCase();
+  const password = String(req.body?.password ?? '');
+  if (!userId || !password) {
+    return res.status(400).json({ ok: false, error: 'User ID and PIN are required.' });
+  }
+  const lockKey = `${userId}|${getClientIp(req)}`;
+  const wait = checkLock(lockKey);
+  if (wait > 0) {
+    return res
+      .status(429)
+      .json({ ok: false, error: `Too many failed attempts. Try again in ${Math.ceil(wait / 60)} minute(s).` });
+  }
   const row = db
-    .prepare('SELECT user_id, password, role, display_name FROM staff_users WHERE LOWER(user_id) = LOWER(?)')
-    .get(String(userId || '').trim());
-  if (!row || row.password !== password) {
+    .prepare('SELECT * FROM staff_users WHERE LOWER(user_id) = ?')
+    .get(userId);
+  const ok = row ? verifyPin(password, row.password) : (verifyPin(password, 'scrypt$00$00'), false);
+  if (!ok) {
+    const fails = recordFailure(lockKey);
+    if (fails >= 5) audit('Login Locked', `Account "${userId}" locked after repeated failed sign-ins from ${getClientIp(req)}`);
     return res.status(401).json({ ok: false, error: 'Invalid User ID or Password.' });
   }
-  res.json({ ok: true, userId: row.user_id, role: row.role, displayName: row.display_name });
+  recordSuccess(lockKey);
+  const session = staffRowToSession(row);
+  const token = signToken({ userId: row.user_id, role: row.role });
+  res.json({ ok: true, token, ...session });
+});
+
+// Validate a stored token (page reload) and return the current account.
+app.get('/api/session', requireAuth(), (req, res) => {
+  const row = db.prepare('SELECT * FROM staff_users WHERE LOWER(user_id) = LOWER(?)').get(req.auth.userId);
+  if (!row) return res.status(401).json({ error: 'Account no longer exists.' });
+  res.json({ ok: true, ...staffRowToSession(row) });
+});
+
+// Manager-PIN override check (discounts, voids). Verified against Manager/Admin PIN hashes.
+app.post('/api/verify-manager-pin', requireAuth(), (req, res) => {
+  const pin = String(req.body?.pin ?? '');
+  const lockKey = `mgrpin|${req.auth.userId}`;
+  if (checkLock(lockKey) > 0) return res.status(429).json({ ok: false, error: 'Too many attempts. Try later.' });
+  const rows = db.prepare("SELECT password FROM staff_users WHERE role IN ('Manager','Admin')").all();
+  const ok = pin.length > 0 && rows.some((r) => verifyPin(pin, r.password));
+  if (!ok) {
+    recordFailure(lockKey);
+    return res.json({ ok: false });
+  }
+  recordSuccess(lockKey);
+  res.json({ ok: true });
+});
+
+// Change own PIN
+app.post('/api/change-pin', requireAuth(), (req, res) => {
+  const { currentPin, newPin } = req.body || {};
+  const row = db.prepare('SELECT * FROM staff_users WHERE LOWER(user_id) = LOWER(?)').get(req.auth.userId);
+  if (!row || !verifyPin(String(currentPin ?? ''), row.password)) {
+    return res.status(401).json({ ok: false, error: 'Current PIN is incorrect.' });
+  }
+  const err = validateNewPin(newPin);
+  if (err) return res.status(400).json({ ok: false, error: err });
+  if (String(newPin) === String(currentPin)) {
+    return res.status(400).json({ ok: false, error: 'New PIN must be different.' });
+  }
+  db.prepare('UPDATE staff_users SET password = ?, weak_pin = 0, must_change = 0 WHERE user_id = ?').run(
+    hashPin(String(newPin)),
+    row.user_id
+  );
+  audit('PIN Changed', `${row.user_id} changed their PIN`, row.role);
+  res.json({ ok: true });
+});
+
+// Staff account management (Admin: everything; Manager: Counter accounts only)
+app.put('/api/staff', requireAuth(['Admin', 'Manager']), (req, res) => {
+  const incoming = req.body?.users;
+  if (!Array.isArray(incoming) || incoming.length === 0) {
+    return res.status(400).json({ error: 'At least one user is required.' });
+  }
+  const isAdmin = req.auth.role === 'Admin';
+  const existing = db.prepare('SELECT * FROM staff_users').all();
+  const byId = new Map(existing.map((r) => [r.user_id.toLowerCase(), r]));
+  const seen = new Set();
+  const planned = [];
+  for (const u of incoming) {
+    const id = String(u?.userId || '').trim().toLowerCase();
+    if (!id || !/^[a-z0-9_.-]{2,32}$/.test(id)) return res.status(400).json({ error: `Invalid user ID: "${u?.userId}"` });
+    if (seen.has(id)) return res.status(400).json({ error: `Duplicate user ID: ${id}` });
+    seen.add(id);
+    const role = u.role;
+    if (!['Counter', 'Manager', 'Admin'].includes(role)) return res.status(400).json({ error: `Invalid role for ${id}` });
+    const prev = byId.get(id);
+    if (!isAdmin && (role !== 'Counter' || (prev && prev.role !== 'Counter'))) {
+      return res.status(403).json({ error: 'Managers can only manage Counter accounts.' });
+    }
+    const newPin = u.password ? String(u.password) : '';
+    if (newPin) {
+      const err = validateNewPin(newPin);
+      if (err) return res.status(400).json({ error: `${id}: ${err}` });
+    } else if (!prev) {
+      return res.status(400).json({ error: `${id}: a PIN is required for new accounts.` });
+    }
+    planned.push({ id, prev, role, newPin, u });
+  }
+  // Protected accounts cannot be removed by a Manager, and one Admin must always remain.
+  for (const r of existing) {
+    if (!seen.has(r.user_id.toLowerCase()) && !isAdmin && r.role !== 'Counter') {
+      return res.status(403).json({ error: 'Managers cannot remove Manager/Admin accounts.' });
+    }
+  }
+  if (!planned.some((p) => p.role === 'Admin')) {
+    return res.status(400).json({ error: 'At least one Admin account must remain.' });
+  }
+  db.exec('BEGIN');
+  try {
+    for (const r of existing) {
+      if (!seen.has(r.user_id.toLowerCase())) db.prepare('DELETE FROM staff_users WHERE user_id = ?').run(r.user_id);
+    }
+    for (const p of planned) {
+      const profile = JSON.stringify({
+        phone: p.u.phone || undefined,
+        assignedCounterIds: Array.isArray(p.u.assignedCounterIds) ? p.u.assignedCounterIds : undefined,
+        shiftName: p.u.shiftName || undefined,
+        managerId: p.u.managerId || undefined,
+      });
+      const displayName = String(p.u.displayName || p.id).trim().slice(0, 60);
+      const counterId = p.role === 'Counter' ? p.u.counterId || 'counter-a' : null;
+      if (p.prev) {
+        db.prepare(
+          'UPDATE staff_users SET role = ?, display_name = ?, counter_id = ?, profile_json = ? WHERE user_id = ?'
+        ).run(p.role, displayName, counterId, profile, p.prev.user_id);
+        if (p.newPin) {
+          db.prepare('UPDATE staff_users SET password = ?, weak_pin = 0, must_change = 0 WHERE user_id = ?').run(
+            hashPin(p.newPin),
+            p.prev.user_id
+          );
+        }
+      } else {
+        db.prepare(
+          'INSERT INTO staff_users (user_id, password, role, display_name, counter_id, profile_json, weak_pin) VALUES (?, ?, ?, ?, ?, ?, 0)'
+        ).run(p.id, hashPin(p.newPin), p.role, displayName, counterId, profile);
+      }
+    }
+    db.exec('COMMIT');
+  } catch (err) {
+    db.exec('ROLLBACK');
+    return res.status(500).json({ error: String(err) });
+  }
+  audit('Staff Users Updated', `${req.auth.userId} updated ${planned.length} staff account(s)`, req.auth.role);
+  scheduleCloudPush();
+  res.json({ ok: true, users: readStaffPublic() });
+});
+
+// Public, minimal data for the customer QR portal (order tracking + loyalty lookup).
+app.get('/api/public/portal', (req, res) => {
+  const orderId = String(req.query.orderId || '').slice(0, 80);
+  const phone = String(req.query.phone || '').replace(/\D/g, '').slice(0, 12);
+  const toPublic = (o) => ({
+    id: o.id,
+    orderNo: o.order_no,
+    source: o.source,
+    counterId: o.counter_id,
+    createdAt: o.created_at,
+    customerName: o.customer_name,
+    customerPhone: o.customer_phone,
+    items: JSON.parse(o.items_json),
+    totalAmount: o.total_amount,
+    paidSignal: o.paid_signal,
+    status: o.status,
+    billNo: o.bill_no || undefined,
+    servedAt: o.served_at || undefined,
+    deliveryAddress: '',
+  });
+  const orders = [];
+  if (orderId) {
+    const o = db.prepare('SELECT * FROM online_orders WHERE id = ?').get(orderId);
+    if (o) orders.push(toPublic(o));
+  }
+  let customer = null;
+  if (phone.length >= 10) {
+    const active = db
+      .prepare("SELECT * FROM online_orders WHERE customer_phone = ? AND status NOT IN ('Delivered','Rejected') ORDER BY created_at DESC LIMIT 1")
+      .get(phone);
+    if (active && !orders.some((x) => x.id === active.id)) orders.push(toPublic(active));
+    const c = db.prepare('SELECT phone, name, points, visit_count FROM customers WHERE phone = ?').get(phone);
+    if (c) customer = { phone: c.phone, name: c.name, points: c.points, visitCount: c.visit_count, totalSpent: 0, lastVisitAt: '', inBroadcastGroup: false };
+  }
+  res.json({ orders, customer });
 });
 
 // Direct endpoint for Customer Mobile Portal orders (so customer orders don't overwrite POS state)
@@ -249,7 +514,7 @@ app.post('/api/online-orders', (req, res) => {
 });
 
 // Direct endpoint to update online order status / billNo / paidSignal immediately
-app.patch('/api/online-orders/:id', (req, res) => {
+app.patch('/api/online-orders/:id', requireAuth(), (req, res) => {
   const { id } = req.params;
   const { status, billNo, paidSignal, servedAt } = req.body || {};
   if (!id) return res.status(400).json({ error: 'Missing id' });
@@ -285,6 +550,7 @@ app.post('/api/customers', (req, res) => {
 });
 
 function writeStateToSqlite(s) {
+  s = sanitizeIncomingState(s);
   db.exec('BEGIN');
   try {
     db.exec('DELETE FROM ingredients; DELETE FROM stock_batches; DELETE FROM inventory_ledger; DELETE FROM menu_items; DELETE FROM bills; DELETE FROM demands; DELETE FROM online_orders; DELETE FROM customers; DELETE FROM wastage_logs; DELETE FROM audit_logs;');
@@ -305,7 +571,7 @@ function writeStateToSqlite(s) {
     for (const b of s.bills || []) insBill.run(b.id, b.billNo, b.counterId || 'counter-a', b.createdAt, b.cashierRole, JSON.stringify(b.items), b.subtotal, b.discountPct, b.discountAmount, b.cgstAmount, b.sgstAmount, b.grandTotal, JSON.stringify(b.payments), b.customerName || null, b.customerPhone || null, b.pointsEarned ?? 0, b.pointsRedeemed ?? 0, b.status, b.fulfillmentStatus || null, b.servedAt || null, b.voidReason || null, b.synced ? 1 : 0);
 
     const insDem = db.prepare('INSERT INTO demands (id, demand_no, from_location_id, supply_source_id, created_at, created_by, status, lines_json, manager_note, reject_reason) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)');
-    for (const d of s.demands || []) insDem.run(d.id, d.demandNo, d.fromLocationId || 'counter-a', d.supplySourceId || 'warehouse', d.createdAt, d.createdBy, d.status, JSON.stringify(d.lines), d.managerNote || null, d.rejectReason || null);
+    for (const d of s.demands || []) insDem.run(d.id, d.demandNo, d.fromLocationId || 'counter-a', d.supplySourceId || 'main-store', d.createdAt, d.createdBy, d.status, JSON.stringify(d.lines), d.managerNote || null, d.rejectReason || null);
 
     const insOnl = db.prepare('INSERT INTO online_orders (id, order_no, source, counter_id, created_at, customer_name, customer_phone, customer_email, delivery_address, geotag_url, items_json, total_amount, paid_signal, status, bill_no, served_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)');
     for (const o of s.onlineOrders || []) insOnl.run(o.id, o.orderNo, o.source, o.counterId || 'counter-a', o.createdAt, o.customerName, o.customerPhone, o.customerEmail || null, o.deliveryAddress, o.geotagUrl || null, JSON.stringify(o.items), o.totalAmount, o.paidSignal, o.status, o.billNo || null, o.servedAt || null);
@@ -327,7 +593,6 @@ function writeStateToSqlite(s) {
     if (s.locations) insKv.run('locations', JSON.stringify(s.locations));
     if (s.vendors) insKv.run('vendors', JSON.stringify(s.vendors));
     if (s.expenses) insKv.run('expenses', JSON.stringify(s.expenses));
-    if (s.staffUsers) insKv.run('staffUsers', JSON.stringify(s.staffUsers));
     if (s.interTransfers) insKv.run('interTransfers', JSON.stringify(s.interTransfers));
     if (s.counterProperties) insKv.run('counterProperties', JSON.stringify(s.counterProperties));
 
@@ -370,15 +635,36 @@ async function pullFromCloudOnce() {
   }
 }
 
+/** Non-privileged staff profile fields from client sync (never role / PIN / account creation). */
+function mergeStaffProfiles(users, byRole) {
+  const rows = db.prepare('SELECT user_id, role, counter_id, profile_json FROM staff_users').all();
+  const byId = new Map(rows.map((r) => [r.user_id.toLowerCase(), r]));
+  for (const u of users) {
+    const row = byId.get(String(u?.userId || '').trim().toLowerCase());
+    if (!row) continue;
+    if (byRole === 'Manager' && row.role === 'Admin') continue;
+    const profile = JSON.stringify({
+      phone: u.phone || undefined,
+      assignedCounterIds: Array.isArray(u.assignedCounterIds) ? u.assignedCounterIds : undefined,
+      shiftName: u.shiftName || undefined,
+      managerId: u.managerId || undefined,
+    });
+    const counterId = row.role === 'Counter' ? u.counterId || row.counter_id || 'counter-a' : null;
+    db.prepare('UPDATE staff_users SET counter_id = ?, profile_json = ? WHERE user_id = ?').run(counterId, profile, row.user_id);
+  }
+}
+
 // Full transactional state sync from POS
-app.post('/api/sync-state', (req, res) => {
+app.post('/api/sync-state', requireAuth(), (req, res) => {
   const s = req.body;
   if (!s || !Array.isArray(s.ingredients)) {
     return res.status(400).json({ error: 'Invalid state payload' });
   }
 
   try {
+    const profileUsers = Array.isArray(s.staffUsers) ? s.staffUsers : null;
     writeStateToSqlite(s);
+    if (profileUsers && (req.auth.role === 'Admin' || req.auth.role === 'Manager')) mergeStaffProfiles(profileUsers, req.auth.role);
     scheduleCloudPush();
     res.json({ ok: true });
   } catch (err) {
@@ -386,14 +672,14 @@ app.post('/api/sync-state', (req, res) => {
   }
 });
 
-app.post('/api/reset', (_req, res) => {
+app.post('/api/reset', requireAuth(['Admin']), (_req, res) => {
   seedIfEmpty(true);
   scheduleCloudPush();
   res.json({ ok: true, state: readFullState() });
 });
 
 // Admin-only: Clear all past trial billing/orders while preserving stock, recipes, menu & settings
-app.post('/api/clear-past-billing', (_req, res) => {
+app.post('/api/clear-past-billing', requireAuth(['Admin']), (_req, res) => {
   try {
     const backup = writeBackupFile('pre-clear-billing');
     db.exec('BEGIN');
@@ -444,7 +730,7 @@ app.post('/api/clear-past-billing', (_req, res) => {
 });
 
 // 08:00 AM Owner Daily Summary Dispatch Endpoint
-app.post('/api/send-owner-report', (req, res) => {
+app.post('/api/send-owner-report', requireAuth(), (req, res) => {
   const { ownerEmail, summaryText } = req.body || {};
   const ts = new Date().toISOString();
   db.prepare(
@@ -460,7 +746,7 @@ app.post('/api/send-owner-report', (req, res) => {
 });
 
 // User Login & IP Activity Logs
-app.get('/api/login-logs', (_req, res) => {
+app.get('/api/login-logs', requireAuth(['Admin']), (_req, res) => {
   const rows = db
     .prepare(
       'SELECT id, user_id AS userId, display_name AS displayName, role, counter_id AS counterId, ip_address AS ipAddress, user_agent AS userAgent, login_at AS loginAt, logout_at AS logoutAt, switched_from AS switchedFrom, status FROM user_login_logs ORDER BY login_at DESC LIMIT 500'
@@ -469,13 +755,14 @@ app.get('/api/login-logs', (_req, res) => {
   res.json({ logs: rows });
 });
 
-app.post('/api/login-logs/login', (req, res) => {
-  const { id, userId, displayName, role, counterId, switchedFrom } = req.body || {};
+app.post('/api/login-logs/login', requireAuth(), (req, res) => {
+  const { id, userId, displayName, role, counterId, switchedFrom, deviceId } = req.body || {};
   if (!userId || !role) return res.status(400).json({ error: 'Missing userId or role' });
   const now = new Date().toISOString();
   const logId = id || `log-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
   const ip = getClientIp(req);
-  const ua = String(req.headers['user-agent'] || '').slice(0, 220);
+  const rawUa = String(req.headers['user-agent'] || '').slice(0, 200);
+  const ua = deviceId ? `[${String(deviceId).slice(0, 16)}] ${rawUa}` : rawUa;
 
   // Close any stale active sessions for this exact userId+ip if not logged out cleanly
   db.prepare(
@@ -500,7 +787,7 @@ app.post('/api/login-logs/login', (req, res) => {
   res.json({ ok: true, id: logId, ipAddress: ip, loginAt: now });
 });
 
-app.post('/api/login-logs/logout', (req, res) => {
+app.post('/api/login-logs/logout', requireAuth(), (req, res) => {
   const { id } = req.body || {};
   const now = new Date().toISOString();
   if (id) {
@@ -512,7 +799,7 @@ app.post('/api/login-logs/logout', (req, res) => {
 });
 
 // Data Backup Export / Import & Hourly Auto-Backups
-app.get('/api/backups', (_req, res) => {
+app.get('/api/backups', requireAuth(['Admin']), (_req, res) => {
   const files = fs
     .readdirSync(BACKUP_DIR)
     .filter((f) => f.startsWith('fow-backup-') && f.endsWith('.json'))
@@ -529,7 +816,7 @@ app.get('/api/backups', (_req, res) => {
   res.json({ backups: files, intervalMinutes: 60 });
 });
 
-app.post('/api/backups/now', (_req, res) => {
+app.post('/api/backups/now', requireAuth(['Admin']), (_req, res) => {
   try {
     const info = writeBackupFile('manual-server');
     res.json({ ok: true, backup: info });
@@ -538,7 +825,7 @@ app.post('/api/backups/now', (_req, res) => {
   }
 });
 
-app.get('/api/backups/:filename', (req, res) => {
+app.get('/api/backups/:filename', requireAuth(['Admin']), (req, res) => {
   const safeName = path.basename(req.params.filename || '');
   const fullPath = path.join(BACKUP_DIR, safeName);
   if (!safeName.endsWith('.json') || !fs.existsSync(fullPath)) {
@@ -547,7 +834,7 @@ app.get('/api/backups/:filename', (req, res) => {
   res.download(fullPath, safeName);
 });
 
-app.post('/api/backups/restore', (req, res) => {
+app.post('/api/backups/restore', requireAuth(['Admin']), (req, res) => {
   try {
     let incomingState = req.body?.state;
     if (!incomingState && req.body?.filename) {
@@ -569,17 +856,6 @@ app.post('/api/backups/restore', (req, res) => {
     res.status(500).json({ error: String(err) });
   }
 });
-
-// Ensure warehouse user exists and migrate legacy non-numeric default passwords to numeric PINs
-try {
-  db.prepare(
-    'INSERT OR IGNORE INTO staff_users (user_id, password, role, display_name) VALUES (?, ?, ?, ?)'
-  ).run('warehouse', '456', 'Warehouse', 'Frozen Warehouse');
-  db.prepare("UPDATE staff_users SET password = '456' WHERE LOWER(user_id) = 'warehouse' AND password = 'wh123'").run();
-  db.prepare("UPDATE staff_users SET password = '9999' WHERE LOWER(user_id) = 'admin' AND password = 'admin123'").run();
-} catch {
-  // ignore
-}
 
 // Serve built Vite frontend in production (Render / single-server mode)
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
