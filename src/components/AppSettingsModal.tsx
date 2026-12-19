@@ -43,6 +43,7 @@ const WASTAGE_REASONS: WastageLog['reason'][] = [
 type SettingsSection =
   | 'payment'
   | 'store'
+  | 'advertisement'
   | 'owner'
   | 'counters'
   | 'vendors'
@@ -179,7 +180,7 @@ export const AppSettingsScreen: React.FC<AppSettingsScreenProps> = ({
 
   const handleSave = (e: React.FormEvent) => {
     e.preventDefault();
-    updateAppSettings({
+    const res = updateAppSettings({
       ...form,
       upiId: form.upiId.trim(),
       payeeName: form.payeeName.trim(),
@@ -189,6 +190,21 @@ export const AppSettingsScreen: React.FC<AppSettingsScreenProps> = ({
       fssai: form.fssai.trim(),
       customerDisplayBanner: form.customerDisplayBanner || undefined,
     });
+    if (!res.ok) {
+      // Revert protected fields back to saved values
+      setForm((prev) => ({
+        ...prev,
+        upiId: appSettings.upiId,
+        payeeName: appSettings.payeeName,
+        cartName: appSettings.cartName,
+        address: appSettings.address,
+        gstin: appSettings.gstin,
+        fssai: appSettings.fssai,
+      }));
+      setDirty(false);
+      onShowToast('You are not authorised, approach Admin please.');
+      return;
+    }
     try {
       const ch = new BroadcastChannel('fow_customer_display');
       ch.postMessage({
@@ -250,6 +266,12 @@ export const AppSettingsScreen: React.FC<AppSettingsScreenProps> = ({
       label: 'Store, GST & FSSAI',
       desc: 'Cart name, address & tax IDs',
       icon: <Store size={17} />,
+    },
+    {
+      id: 'advertisement',
+      label: 'Advertisement',
+      desc: '2nd screen offer banner',
+      icon: <Upload size={17} />,
     },
     {
       id: 'owner',
@@ -392,6 +414,11 @@ export const AppSettingsScreen: React.FC<AppSettingsScreenProps> = ({
                   <p className="muted" style={{ margin: '4px 0 0' }}>
                     Used for Counter Dynamic UPI QR, PhonePe/GPay Customer Portal links, and settlements.
                   </p>
+                  {role !== 'Admin' && (
+                    <div className="pill pill-amber" style={{ marginTop: 8, display: 'inline-flex' }}>
+                      Admin Only: Only Admin can modify Payment &amp; UPI details.
+                    </div>
+                  )}
                 </div>
 
                 <label className="field">
@@ -460,6 +487,11 @@ export const AppSettingsScreen: React.FC<AppSettingsScreenProps> = ({
                 <p className="muted" style={{ margin: '4px 0 0' }}>
                   Printed on every 80mm thermal receipt and shown on the Customer Portal.
                 </p>
+                {role !== 'Admin' && (
+                  <div className="pill pill-amber" style={{ marginTop: 8, display: 'inline-flex' }}>
+                    Admin Only: Only Admin can modify Store, GSTIN &amp; FSSAI details.
+                  </div>
+                )}
               </div>
               <div className="grid-2">
                 <label className="field">
@@ -497,12 +529,13 @@ export const AppSettingsScreen: React.FC<AppSettingsScreenProps> = ({
                   />
                 </label>
               </div>
+            </div>
+          )}
 
+          {section === 'advertisement' && (
+            <div className="card pad-md stack-md">
               <div
                 style={{
-                  borderTop: '1px solid var(--border)',
-                  paddingTop: 14,
-                  marginTop: 4,
                   display: 'flex',
                   flexWrap: 'wrap',
                   gap: 16,
@@ -511,11 +544,11 @@ export const AppSettingsScreen: React.FC<AppSettingsScreenProps> = ({
                 }}
               >
                 <div style={{ flex: '1 1 260px' }}>
-                  <h4 style={{ margin: 0, fontSize: 14.5 }}>
-                    Second Screen Offer Banner (Customer Display)
-                  </h4>
-                  <p className="muted" style={{ margin: '4px 0 10px', fontSize: 12.5 }}>
-                    Upload any offer or promo photo to display on the Customer Display Screen (auto-fits inside the banner frame). Click <strong>Save Settings</strong> to apply.
+                  <h3 style={{ margin: 0 }}>
+                    Advertisement — Second Screen Offer Banner
+                  </h3>
+                  <p className="muted" style={{ margin: '4px 0 12px', fontSize: 12.5 }}>
+                    Upload any offer or promo photo to display on the Customer Display Screen (auto-fits inside the banner frame), or remove it for Full Menu View. Click <strong>Save Settings</strong> to apply.
                   </p>
                   <div className="row-actions" style={{ flexWrap: 'wrap', gap: 8 }}>
                     <label className="btn btn-primary btn-sm" style={{ cursor: 'pointer' }}>

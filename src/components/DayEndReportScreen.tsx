@@ -1,6 +1,7 @@
 import React, { useMemo, useRef, useState } from 'react';
 import { Calendar, Check, ClipboardList, Package, Pencil, Plus, Printer, Trash2, X } from 'lucide-react';
 import { usePos } from '../store/PosContext';
+import type { PropertyConditionStatus } from '../types';
 import {
   computeDayEndRows,
   formatCurrency,
@@ -48,7 +49,10 @@ export const DayEndReportScreen: React.FC<DayEndReportScreenProps> = ({ onShowTo
   const [editPropQty, setEditPropQty] = useState('1');
   const [editPropLocId, setEditPropLocId] = useState('');
   const [editPropCurrentLoc, setEditPropCurrentLoc] = useState('');
+  const [editPropCondition, setEditPropCondition] =
+    useState<PropertyConditionStatus>('Serviceable');
   const [editPropRemarks, setEditPropRemarks] = useState('');
+  const [editPropResponse, setEditPropResponse] = useState('');
   const todayIsoDate = new Date().toISOString().slice(0, 10);
   const auditSectionRef = useRef<HTMLDivElement>(null);
   const [reportDate, setReportDate] = useState(() =>
@@ -441,6 +445,15 @@ export const DayEndReportScreen: React.FC<DayEndReportScreenProps> = ({ onShowTo
                         Boolean(p.lastCheckedAt) &&
                         p.lastCheckedAt!.slice(0, 10) === todayIsoDate;
 
+                      const isCounterRole = role === 'Counter';
+                      const condStatus: PropertyConditionStatus = p.conditionStatus || 'Serviceable';
+                      const isBadCondition =
+                        condStatus === 'Unserviceable' ||
+                        condStatus === 'Broken' ||
+                        condStatus === 'Lost' ||
+                        condStatus === 'Requires Repair';
+                      const needsRepair =
+                        condStatus === 'Requires Repair' || /repair/i.test(p.remarks || '');
                       const locationOptions = [
                         ...locations.map((l) => l.name.split(' (')[0]),
                         'Workshop',
@@ -494,7 +507,7 @@ export const DayEndReportScreen: React.FC<DayEndReportScreenProps> = ({ onShowTo
                             )}
                           </td>
                           <td>
-                            {isEditing ? (
+                            {isEditing && isCounterRole ? (
                               <div className="stack-xs">
                                 <select
                                   className="input input-sm"
@@ -531,15 +544,72 @@ export const DayEndReportScreen: React.FC<DayEndReportScreenProps> = ({ onShowTo
                             )}
                           </td>
                           <td>
-                            {isEditing ? (
-                              <input
-                                className="input input-sm"
-                                placeholder="e.g., Under repair at workshop"
-                                value={editPropRemarks}
-                                onChange={(e) => setEditPropRemarks(e.target.value)}
-                              />
+                            {isEditing && isCounterRole ? (
+                              <div className="stack-xs">
+                                <select
+                                  className="input input-sm"
+                                  value={editPropCondition}
+                                  onChange={(e) =>
+                                    setEditPropCondition(e.target.value as PropertyConditionStatus)
+                                  }
+                                >
+                                  <option value="Serviceable">Serviceable (OK)</option>
+                                  <option value="Requires Repair">Requires Repair</option>
+                                  <option value="Unserviceable">Unserviceable</option>
+                                  <option value="Broken">Broken</option>
+                                  <option value="Lost">Lost</option>
+                                </select>
+                                <input
+                                  className="input input-sm"
+                                  placeholder="Counter remarks (e.g., broken handle, needs repair)"
+                                  value={editPropRemarks}
+                                  onChange={(e) => setEditPropRemarks(e.target.value)}
+                                />
+                              </div>
                             ) : (
-                              <span className="muted">{p.remarks || '—'}</span>
+                              <div className="stack-xs" style={{ gap: 4 }}>
+                                <div
+                                  style={
+                                    isBadCondition
+                                      ? { color: '#dc2626', fontWeight: 700 }
+                                      : undefined
+                                  }
+                                >
+                                  {isBadCondition && (
+                                    <span
+                                      className="pill pill-red"
+                                      style={{ marginRight: 6, fontSize: 11 }}
+                                    >
+                                      {condStatus}
+                                    </span>
+                                  )}
+                                  <span className={isBadCondition ? '' : 'muted'}>
+                                    {p.remarks || (isBadCondition ? '' : '—')}
+                                  </span>
+                                </div>
+                                {p.managerRemarks && (
+                                  <div style={{ fontSize: 12, color: '#1d4ed8', fontWeight: 600 }}>
+                                    Manager: {p.managerRemarks}
+                                  </div>
+                                )}
+                                {p.adminRemarks && (
+                                  <div style={{ fontSize: 12, color: '#7c3aed', fontWeight: 600 }}>
+                                    Admin: {p.adminRemarks}
+                                  </div>
+                                )}
+                                {isEditing && isManager && needsRepair && (
+                                  <input
+                                    className="input input-sm"
+                                    placeholder={
+                                      role === 'Admin'
+                                        ? 'Admin repair response...'
+                                        : 'Manager repair response...'
+                                    }
+                                    value={editPropResponse}
+                                    onChange={(e) => setEditPropResponse(e.target.value)}
+                                  />
+                                )}
+                              </div>
                             )}
                           </td>
                           <td>
@@ -558,22 +628,30 @@ export const DayEndReportScreen: React.FC<DayEndReportScreenProps> = ({ onShowTo
                                   <button
                                     type="button"
                                     className="btn btn-primary btn-sm"
-                                    title="Save & Mark Checked Today"
+                                    title={isCounterRole ? 'Save & Mark Checked Today' : 'Save'}
                                     onClick={() => {
-                                      updateCounterProperty(p.id, {
-                                        ...(isManager
-                                          ? {
-                                              itemName: editPropName,
-                                              qty: Number(editPropQty) || 0,
-                                              locationId: editPropLocId,
-                                            }
-                                          : {}),
-                                        currentLocation: editPropCurrentLoc || assignedName,
-                                        remarks: editPropRemarks,
-                                        markChecked: true,
-                                      });
+                                      if (isCounterRole) {
+                                        updateCounterProperty(p.id, {
+                                          currentLocation: editPropCurrentLoc || assignedName,
+                                          conditionStatus: editPropCondition,
+                                          remarks: editPropRemarks,
+                                          markChecked: true,
+                                        });
+                                        onShowToast('Property check saved');
+                                      } else {
+                                        updateCounterProperty(p.id, {
+                                          itemName: editPropName,
+                                          qty: Number(editPropQty) || 0,
+                                          locationId: editPropLocId,
+                                          ...(needsRepair
+                                            ? role === 'Admin'
+                                              ? { adminRemarks: editPropResponse }
+                                              : { managerRemarks: editPropResponse }
+                                            : {}),
+                                        });
+                                        onShowToast('Property item updated');
+                                      }
                                       setEditingPropId(null);
-                                      onShowToast('Property location & daily check saved');
                                     }}
                                   >
                                     <Check size={13} /> Save
@@ -588,7 +666,7 @@ export const DayEndReportScreen: React.FC<DayEndReportScreenProps> = ({ onShowTo
                                 </>
                               ) : (
                                 <>
-                                  {!isCheckedToday && (
+                                  {isCounterRole && !isCheckedToday && (
                                     <button
                                       type="button"
                                       className="btn btn-primary btn-sm"
@@ -606,8 +684,10 @@ export const DayEndReportScreen: React.FC<DayEndReportScreenProps> = ({ onShowTo
                                     className="btn btn-secondary btn-sm"
                                     title={
                                       isManager
-                                        ? 'Edit item / qty / location / remarks'
-                                        : 'Update current location & remarks'
+                                        ? needsRepair
+                                          ? 'Edit item or respond to repair remark'
+                                          : 'Edit item / qty / assigned counter'
+                                        : 'Check location, condition & remarks'
                                     }
                                     onClick={() => {
                                       setEditingPropId(p.id);
@@ -615,7 +695,13 @@ export const DayEndReportScreen: React.FC<DayEndReportScreenProps> = ({ onShowTo
                                       setEditPropQty(String(p.qty));
                                       setEditPropLocId(p.locationId);
                                       setEditPropCurrentLoc(currentLocDisplay);
+                                      setEditPropCondition(condStatus);
                                       setEditPropRemarks(p.remarks || '');
+                                      setEditPropResponse(
+                                        role === 'Admin'
+                                          ? p.adminRemarks || ''
+                                          : p.managerRemarks || ''
+                                      );
                                     }}
                                   >
                                     <Pencil size={13} />

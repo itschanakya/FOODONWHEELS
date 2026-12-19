@@ -83,12 +83,18 @@ export const TopBar: React.FC<TopBarProps> = ({ activeTab, setActiveTab }) => {
     (m) => m.status === 'Pending approval'
   ).length;
 
-  const activeDemands = demands.filter(
-    (d) =>
-      d.status === 'Requested' ||
-      d.status === 'Approved' ||
-      d.status === 'Dispatched'
-  ).length;
+  const activeDemands = demands.filter((d) => {
+    if (role === 'Counter') {
+      // Counter only gets notified when their own counter's demand is Approved
+      return d.fromLocationId === activeCounterId && d.status === 'Approved';
+    }
+    if (role === 'Manager') {
+      // Manager only gets notified for Requested demands from their assigned counters
+      const inScope = !allowedCounterIds || allowedCounterIds.includes(d.fromLocationId);
+      return inScope && d.status === 'Requested';
+    }
+    return false;
+  }).length;
 
   const newOnlineCount =
     role === 'Counter'

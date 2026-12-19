@@ -6,6 +6,7 @@ import type {
   CartItem,
   CashDeposit,
   CounterProperty,
+  PropertyConditionStatus,
   CustomerProfile,
   DemandLine,
   DemandOrder,
@@ -376,7 +377,12 @@ interface PosContextValue extends PersistedState {
   updateMenuRecipe: (
     menuItemId: string,
     recipe: MenuItem['recipe'],
-    updates?: Partial<Pick<MenuItem, 'name' | 'price' | 'image' | 'isVeg' | 'tag' | 'offerText'>>
+    updates?: Partial<
+      Pick<
+        MenuItem,
+        'name' | 'price' | 'image' | 'isVeg' | 'tag' | 'offerText' | 'discountValue' | 'discountPrefix'
+      >
+    >
   ) => void;
   addIngredient: (ing: Omit<Ingredient, 'id'>) => Ingredient;
   createDemand: (
@@ -436,7 +442,10 @@ interface PosContextValue extends PersistedState {
       qty?: number;
       locationId?: string;
       currentLocation?: string;
+      conditionStatus?: PropertyConditionStatus;
       remarks?: string;
+      managerRemarks?: string;
+      adminRemarks?: string;
       markChecked?: boolean;
     }
   ) => void;
@@ -486,7 +495,7 @@ interface PosContextValue extends PersistedState {
     updates: { amount: number; to: 'Manager' | 'Bank'; note?: string }
   ) => void;
   deleteCashDeposit: (depositId: string) => void;
-  updateAppSettings: (settings: AppSettings) => void;
+  updateAppSettings: (settings: AppSettings) => { ok: boolean; blockedFields?: string[] };
   updateStaffUsers: (users: StaffUser[]) => Promise<{ ok: boolean; error?: string }>;
   resetDemoData: () => void;
   verifyManagerPin: (pin: string) => Promise<boolean>;
@@ -1109,7 +1118,22 @@ export const PosProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         .filter((m): m is ModifierOption => Boolean(m));
       const modPrice = mods.reduce((s, m) => s + m.price, 0);
       const unitWithMods = menu.price + modPrice;
-      const lineTotal = unitWithMods * c.qty;
+      const grossLine = unitWithMods * c.qty;
+      let itemDiscountAmount = 0;
+      let itemDiscountLabel: string | undefined;
+      if (menu.discountValue && menu.discountValue > 0) {
+        if (menu.discountPrefix === '₹') {
+          const perUnit = Math.min(menu.price, menu.discountValue);
+          itemDiscountAmount = Number((perUnit * c.qty).toFixed(2));
+          itemDiscountLabel = `₹${menu.discountValue} off`;
+        } else {
+          itemDiscountAmount = Number(
+            ((menu.price * c.qty * menu.discountValue) / 100).toFixed(2)
+          );
+          itemDiscountLabel = `${menu.discountValue}% off`;
+        }
+      }
+      const lineTotal = Number(Math.max(0, grossLine - itemDiscountAmount).toFixed(2));
       subtotal += lineTotal;
       return {
         menuItemId: menu.id,
@@ -1120,6 +1144,8 @@ export const PosProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         gstRate: menu.gstRate,
         hsnCode: menu.hsnCode,
         lineTotal,
+        itemDiscountAmount: itemDiscountAmount > 0 ? itemDiscountAmount : undefined,
+        itemDiscountLabel,
         note: c.note,
       };
     });
@@ -1425,7 +1451,12 @@ export const PosProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const updateMenuRecipe = (
     menuItemId: string,
     recipe: MenuItem['recipe'],
-    updates?: Partial<Pick<MenuItem, 'name' | 'price' | 'image' | 'isVeg' | 'tag' | 'offerText'>>
+    updates?: Partial<
+      Pick<
+        MenuItem,
+        'name' | 'price' | 'image' | 'isVeg' | 'tag' | 'offerText' | 'discountValue' | 'discountPrefix'
+      >
+    >
   ) => {
     setState((prev) => {
       const target = prev.menuItems.find((m) => m.id === menuItemId);
@@ -2166,16 +2197,25 @@ export const PosProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       qty?: number;
       locationId?: string;
       currentLocation?: string;
+      conditionStatus?: PropertyConditionStatus;
       remarks?: string;
+      managerRemarks?: string;
+      adminRemarks?: string;
       markChecked?: boolean;
     }
   ) => {
-    const isAdminOrManager = state.role === 'Manager' || state.role === 'Admin';
+    const isCounter = state.role === 'Counter';
+    const isMgr = state.role === 'Manager';
+    const isAdm = state.role === 'Admin';
+    const isAdminOrManager = isMgr || isAdm;
     const now = new Date().toISOString();
     setState((prev) => ({
       ...prev,
       counterProperties: (prev.counterProperties || []).map((p) => {
         if (p.id !== id) return p;
+        const needsRepair =
+          p.conditionStatus === 'Requires Repair' ||
+          /repair/i.test(p.remarks || '');
         return {
           ...p,
           // Only Manager/Admin can change itemName, actual qty, or assigned locationId
@@ -2191,24 +2231,37 @@ export const PosProvider: React.FC<{ children: React.ReactNode }> = ({ children 
             isAdminOrManager && patch.locationId !== undefined
               ? patch.locationId
               : p.locationId,
-          // Counter Manager & Manager/Admin can update currentLocation, remarks, and daily check
+          // Only Counter Manager performs the daily property check (location, condition, remarks)
           currentLocation:
-            patch.currentLocation !== undefined
+            isCounter && patch.currentLocation !== undefined
               ? patch.currentLocation.trim() || p.currentLocation
               : p.currentLocation,
+          conditionStatus:
+            isCounter && patch.conditionStatus !== undefined
+              ? patch.conditionStatus
+              : p.conditionStatus,
           remarks:
-            patch.remarks !== undefined
+            isCounter && patch.remarks !== undefined
               ? patch.remarks.trim() || undefined
               : p.remarks,
-          lastCheckedAt: patch.markChecked ? now : p.lastCheckedAt,
+          // Manager / Admin can only respond with their remarks when item requires repair
+          managerRemarks:
+            isMgr && needsRepair && patch.managerRemarks !== undefined
+              ? patch.managerRemarks.trim() || undefined
+              : p.managerRemarks,
+          adminRemarks:
+            isAdm && needsRepair && patch.adminRemarks !== undefined
+              ? patch.adminRemarks.trim() || undefined
+              : p.adminRemarks,
+          lastCheckedAt: isCounter && patch.markChecked ? now : p.lastCheckedAt,
           updatedAt: now,
           updatedBy: prev.role,
         };
       }),
       auditLogs: appendAudit(
         prev,
-        patch.markChecked ? 'Daily Property Check' : 'Counter Property Updated',
-        `Updated property ${id}${patch.currentLocation ? ` → ${patch.currentLocation}` : ''}`
+        isCounter && patch.markChecked ? 'Daily Property Check' : 'Counter Property Updated',
+        `Updated property ${id}${patch.conditionStatus ? ` [${patch.conditionStatus}]` : ''}${patch.currentLocation ? ` → ${patch.currentLocation}` : ''}`
       ),
     }));
   };
@@ -2717,7 +2770,37 @@ export const PosProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     });
   };
 
-  const updateAppSettings = (settings: AppSettings) => {
+  const updateAppSettings = (
+    settings: AppSettings
+  ): { ok: boolean; blockedFields?: string[] } => {
+    const protectedKeys = [
+      'upiId',
+      'payeeName',
+      'cartName',
+      'address',
+      'gstin',
+      'fssai',
+    ] as const;
+    const prevSettings = state.appSettings;
+    const blockedFields =
+      state.role !== 'Admin'
+        ? protectedKeys.filter(
+            (k) => String(settings[k] ?? '').trim() !== String(prevSettings[k] ?? '').trim()
+          )
+        : [];
+
+    if (blockedFields.length > 0) {
+      setState((prev) => ({
+        ...prev,
+        auditLogs: appendAudit(
+          prev,
+          'Unauthorised Settings Attempt',
+          `${loggedInDisplayName} (${prev.role}) attempted to modify protected ${blockedFields.join(', ')} — blocked & reverted`
+        ),
+      }));
+      return { ok: false, blockedFields };
+    }
+
     setState((prev) => ({
       ...prev,
       appSettings: settings,
@@ -2727,6 +2810,7 @@ export const PosProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         `Updated UPI ID (${settings.upiId}) & store details`
       ),
     }));
+    return { ok: true };
   };
 
   const updateStaffUsers = async (

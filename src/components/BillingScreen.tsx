@@ -189,6 +189,7 @@ export const BillingScreen: React.FC<BillingScreenProps> = ({ onShowToast }) => 
   // Calculate live bill totals
   const totals = useMemo(() => {
     let subtotal = 0;
+    let itemDiscountTotal = 0;
     const enriched = cart.map((c) => {
       const menu = menuItems.find((m) => m.id === c.menuItemId)!;
       const mods = c.modifierIds
@@ -196,9 +197,19 @@ export const BillingScreen: React.FC<BillingScreenProps> = ({ onShowToast }) => 
         .filter((m): m is NonNullable<typeof m> => Boolean(m));
       const unitWithMods =
         menu.price + mods.reduce((s, m) => s + m.price, 0);
-      const lineTotal = unitWithMods * c.qty;
+      const grossLine = unitWithMods * c.qty;
+      let itemDiscountAmount = 0;
+      if (menu.discountValue && menu.discountValue > 0) {
+        if (menu.discountPrefix === '₹') {
+          itemDiscountAmount = Number((Math.min(menu.price, menu.discountValue) * c.qty).toFixed(2));
+        } else {
+          itemDiscountAmount = Number(((menu.price * c.qty * menu.discountValue) / 100).toFixed(2));
+        }
+      }
+      itemDiscountTotal += itemDiscountAmount;
+      const lineTotal = Number(Math.max(0, grossLine - itemDiscountAmount).toFixed(2));
       subtotal += lineTotal;
-      return { cartItem: c, menu, mods, unitWithMods, lineTotal };
+      return { cartItem: c, menu, mods, unitWithMods, lineTotal, itemDiscountAmount };
     });
 
     const discountAmount = Number(((subtotal * discountPct) / 100).toFixed(2));
@@ -209,12 +220,26 @@ export const BillingScreen: React.FC<BillingScreenProps> = ({ onShowToast }) => 
     }
     const cgst = Number((totalGst / 2).toFixed(2));
     const sgst = Number((totalGst / 2).toFixed(2));
+    const gstRates = Array.from(new Set(enriched.map((r) => r.menu.gstRate)));
+    const halfGstLabel =
+      gstRates.length === 1 ? `${gstRates[0] / 2}%` : gstRates.map((r) => `${r / 2}%`).join('/');
     const beforePts = subtotal - discountAmount + cgst + sgst;
     const ptsApplied = Math.max(0, Math.min(redeemPoints, Math.floor(beforePts)));
     const grandTotal = Math.round(Math.max(0, beforePts - ptsApplied));
     const totalQty = cart.reduce((s, c) => s + c.qty, 0);
 
-    return { enriched, subtotal, discountAmount, cgst, sgst, ptsApplied, grandTotal, totalQty };
+    return {
+      enriched,
+      subtotal,
+      itemDiscountTotal,
+      discountAmount,
+      cgst,
+      sgst,
+      halfGstLabel: halfGstLabel || '2.5%',
+      ptsApplied,
+      grandTotal,
+      totalQty,
+    };
   }, [cart, menuItems, modifiers, discountPct, redeemPoints]);
 
   const customizingRow = useMemo(
@@ -1128,8 +1153,10 @@ export const BillingScreen: React.FC<BillingScreenProps> = ({ onShowToast }) => 
               {role === 'Counter' && <Lock size={11} />}
               Discount {discountPct > 0 ? `(${discountPct}%)` : ''}
             </button>
-            <span className="muted" style={{ fontSize: 12 }}>
-              Subtotal {formatCurrency(totals.subtotal)} • GST {formatCurrency(totals.cgst + totals.sgst)}
+            <span className="muted" style={{ fontSize: 11.5 }}>
+              Sub {formatCurrency(totals.subtotal)}
+              {totals.itemDiscountTotal > 0 ? ` • Item Disc -${formatCurrency(totals.itemDiscountTotal)}` : ''}
+              {' '}• CGST ({totals.halfGstLabel}) {formatCurrency(totals.cgst)} • SGST ({totals.halfGstLabel}) {formatCurrency(totals.sgst)}
             </span>
           </div>
 

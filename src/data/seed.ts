@@ -32,7 +32,7 @@ function todayIso(hoursAgo = 0): string {
 export const CART_SETTINGS = {
   cartName: 'Food on Wheels — Cart #01',
   address: '12th Main, Indiranagar, Bengaluru 560038',
-  gstin: '29AABCF1234D1Z5',
+  gstin: '06AAHFF5294J1Z3',
   fssai: '10821005001185',
   upiId: 'foodonwheels@okicici',
   payeeName: 'Food on Wheels',

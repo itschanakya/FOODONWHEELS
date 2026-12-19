@@ -107,6 +107,8 @@ function readFullState() {
     image: m.image || undefined,
     tag: m.tag || undefined,
     offerText: m.offer_text || undefined,
+    discountValue: m.discount_value ? Number(m.discount_value) : undefined,
+    discountPrefix: m.discount_prefix === '₹' ? '₹' : m.discount_value ? '%' : undefined,
     recipe: JSON.parse(m.recipe_json),
     availableModifiers: JSON.parse(m.modifiers_json),
     isActive: m.is_active === undefined || m.is_active === null ? true : Boolean(m.is_active),
@@ -694,8 +696,8 @@ function writeStateToSqlite(s) {
     const insLed = db.prepare('INSERT INTO inventory_ledger (id, timestamp, type, ingredient_id, batch_id, batch_no, qty_delta, reference, note, actor_role) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)');
     for (const l of s.ledger || []) insLed.run(l.id, l.timestamp, l.type, l.ingredientId, l.batchId || null, l.batchNo || null, l.qtyDelta, l.reference, l.note || null, l.actorRole);
 
-    const insMenu = db.prepare('INSERT INTO menu_items (id, name, category, price, gst_rate, hsn_code, status, proposed_by, is_veg, image, tag, offer_text, recipe_json, modifiers_json, is_active, last_active_by, last_active_at, last_inactive_by, last_inactive_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)');
-    for (const m of s.menuItems || []) insMenu.run(m.id, m.name, m.category, m.price, m.gstRate, m.hsnCode, m.status, m.proposedBy || null, m.isVeg ? 1 : 0, m.image || null, m.tag || null, m.offerText || null, JSON.stringify(m.recipe || []), JSON.stringify(m.availableModifiers || []), m.isActive === false ? 0 : 1, m.lastActiveBy || null, m.lastActiveAt || null, m.lastInactiveBy || null, m.lastInactiveAt || null);
+    const insMenu = db.prepare('INSERT INTO menu_items (id, name, category, price, gst_rate, hsn_code, status, proposed_by, is_veg, image, tag, offer_text, discount_value, discount_prefix, recipe_json, modifiers_json, is_active, last_active_by, last_active_at, last_inactive_by, last_inactive_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)');
+    for (const m of s.menuItems || []) insMenu.run(m.id, m.name, m.category, m.price, m.gstRate, m.hsnCode, m.status, m.proposedBy || null, m.isVeg ? 1 : 0, m.image || null, m.tag || null, m.offerText || null, m.discountValue || 0, m.discountPrefix || '%', JSON.stringify(m.recipe || []), JSON.stringify(m.availableModifiers || []), m.isActive === false ? 0 : 1, m.lastActiveBy || null, m.lastActiveAt || null, m.lastInactiveBy || null, m.lastInactiveAt || null);
 
     const insBill = db.prepare('INSERT INTO bills (id, bill_no, counter_id, created_at, cashier_role, items_json, subtotal, discount_pct, discount_amount, cgst_amount, sgst_amount, grand_total, payments_json, customer_name, customer_phone, points_earned, points_redeemed, status, fulfillment_status, served_at, void_reason, synced) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)');
     for (const b of s.bills || []) insBill.run(b.id, b.billNo, b.counterId || 'counter-a', b.createdAt, b.cashierRole, JSON.stringify(b.items), b.subtotal, b.discountPct, b.discountAmount, b.cgstAmount, b.sgstAmount, b.grandTotal, JSON.stringify(b.payments), b.customerName || null, b.customerPhone || null, b.pointsEarned ?? 0, b.pointsRedeemed ?? 0, b.status, b.fulfillmentStatus || null, b.servedAt || null, b.voidReason || null, b.synced ? 1 : 0);
@@ -864,6 +866,28 @@ app.post('/api/sync-state', requireAuth(), (req, res) => {
 
   try {
     const profileUsers = Array.isArray(s.staffUsers) ? s.staffUsers : null;
+    if (req.auth.role !== 'Admin' && s.appSettings && typeof s.appSettings === 'object') {
+      const curRow = db.prepare("SELECT value_json FROM app_kv WHERE key = 'appSettings'").get();
+      if (curRow) {
+        try {
+          const cur = JSON.parse(curRow.value_json);
+          const locked = ['upiId', 'payeeName', 'cartName', 'address', 'gstin', 'fssai'];
+          const changed = locked.filter(
+            (k) => String(s.appSettings[k] ?? '').trim() !== String(cur[k] ?? '').trim()
+          );
+          if (changed.length > 0) {
+            for (const k of locked) s.appSettings[k] = cur[k];
+            audit(
+              'Unauthorised Settings Attempt',
+              `${req.auth.userId} (${req.auth.role}) attempted to modify protected ${changed.join(', ')} — blocked`,
+              req.auth.role
+            );
+          }
+        } catch {
+          // ignore
+        }
+      }
+    }
     writeStateToSqlite(s);
     if (profileUsers && (req.auth.role === 'Admin' || req.auth.role === 'Manager')) mergeStaffProfiles(profileUsers, req.auth.role);
     bumpStateVersion();

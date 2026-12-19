@@ -200,6 +200,8 @@ export function initSchema() {
     "ALTER TABLE menu_items ADD COLUMN last_active_at TEXT;",
     "ALTER TABLE menu_items ADD COLUMN last_inactive_by TEXT;",
     "ALTER TABLE menu_items ADD COLUMN last_inactive_at TEXT;",
+    "ALTER TABLE menu_items ADD COLUMN discount_value REAL DEFAULT 0;",
+    "ALTER TABLE menu_items ADD COLUMN discount_prefix TEXT DEFAULT '%';",
   ];
   for (const sql of migrations) {
     try {
@@ -306,6 +308,8 @@ export function seedIfEmpty(force = false) {
     "ALTER TABLE menu_items ADD COLUMN last_active_at TEXT;",
     "ALTER TABLE menu_items ADD COLUMN last_inactive_by TEXT;",
     "ALTER TABLE menu_items ADD COLUMN last_inactive_at TEXT;",
+    "ALTER TABLE menu_items ADD COLUMN discount_value REAL DEFAULT 0;",
+    "ALTER TABLE menu_items ADD COLUMN discount_prefix TEXT DEFAULT '%';",
   ];
   for (const sql of migrations) {
     try {

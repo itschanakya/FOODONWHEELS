@@ -129,12 +129,8 @@ const PosShell: React.FC = () => {
   }, [isAuthenticated, onlineOrders, role, activeCounterId, allowedCounterIds]);
 
   useEffect(() => {
-    if (!isAuthenticated) return;
-    const scopedDemands = demands.filter((d) => {
-      if (role === 'Counter') return d.fromLocationId === activeCounterId;
-      if (allowedCounterIds) return allowedCounterIds.includes(d.fromLocationId);
-      return true;
-    });
+    if (!isAuthenticated || role !== 'Counter') return;
+    const scopedDemands = demands.filter((d) => d.fromLocationId === activeCounterId);
 
     const nextMap = new Map<string, string>();
     for (const d of scopedDemands) {
@@ -149,12 +145,7 @@ const PosShell: React.FC = () => {
     let newlyAccepted = false;
     for (const d of scopedDemands) {
       const prevStatus = seenDemandStatusRef.current.get(d.id);
-      if (
-        prevStatus &&
-        prevStatus !== d.status &&
-        (d.status === 'Approved' ||
-          (prevStatus === 'Requested' && d.status === 'Dispatched'))
-      ) {
+      if (prevStatus && prevStatus !== d.status && d.status === 'Approved') {
         newlyAccepted = true;
         break;
       }
@@ -163,9 +154,9 @@ const PosShell: React.FC = () => {
 
     if (newlyAccepted) {
       playDemandAcceptedSound();
-      setToast('Demand accepted / approved!');
+      setToast('Demand approved!');
     }
-  }, [isAuthenticated, demands, role, activeCounterId, allowedCounterIds]);
+  }, [isAuthenticated, demands, role, activeCounterId]);
 
   // Global F1-F7 screen shortcuts
   useEffect(() => {

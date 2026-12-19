@@ -98,6 +98,8 @@ export interface MenuItem {
   image?: string;
   tag?: "Today's Special" | 'Offer';
   offerText?: string;
+  discountValue?: number;
+  discountPrefix?: '%' | '₹';
   color?: string;
   isActive?: boolean;
   lastActiveBy?: string;
@@ -140,6 +142,8 @@ export interface Bill {
     gstRate: number;
     hsnCode: string;
     lineTotal: number;
+    itemDiscountAmount?: number;
+    itemDiscountLabel?: string;
     note?: string;
   }[];
   subtotal: number;
@@ -373,13 +377,23 @@ export interface ShiftState {
   deposits?: CashDeposit[];
 }
 
+export type PropertyConditionStatus =
+  | 'Serviceable'
+  | 'Requires Repair'
+  | 'Unserviceable'
+  | 'Broken'
+  | 'Lost';
+
 export interface CounterProperty {
   id: string;
   itemName: string;
   qty: number; // Actual qty set by Admin/Manager
   locationId: string; // Assigned counter/store
   currentLocation?: string; // Where item currently is (e.g. MG Road Counter, Workshop)
+  conditionStatus?: PropertyConditionStatus;
   remarks?: string;
+  managerRemarks?: string;
+  adminRemarks?: string;
   lastCheckedAt?: string;
   updatedAt: string;
   updatedBy?: Role;

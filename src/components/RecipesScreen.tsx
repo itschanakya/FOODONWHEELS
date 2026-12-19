@@ -68,6 +68,8 @@ export const RecipesScreen: React.FC<RecipesScreenProps> = ({ onShowToast }) => 
   const [image, setImage] = useState('');
   const [tag, setTag] = useState<'' | "Today's Special" | 'Offer'>('');
   const [offerText, setOfferText] = useState('');
+  const [discountPrefix, setDiscountPrefix] = useState<'%' | '₹'>('%');
+  const [discountValue, setDiscountValue] = useState('0');
   const [recipeLines, setRecipeLines] = useState<RecipeLine[]>([
     { ingredientId: ingredients[0]?.id || '', qty: 1 },
   ]);
@@ -79,6 +81,8 @@ export const RecipesScreen: React.FC<RecipesScreenProps> = ({ onShowToast }) => 
   const [editImage, setEditImage] = useState('');
   const [editTag, setEditTag] = useState<'' | "Today's Special" | 'Offer'>('');
   const [editOfferText, setEditOfferText] = useState('');
+  const [editDiscountPrefix, setEditDiscountPrefix] = useState<'%' | '₹'>('%');
+  const [editDiscountValue, setEditDiscountValue] = useState('0');
   const [editRecipe, setEditRecipe] = useState<RecipeLine[]>([]);
 
   // New Raw Ingredient state
@@ -109,12 +113,15 @@ export const RecipesScreen: React.FC<RecipesScreenProps> = ({ onShowToast }) => 
     setEditImage(item.image || '');
     setEditTag(item.tag || '');
     setEditOfferText(item.offerText || '');
+    setEditDiscountPrefix(item.discountPrefix === '₹' ? '₹' : '%');
+    setEditDiscountValue(String(item.discountValue ?? 0));
     setEditRecipe(item.recipe.map((r) => ({ ...r })));
   };
 
   const handleSaveNewItem = () => {
     if (role !== 'Manager' && role !== 'Admin') return;
     if (!name.trim()) return;
+    const discVal = Math.max(0, parseFloat(discountValue) || 0);
     proposeOrAddMenuItem({
       name: name.trim(),
       category,
@@ -125,6 +132,8 @@ export const RecipesScreen: React.FC<RecipesScreenProps> = ({ onShowToast }) => 
       image: image.trim() || undefined,
       tag: tag || undefined,
       offerText: tag === 'Offer' && offerText.trim() ? offerText.trim() : undefined,
+      discountValue: discVal > 0 ? discVal : undefined,
+      discountPrefix: discVal > 0 ? discountPrefix : undefined,
       recipe: recipeLines.filter((r) => r.ingredientId && r.qty > 0),
       availableModifiers: ['mod-cheese', 'mod-dip'],
     });
@@ -134,10 +143,13 @@ export const RecipesScreen: React.FC<RecipesScreenProps> = ({ onShowToast }) => 
     setImage('');
     setTag('');
     setOfferText('');
+    setDiscountPrefix('%');
+    setDiscountValue('0');
   };
 
   const handleSaveEdit = () => {
     if (!editingItem) return;
+    const discVal = Math.max(0, parseFloat(editDiscountValue) || 0);
     updateMenuRecipe(
       editingItem.id,
       editRecipe.filter((r) => r.ingredientId && r.qty > 0),
@@ -151,6 +163,8 @@ export const RecipesScreen: React.FC<RecipesScreenProps> = ({ onShowToast }) => 
           editTag === 'Offer' && editOfferText.trim()
             ? editOfferText.trim()
             : undefined,
+        discountValue: discVal > 0 ? discVal : 0,
+        discountPrefix: discVal > 0 ? editDiscountPrefix : '%',
       }
     );
     onShowToast(`Updated recipe, photo & details for ${editingItem.name}`);
@@ -420,6 +434,7 @@ export const RecipesScreen: React.FC<RecipesScreenProps> = ({ onShowToast }) => 
                 <th>Category</th>
                 <th>Tag</th>
                 <th align="right">Sell Price</th>
+                <th align="right">Discount</th>
                 <th align="right">BOM Cost</th>
                 <th align="right">Margin</th>
                 <th>GST / HSN</th>
@@ -432,7 +447,7 @@ export const RecipesScreen: React.FC<RecipesScreenProps> = ({ onShowToast }) => 
             <tbody>
               {displayedItems.length === 0 ? (
                 <tr>
-                  <td colSpan={12} className="empty-state">
+                  <td colSpan={13} className="empty-state">
                     No menu items match this category / status filter.
                   </td>
                 </tr>
@@ -444,9 +459,17 @@ export const RecipesScreen: React.FC<RecipesScreenProps> = ({ onShowToast }) => 
                 const ing = ingredients.find((i) => i.id === line.ingredientId);
                 return sum + (ing ? ing.costPerUnit * line.qty : 0);
               }, 0);
+              const discVal = item.discountValue || 0;
+              const discPref = item.discountPrefix === '₹' ? '₹' : '%';
+              const effectivePrice =
+                discVal > 0
+                  ? discPref === '₹'
+                    ? Math.max(0, item.price - discVal)
+                    : Math.max(0, item.price * (1 - discVal / 100))
+                  : item.price;
               const marginPct =
-                item.price > 0
-                  ? Math.round(((item.price - bomCost) / item.price) * 100)
+                effectivePrice > 0
+                  ? Math.round(((effectivePrice - bomCost) / effectivePrice) * 100)
                   : 0;
 
               return (
@@ -497,6 +520,15 @@ export const RecipesScreen: React.FC<RecipesScreenProps> = ({ onShowToast }) => 
                     </td>
                     <td align="right">
                       <strong>{formatCurrency(item.price)}</strong>
+                    </td>
+                    <td align="right">
+                      {discVal > 0 ? (
+                        <span className="pill pill-green" style={{ fontWeight: 700 }}>
+                          {discPref === '₹' ? `₹${discVal}` : `${discVal}%`}
+                        </span>
+                      ) : (
+                        <span className="muted">—</span>
+                      )}
                     </td>
                     <td align="right">{formatCurrency(bomCost)}</td>
                     <td align="right">
@@ -591,7 +623,7 @@ export const RecipesScreen: React.FC<RecipesScreenProps> = ({ onShowToast }) => 
 
                   {isExpanded && (
                     <tr className="recipe-expand-row">
-                      <td colSpan={12}>
+                      <td colSpan={13}>
                         <div className="expanded-bom-wrap">
                           <div className="expanded-bom-title">
                             Recipe BOM for 1 × {item.name}
@@ -763,6 +795,32 @@ export const RecipesScreen: React.FC<RecipesScreenProps> = ({ onShowToast }) => 
                 </label>
               </div>
 
+              <div className="grid-2">
+                <label className="field">
+                  <span>Discount Prefix</span>
+                  <select
+                    className="input"
+                    value={discountPrefix}
+                    onChange={(e) => setDiscountPrefix(e.target.value as '%' | '₹')}
+                  >
+                    <option value="%">% (Percentage)</option>
+                    <option value="₹">₹ (Flat Amount)</option>
+                  </select>
+                </label>
+                <label className="field">
+                  <span>Discount ({discountPrefix})</span>
+                  <input
+                    type="number"
+                    min={0}
+                    step="any"
+                    className="input"
+                    value={discountValue}
+                    onChange={(e) => setDiscountValue(e.target.value)}
+                    placeholder="0"
+                  />
+                </label>
+              </div>
+
               {/* Photo Upload / URL */}
               <div className="photo-field-box">
                 <div className="field" style={{ flex: 1 }}>
@@ -817,12 +875,21 @@ export const RecipesScreen: React.FC<RecipesScreenProps> = ({ onShowToast }) => 
         <div className="modal-backdrop" onClick={() => setEditingItem(null)}>
           <div
             className="modal-card modal-wide"
+            style={{ width: 'min(96vw, 1120px)', maxWidth: '96vw' }}
             onClick={(e) => e.stopPropagation()}
           >
             <div className="modal-header">
               <h3>Edit Item &amp; Recipe — {editingItem.name}</h3>
             </div>
-            <div className="stack-md">
+            <div
+              style={{
+                display: 'grid',
+                gridTemplateColumns: 'repeat(auto-fit, minmax(340px, 1fr))',
+                gap: 20,
+                alignItems: 'start',
+              }}
+            >
+              <div className="stack-md">
               <label className="field">
                 <span>Item Name</span>
                 <input
@@ -883,6 +950,32 @@ export const RecipesScreen: React.FC<RecipesScreenProps> = ({ onShowToast }) => 
                 </label>
               )}
 
+              <div className="grid-2">
+                <label className="field">
+                  <span>Discount Prefix</span>
+                  <select
+                    className="input"
+                    value={editDiscountPrefix}
+                    onChange={(e) => setEditDiscountPrefix(e.target.value as '%' | '₹')}
+                  >
+                    <option value="%">% (Percentage)</option>
+                    <option value="₹">₹ (Flat Amount)</option>
+                  </select>
+                </label>
+                <label className="field">
+                  <span>Discount ({editDiscountPrefix})</span>
+                  <input
+                    type="number"
+                    min={0}
+                    step="any"
+                    className="input"
+                    value={editDiscountValue}
+                    onChange={(e) => setEditDiscountValue(e.target.value)}
+                    placeholder="0"
+                  />
+                </label>
+              </div>
+
               <div className="photo-field-box">
                 <div className="field" style={{ flex: 1 }}>
                   <span>Item Photo (Paste URL or Upload)</span>
@@ -910,8 +1003,9 @@ export const RecipesScreen: React.FC<RecipesScreenProps> = ({ onShowToast }) => 
                   <img src={editImage} alt="Preview" className="photo-preview" />
                 )}
               </div>
+              </div>
 
-              <div>
+              <div style={{ maxHeight: '62vh', overflowY: 'auto', paddingRight: 4 }}>
                 <div className="bom-title">Recipe Lines (Qty Reqd per 1 serving)</div>
                 {renderBomEditor(editRecipe, setEditRecipe)}
               </div>

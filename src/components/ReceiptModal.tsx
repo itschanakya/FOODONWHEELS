@@ -33,16 +33,18 @@ export const ReceiptModal: React.FC<ReceiptModalProps> = ({
       bill.subtotal > 0
         ? (bill.subtotal - bill.discountAmount) / bill.subtotal
         : 1;
-    const map = new Map<number, number>();
+    const map = new Map<number, { taxable: number; tax: number }>();
     for (const item of bill.items) {
       const taxable = item.lineTotal * discountFactor;
       const tax = (taxable * item.gstRate) / 100;
-      map.set(item.gstRate, (map.get(item.gstRate) ?? 0) + tax);
+      const prev = map.get(item.gstRate) ?? { taxable: 0, tax: 0 };
+      map.set(item.gstRate, { taxable: prev.taxable + taxable, tax: prev.tax + tax });
     }
     return Array.from(map.entries())
       .sort((a, b) => a[0] - b[0])
-      .map(([rate, tax]) => ({
+      .map(([rate, { taxable, tax }]) => ({
         halfRate: rate / 2,
+        taxable,
         cgst: tax / 2,
         sgst: tax / 2,
       }));
@@ -129,6 +131,15 @@ export const ReceiptModal: React.FC<ReceiptModalProps> = ({
                       </td>
                     </tr>
                   ))}
+                  {(item.itemDiscountAmount ?? 0) > 0 && (
+                    <tr className="receipt-mod-row">
+                      <td></td>
+                      <td colSpan={2}>Disc ({item.itemDiscountLabel || 'Item Offer'})</td>
+                      <td align="right">
+                        -{(item.itemDiscountAmount ?? 0).toFixed(2)}
+                      </td>
+                    </tr>
+                  )}
                   {item.note && (
                     <tr className="receipt-mod-row">
                       <td></td>
@@ -151,10 +162,17 @@ export const ReceiptModal: React.FC<ReceiptModalProps> = ({
               <span>Subtotal {bill.subtotal.toFixed(2)}</span>
             </div>
             {bill.discountAmount > 0 && (
-              <div>
-                <span>Discount ({bill.discountPct}%)</span>
-                <span>-{bill.discountAmount.toFixed(2)}</span>
-              </div>
+              <>
+                <div>
+                  <span>Bill Discount ({bill.discountPct}%)</span>
+                  <span>-{bill.discountAmount.toFixed(2)}</span>
+                </div>
+                <div style={{ fontSize: 10, opacity: 0.8 }}>
+                  <span>
+                    Applied on: {bill.items.map((i) => `${i.name} (-₹${((i.lineTotal * bill.discountPct) / 100).toFixed(2)})`).join(', ')}
+                  </span>
+                </div>
+              </>
             )}
             {(bill.pointsRedeemed ?? 0) > 0 && (
               <div>
@@ -165,11 +183,11 @@ export const ReceiptModal: React.FC<ReceiptModalProps> = ({
             {gstSlabs.map((slab) => (
               <React.Fragment key={slab.halfRate}>
                 <div>
-                  <span>CGST ({slab.halfRate}%)</span>
+                  <span>CGST @ {slab.halfRate}% (on ₹{slab.taxable.toFixed(2)})</span>
                   <span>{slab.cgst.toFixed(2)}</span>
                 </div>
                 <div>
-                  <span>SGST ({slab.halfRate}%)</span>
+                  <span>SGST @ {slab.halfRate}% (on ₹{slab.taxable.toFixed(2)})</span>
                   <span>{slab.sgst.toFixed(2)}</span>
                 </div>
               </React.Fragment>

@@ -468,6 +468,122 @@ export const AccountsScreen: React.FC<AccountsScreenProps> = ({ onShowToast }) =
             </button>
           </div>
         </div>
+
+        {/* Colorful 01–31 Date-Wise Strip with Sat & Sun */}
+        {(() => {
+          const baseYm = (fromDate || today).slice(0, 7);
+          const [yrStr, moStr] = baseYm.split('-');
+          const yr = Number(yrStr) || new Date().getFullYear();
+          const mo = Number(moStr) || new Date().getMonth() + 1;
+          const daysInMonth = new Date(yr, mo, 0).getDate();
+          const weekdays = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
+          const billDays = new Set(
+            bills.filter((b) => b.status !== 'Voided').map((b) => b.createdAt.slice(0, 10))
+          );
+
+          return (
+            <div
+              style={{
+                display: 'grid',
+                gridTemplateColumns: 'repeat(auto-fill, minmax(46px, 1fr))',
+                gap: 6,
+                marginTop: 12,
+                paddingTop: 10,
+                borderTop: '1px dashed var(--border)',
+              }}
+            >
+              {Array.from({ length: daysInMonth }, (_, i) => {
+                const dayNum = i + 1;
+                const dd = String(dayNum).padStart(2, '0');
+                const dateStr = `${baseYm}-${dd}`;
+                const dow = new Date(yr, mo - 1, dayNum).getDay();
+                const dayLabel = weekdays[dow];
+                const isSat = dow === 6;
+                const isSun = dow === 0;
+                const isSelected = fromDate === dateStr && toDate === dateStr;
+                const hasSales = billDays.has(dateStr);
+
+                const bg = isSelected
+                  ? isSun
+                    ? '#e11d48'
+                    : isSat
+                      ? '#2563eb'
+                      : '#0f766e'
+                  : isSun
+                    ? '#ffe4e6'
+                    : isSat
+                      ? '#dbeafe'
+                      : hasSales
+                        ? '#dcfce7'
+                        : '#f8fafc';
+                const fg = isSelected
+                  ? '#ffffff'
+                  : isSun
+                    ? '#be123c'
+                    : isSat
+                      ? '#1d4ed8'
+                      : hasSales
+                        ? '#15803d'
+                        : '#334155';
+                const borderColor = isSelected
+                  ? bg
+                  : isSun
+                    ? '#fda4af'
+                    : isSat
+                      ? '#93c5fd'
+                      : hasSales
+                        ? '#86efac'
+                        : '#cbd5e1';
+
+                return (
+                  <button
+                    key={dateStr}
+                    type="button"
+                    onClick={() => {
+                      setFromDate(dateStr);
+                      setToDate(dateStr);
+                    }}
+                    title={`${dateStr} (${dayLabel})${hasSales ? ' • Has Sales' : ''}`}
+                    style={{
+                      display: 'flex',
+                      flexDirection: 'column',
+                      alignItems: 'center',
+                      justifyContent: 'center',
+                      padding: '5px 4px',
+                      borderRadius: 8,
+                      border: `1.5px solid ${borderColor}`,
+                      background: bg,
+                      color: fg,
+                      cursor: 'pointer',
+                      lineHeight: 1.15,
+                      fontWeight: 700,
+                      boxShadow: isSelected ? '0 3px 10px rgba(15, 23, 42, 0.18)' : 'none',
+                      position: 'relative',
+                    }}
+                  >
+                    <span style={{ fontSize: 13 }}>{dd}</span>
+                    <span style={{ fontSize: 9.5, fontWeight: 800, opacity: isSelected ? 0.95 : 0.85 }}>
+                      {dayLabel}
+                    </span>
+                    {hasSales && !isSelected && (
+                      <span
+                        style={{
+                          position: 'absolute',
+                          top: 3,
+                          right: 3,
+                          width: 5,
+                          height: 5,
+                          borderRadius: '50%',
+                          background: '#16a34a',
+                        }}
+                      />
+                    )}
+                  </button>
+                );
+              })}
+            </div>
+          );
+        })()}
       </div>
 
       {subTab === 'overview' ? (

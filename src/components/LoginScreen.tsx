@@ -474,7 +474,7 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({
               </label>
 
               <div className="pos-keypad" style={{ gap: 8 }} role="group" aria-label="POS Numeric Keypad">
-                {['1', '2', '3', '4', '5', '6', '7', '8', '9', 'C', '0', 'BACK'].map(
+                {['7', '8', '9', '4', '5', '6', '1', '2', '3', 'C', '0', 'BACK'].map(
                   (key) => (
                     <button
                       key={key}
