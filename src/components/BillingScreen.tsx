@@ -569,9 +569,18 @@ export const BillingScreen: React.FC<BillingScreenProps> = ({ onShowToast }) => 
           <button
             type="button"
             className={`btn btn-sm ${showSecondScreenPreview ? 'btn-primary' : 'btn-secondary'}`}
-            onClick={() => setShowSecondScreenPreview((v) => !v)}
-            title="Live Preview of what is shown on 2nd Screen"
-            aria-label="Preview 2nd Screen"
+            onPointerDown={() => setShowSecondScreenPreview(true)}
+            onPointerUp={() => setShowSecondScreenPreview(false)}
+            onPointerLeave={() => setShowSecondScreenPreview(false)}
+            onPointerCancel={() => setShowSecondScreenPreview(false)}
+            onKeyDown={(e) => {
+              if (e.key === ' ' || e.key === 'Enter') setShowSecondScreenPreview(true);
+            }}
+            onKeyUp={(e) => {
+              if (e.key === ' ' || e.key === 'Enter') setShowSecondScreenPreview(false);
+            }}
+            title="Hold to preview 2nd Screen (release to close)"
+            aria-label="Hold to preview 2nd Screen"
           >
             <Eye size={14} />
           </button>
@@ -1616,18 +1625,19 @@ export const BillingScreen: React.FC<BillingScreenProps> = ({ onShowToast }) => 
         </div>
       )}
 
-      {/* Live 2nd Screen Preview Modal */}
+      {/* Live 2nd Screen Preview Modal (Hold Eye button to view, release to close) */}
       {showSecondScreenPreview && (
         <div
           className="modal-backdrop"
-          onClick={() => setShowSecondScreenPreview(false)}
+          style={{ pointerEvents: 'none', padding: '16px' }}
         >
           <div
             className="modal-card"
-            onClick={(e) => e.stopPropagation()}
             style={{
-              width: 'min(94vw, 960px)',
-              maxWidth: '94vw',
+              width: 'min(96vw, 1360px)',
+              maxWidth: '96vw',
+              height: '90vh',
+              maxHeight: '90vh',
               padding: 14,
               display: 'flex',
               flexDirection: 'column',
@@ -1638,6 +1648,7 @@ export const BillingScreen: React.FC<BillingScreenProps> = ({ onShowToast }) => 
               <div className="row-actions" style={{ gap: 8 }}>
                 <Eye size={16} />
                 <h3 style={{ margin: 0 }}>2nd Screen Live Preview</h3>
+                <span className="muted" style={{ fontSize: 12 }}>(Release Eye button to close)</span>
               </div>
               <div className="row-actions" style={{ gap: 8 }}>
                 <div className="period-tabs">
@@ -1656,20 +1667,13 @@ export const BillingScreen: React.FC<BillingScreenProps> = ({ onShowToast }) => 
                     Full Screen
                   </button>
                 </div>
-                <button
-                  type="button"
-                  className="icon-btn"
-                  onClick={() => setShowSecondScreenPreview(false)}
-                  aria-label="Close preview"
-                >
-                  ✕
-                </button>
               </div>
             </div>
             <div
               style={{
                 width: '100%',
-                aspectRatio: '16 / 9',
+                flex: 1,
+                minHeight: 0,
                 borderRadius: 10,
                 overflow: 'hidden',
                 border: '1px solid var(--border)',

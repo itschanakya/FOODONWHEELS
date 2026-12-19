@@ -8,7 +8,7 @@ import { db, DB_PATH, initSchema, seedIfEmpty, migrateStaffUsers, purgeWarehouse
 import { isCloudConfigured, pullCloudState, pushCloudState } from './cloudSync.mjs';
 import {
   initAuthSecret, requireAuth, signToken, verifyToken, tokenFromRequest,
-  hashPin, verifyPin, validateNewPin, checkLock, recordFailure, recordSuccess,
+  hashPin, verifyPin, validateNewPin, checkLock, recordFailure, recordSuccess, hitRateLimit,
 } from './auth.mjs';
 
 initSchema();
@@ -18,7 +18,15 @@ purgeWarehouseData();
 initAuthSecret(() => getAuthMeta('session_secret'), (v) => setAuthMeta('session_secret', v));
 
 const app = express();
-app.set('trust proxy', true);
+// Trust 1 reverse-proxy hop (e.g. Render) so X-Forwarded-For cannot be arbitrarily spoofed.
+app.set('trust proxy', 1);
+app.use((_req, res, next) => {
+  res.setHeader('X-Content-Type-Options', 'nosniff');
+  res.setHeader('X-Frame-Options', 'SAMEORIGIN');
+  res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
+  res.setHeader('Permissions-Policy', 'geolocation=(self), camera=(), microphone=()');
+  next();
+});
 const ALLOWED_ORIGINS = (process.env.ALLOWED_ORIGINS || '')
   .split(',')
   .map((s) => s.trim())
@@ -251,6 +259,7 @@ function readPublicState() {
       upiId: s.upiId,
       payeeName: s.payeeName,
       fssai: s.fssai,
+      customerDisplayBanner: s.customerDisplayBanner || undefined,
     },
   };
 }
@@ -319,7 +328,8 @@ app.post('/api/login', (req, res) => {
     return res.status(400).json({ ok: false, error: 'User ID and PIN are required.' });
   }
   const lockKey = `${userId}|${getClientIp(req)}`;
-  const wait = checkLock(lockKey);
+  const userLockKey = `user:${userId}`;
+  const wait = Math.max(checkLock(lockKey), checkLock(userLockKey));
   if (wait > 0) {
     return res
       .status(429)
@@ -331,10 +341,12 @@ app.post('/api/login', (req, res) => {
   const ok = row ? verifyPin(password, row.password) : (verifyPin(password, 'scrypt$00$00'), false);
   if (!ok) {
     const fails = recordFailure(lockKey);
+    recordFailure(userLockKey);
     if (fails >= 5) audit('Login Locked', `Account "${userId}" locked after repeated failed sign-ins from ${getClientIp(req)}`);
     return res.status(401).json({ ok: false, error: 'Invalid User ID or Password.' });
   }
   recordSuccess(lockKey);
+  recordSuccess(userLockKey);
   const session = staffRowToSession(row);
   const token = signToken({ userId: row.user_id, role: row.role });
   res.json({ ok: true, token, ...session });
@@ -501,8 +513,61 @@ app.get('/api/public/portal', (req, res) => {
 
 // Direct endpoint for Customer Mobile Portal orders (so customer orders don't overwrite POS state)
 app.post('/api/online-orders', (req, res) => {
+  const isStaff = Boolean(verifyToken(tokenFromRequest(req)));
+  if (!isStaff && hitRateLimit('online-orders', getClientIp(req), 25, 15 * 60 * 1000)) {
+    return res.status(429).json({ error: 'Too many orders from this connection. Please wait a few minutes.' });
+  }
   const o = req.body;
-  if (!o || !o.id) return res.status(400).json({ error: 'Invalid order payload' });
+  if (!o || !o.id || !Array.isArray(o.items) || o.items.length === 0) {
+    return res.status(400).json({ error: 'Invalid order payload' });
+  }
+  if (!isStaff) {
+    const exists = db.prepare('SELECT 1 FROM online_orders WHERE id = ?').get(String(o.id));
+    if (exists) return res.status(409).json({ error: 'Order already exists' });
+
+    // Recompute totalAmount from authoritative menu_items prices + GST so prices cannot be tampered with.
+    const menuRows = db.prepare('SELECT id, name, price, gst_rate FROM menu_items').all();
+    const menuById = new Map(menuRows.map((m) => [m.id, m]));
+    let subtotal = 0;
+    let gstTotal = 0;
+    const verifiedItems = [];
+    for (const line of o.items) {
+      const m = menuById.get(line?.menuItemId);
+      const qty = Math.max(1, Math.min(50, Math.floor(Number(line?.qty) || 0)));
+      if (!m || qty <= 0) return res.status(400).json({ error: 'Invalid menu item in order' });
+      const lineTotal = m.price * qty;
+      subtotal += lineTotal;
+      gstTotal += (lineTotal * m.gst_rate) / 100;
+      verifiedItems.push({ menuItemId: m.id, name: m.name, qty, price: m.price });
+    }
+    const serverTotal = Number((subtotal + gstTotal).toFixed(2));
+    const safePaidSignal = String(o.paidSignal || '').startsWith('Online UPI Paid')
+      ? String(o.paidSignal).slice(0, 60)
+      : 'Pay at Counter (Pending)';
+
+    db.prepare(
+      'INSERT INTO online_orders (id, order_no, source, counter_id, created_at, customer_name, customer_phone, customer_email, delivery_address, geotag_url, items_json, total_amount, paid_signal, status, bill_no) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)'
+    ).run(
+      String(o.id).slice(0, 80),
+      String(o.orderNo || '').slice(0, 40),
+      'Website',
+      String(o.counterId || 'counter-a').slice(0, 40),
+      o.createdAt || new Date().toISOString(),
+      String(o.customerName || 'Guest').slice(0, 80),
+      String(o.customerPhone || '').replace(/\D/g, '').slice(0, 12),
+      o.customerEmail ? String(o.customerEmail).slice(0, 120) : null,
+      String(o.deliveryAddress || 'Counter Pickup').slice(0, 240),
+      o.geotagUrl ? String(o.geotagUrl).slice(0, 300) : null,
+      JSON.stringify(verifiedItems),
+      serverTotal,
+      safePaidSignal,
+      'New',
+      null
+    );
+    scheduleCloudPush();
+    return res.json({ ok: true, totalAmount: serverTotal });
+  }
+
   db.prepare(
     'INSERT OR REPLACE INTO online_orders (id, order_no, source, counter_id, created_at, customer_name, customer_phone, customer_email, delivery_address, geotag_url, items_json, total_amount, paid_signal, status, bill_no) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)'
   ).run(
@@ -537,12 +602,37 @@ app.patch('/api/online-orders/:id', requireAuth(), (req, res) => {
 
 // Direct endpoint for Customer Registration
 app.post('/api/customers', (req, res) => {
+  const isStaff = Boolean(verifyToken(tokenFromRequest(req)));
+  if (!isStaff && hitRateLimit('customers', getClientIp(req), 30, 15 * 60 * 1000)) {
+    return res.status(429).json({ error: 'Too many requests. Please try again later.' });
+  }
   const c = req.body;
-  if (!c || !c.phone) return res.status(400).json({ error: 'Invalid customer payload' });
+  const phone = String(c?.phone || '').replace(/\D/g, '').slice(0, 12);
+  if (!c || phone.length < 10) return res.status(400).json({ error: 'Invalid customer payload' });
+  if (!isStaff) {
+    const existing = db
+      .prepare('SELECT points, visit_count, total_spent, in_broadcast_group FROM customers WHERE phone = ?')
+      .get(phone);
+    db.prepare(
+      'INSERT OR REPLACE INTO customers (phone, name, email, address, points, visit_count, total_spent, last_visit_at, in_broadcast_group) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)'
+    ).run(
+      phone,
+      String(c.name || 'Customer').slice(0, 80),
+      c.email ? String(c.email).slice(0, 120) : null,
+      c.address ? String(c.address).slice(0, 240) : null,
+      existing ? existing.points : 0,
+      existing ? existing.visit_count : 0,
+      existing ? existing.total_spent : 0,
+      new Date().toISOString(),
+      existing ? existing.in_broadcast_group : 0
+    );
+    scheduleCloudPush();
+    return res.json({ ok: true });
+  }
   db.prepare(
     'INSERT OR REPLACE INTO customers (phone, name, email, address, points, visit_count, total_spent, last_visit_at, in_broadcast_group) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)'
   ).run(
-    c.phone, c.name, c.email || null, c.address || null,
+    phone, c.name, c.email || null, c.address || null,
     c.points ?? 0, c.visitCount ?? 0, c.totalSpent ?? 0,
     c.lastVisitAt || new Date().toISOString(), c.inBroadcastGroup ? 1 : 0
   );

@@ -314,6 +314,7 @@ export interface AppSettings {
   ownerEmail?: string;
   autoReportTime?: string; // e.g. '08:00'
   autoReportEnabled?: boolean;
+  customerDisplayBanner?: string;
 }
 
 export interface InterTransferRequest {

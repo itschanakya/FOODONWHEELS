@@ -357,6 +357,13 @@ export const DemandScreen: React.FC<DemandScreenProps> = ({ onShowToast }) => {
       onShowToast('Select at least one ingredient quantity before printing PDF.');
       return;
     }
+    const escHtml = (v: unknown) =>
+      String(v ?? '')
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;')
+        .replace(/'/g, '&#39;');
     const vObj = vendors.find((v) => v.id === (vendorId || selectedVendorId));
     const win = window.open('', '_blank', 'width=920,height=720');
     if (!win) {
@@ -370,10 +377,10 @@ export const DemandScreen: React.FC<DemandScreenProps> = ({ onShowToast }) => {
         return `
           <tr>
             <td>${idx + 1}</td>
-            <td><strong>${l.ingredientName}</strong></td>
-            <td>${ing?.category || '-'}</td>
-            <td style="text-align:right">${curStock} ${l.unit}</td>
-            <td style="text-align:right"><strong>${l.demandedQty} ${l.unit}</strong></td>
+            <td><strong>${escHtml(l.ingredientName)}</strong></td>
+            <td>${escHtml(ing?.category || '-')}</td>
+            <td style="text-align:right">${curStock} ${escHtml(l.unit)}</td>
+            <td style="text-align:right"><strong>${l.demandedQty} ${escHtml(l.unit)}</strong></td>
           </tr>
         `;
       })
@@ -383,7 +390,7 @@ export const DemandScreen: React.FC<DemandScreenProps> = ({ onShowToast }) => {
       <!doctype html>
       <html>
         <head>
-          <title>Vendor Demand PDF - ${demandNo || 'Main Store'}</title>
+          <title>Vendor Demand PDF - ${escHtml(demandNo || 'Main Store')}</title>
           <style>
             body { font-family: system-ui, -apple-system, Segoe UI, Roboto, sans-serif; color: #0f172a; padding: 28px; }
             .hdr { display: flex; justify-content: space-between; align-items: flex-start; border-bottom: 2px solid #0f172a; padding-bottom: 12px; margin-bottom: 16px; }
@@ -406,19 +413,19 @@ export const DemandScreen: React.FC<DemandScreenProps> = ({ onShowToast }) => {
               <p>Purchase Order: Vendor &rarr; Main Store</p>
             </div>
             <div style="text-align:right; font-size:12.5px;">
-              <div><strong>Ref:</strong> ${demandNo || `PO-${Date.now().toString().slice(-5)}`}</div>
-              <div><strong>Date:</strong> ${formatDateTime(new Date().toISOString())}</div>
+              <div><strong>Ref:</strong> ${escHtml(demandNo || `PO-${Date.now().toString().slice(-5)}`)}</div>
+              <div><strong>Date:</strong> ${escHtml(formatDateTime(new Date().toISOString()))}</div>
             </div>
           </div>
           <div class="meta">
             <div>
-              <div><strong>To Vendor:</strong> ${vObj ? vObj.name : 'External Vendor'}</div>
-              <div><strong>Phone:</strong> ${vObj?.phone || '—'} • <strong>Category:</strong> ${vObj?.category || '—'}</div>
+              <div><strong>To Vendor:</strong> ${escHtml(vObj ? vObj.name : 'External Vendor')}</div>
+              <div><strong>Phone:</strong> ${escHtml(vObj?.phone || '—')} • <strong>Category:</strong> ${escHtml(vObj?.category || '—')}</div>
             </div>
             <div>
               <div><strong>Deliver To:</strong> MAIN STORE (MANAGER)</div>
-              <div><strong>Requested By:</strong> ${loggedInDisplayName || role}</div>
-              ${note ? `<div><strong>Note:</strong> ${note}</div>` : ''}
+              <div><strong>Requested By:</strong> ${escHtml(loggedInDisplayName || role)}</div>
+              ${note ? `<div><strong>Note:</strong> ${escHtml(note)}</div>` : ''}
             </div>
           </div>
           <table>

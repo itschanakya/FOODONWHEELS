@@ -125,4 +125,19 @@ export function recordSuccess(key) {
 
 export function _resetAttemptsForTests() {
   attempts.clear();
+  rateBuckets.clear();
+}
+
+// ---------- Generic sliding-window rate limiter ----------
+const rateBuckets = new Map(); // key -> { count, resetAt }
+
+export function hitRateLimit(bucket, ip, max, windowMs, now = Date.now()) {
+  const key = `${bucket}|${ip}`;
+  let b = rateBuckets.get(key);
+  if (!b || b.resetAt <= now) {
+    b = { count: 0, resetAt: now + windowMs };
+  }
+  b.count += 1;
+  rateBuckets.set(key, b);
+  return b.count > max;
 }

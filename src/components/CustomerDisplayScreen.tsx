@@ -112,6 +112,18 @@ export const CustomerDisplayScreen: React.FC = () => {
   );
   const [onlineOrderQrUrl, setOnlineOrderQrUrl] = useState('');
   const [lanHost, setLanHost] = useState<string>('');
+  const [bannerUrl, setBannerUrl] = useState<string>(() => {
+    try {
+      const raw = localStorage.getItem('frostbyte_pos_state_v2');
+      if (raw) {
+        const parsed = JSON.parse(raw) as { appSettings?: { customerDisplayBanner?: string } };
+        return parsed?.appSettings?.customerDisplayBanner || '';
+      }
+    } catch {
+      // ignore
+    }
+    return '';
+  });
 
   const urlCartId =
     typeof window !== 'undefined'
@@ -160,6 +172,10 @@ export const CustomerDisplayScreen: React.FC = () => {
           setIsFullScreen(Boolean(event.data.isFullScreen));
           return;
         }
+        if (event.data.type === 'banner_update') {
+          setBannerUrl(String(event.data.bannerUrl || ''));
+          return;
+        }
         setPayload(event.data as CustomerDisplayPayload);
       }
     };
@@ -167,6 +183,15 @@ export const CustomerDisplayScreen: React.FC = () => {
     const onStorage = (e: StorageEvent) => {
       if (e.key === 'fow_customer_display_full') {
         setIsFullScreen(e.newValue !== '0');
+        return;
+      }
+      if (e.key === 'frostbyte_pos_state_v2' && e.newValue) {
+        try {
+          const parsed = JSON.parse(e.newValue) as { appSettings?: { customerDisplayBanner?: string } };
+          setBannerUrl(parsed?.appSettings?.customerDisplayBanner || '');
+        } catch {
+          // ignore
+        }
         return;
       }
       if (e.key === STORAGE_KEY && e.newValue) {
@@ -179,9 +204,23 @@ export const CustomerDisplayScreen: React.FC = () => {
     };
     window.addEventListener('storage', onStorage);
 
+    const syncBannerFromServer = () => {
+      fetch('/api/state')
+        .then((r) => (r.ok ? r.json() : null))
+        .then((data) => {
+          if (data?.appSettings && 'customerDisplayBanner' in data.appSettings) {
+            setBannerUrl(data.appSettings.customerDisplayBanner || '');
+          }
+        })
+        .catch(() => {});
+    };
+    syncBannerFromServer();
+    const bannerTimer = setInterval(syncBannerFromServer, 10000);
+
     return () => {
       channel.close();
       window.removeEventListener('storage', onStorage);
+      clearInterval(bannerTimer);
     };
   }, []);
 
@@ -1498,36 +1537,38 @@ export const CustomerDisplayScreen: React.FC = () => {
                 )}
               </div>
 
-              {/* Center: Inaugural Offer Poster (expands vertically to full height, never overflows width) */}
-              <div
-                style={{
-                  height: isFullScreen ? '100%' : 'auto',
-                  width: isFullScreen ? 'min(82vh, 38vw)' : '100%',
-                  maxWidth: isFullScreen ? '38vw' : 275,
-                  aspectRatio: isFullScreen ? undefined : '1 / 1',
-                  alignSelf: 'center',
-                  background: '#0f172a',
-                  border: '3px solid #f59e0b',
-                  borderRadius: 16,
-                  flexShrink: 0,
-                  boxShadow: '0 12px 28px rgba(15, 23, 42, 0.22)',
-                  overflow: 'hidden',
-                  display: 'flex',
-                  alignItems: 'center',
-                  justifyContent: 'center',
-                }}
-              >
-                <img
-                  src="/inaugural-offer.jpg"
-                  alt="Inaugural Offer — Wraps & Biryani at ₹150 Flat"
+              {/* Center: Offer Poster (hidden when banner is removed so menu expands to full view) */}
+              {bannerUrl !== 'none' && (
+                <div
                   style={{
-                    width: '100%',
-                    height: '100%',
-                    objectFit: 'contain',
-                    display: 'block',
+                    height: isFullScreen ? '100%' : 'auto',
+                    width: isFullScreen ? 'min(82vh, 38vw)' : '100%',
+                    maxWidth: isFullScreen ? '38vw' : 275,
+                    aspectRatio: isFullScreen ? undefined : '1 / 1',
+                    alignSelf: 'center',
+                    background: '#0f172a',
+                    border: '3px solid #f59e0b',
+                    borderRadius: 16,
+                    flexShrink: 0,
+                    boxShadow: '0 12px 28px rgba(15, 23, 42, 0.22)',
+                    overflow: 'hidden',
+                    display: 'flex',
+                    alignItems: 'center',
+                    justifyContent: 'center',
                   }}
-                />
-              </div>
+                >
+                  <img
+                    src={bannerUrl || '/inaugural-offer.jpg'}
+                    alt="Customer Display Offer Banner"
+                    style={{
+                      width: '100%',
+                      height: '100%',
+                      objectFit: 'contain',
+                      display: 'block',
+                    }}
+                  />
+                </div>
+              )}
 
               {/* Right (Full Screen) / Bottom (Compact): Single-Row Menu Marquee */}
               {idleMenu.length > 0 && (

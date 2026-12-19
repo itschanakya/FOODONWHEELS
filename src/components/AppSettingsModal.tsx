@@ -187,9 +187,50 @@ export const AppSettingsScreen: React.FC<AppSettingsScreenProps> = ({
       address: form.address.trim(),
       gstin: form.gstin.trim(),
       fssai: form.fssai.trim(),
+      customerDisplayBanner: form.customerDisplayBanner || undefined,
     });
+    try {
+      const ch = new BroadcastChannel('fow_customer_display');
+      ch.postMessage({
+        type: 'banner_update',
+        bannerUrl: form.customerDisplayBanner || '',
+      });
+      ch.close();
+    } catch {
+      // ignore
+    }
     setDirty(false);
     onShowToast(`Saved settings (UPI: ${form.upiId})`);
+  };
+
+  const handleBannerUpload = (file: File | undefined) => {
+    if (!file) return;
+    if (!file.type.startsWith('image/')) {
+      onShowToast('Please select an image file (JPG, PNG, or WebP).');
+      return;
+    }
+    const reader = new FileReader();
+    reader.onload = () => {
+      const img = new Image();
+      img.onload = () => {
+        const maxSide = 1200;
+        const scale = Math.min(1, maxSide / Math.max(img.width, img.height));
+        const w = Math.max(1, Math.round(img.width * scale));
+        const h = Math.max(1, Math.round(img.height * scale));
+        const canvas = document.createElement('canvas');
+        canvas.width = w;
+        canvas.height = h;
+        const ctx = canvas.getContext('2d');
+        if (ctx) {
+          ctx.drawImage(img, 0, 0, w, h);
+          const dataUrl = canvas.toDataURL('image/jpeg', 0.86);
+          updateField('customerDisplayBanner', dataUrl);
+          onShowToast('Offer photo loaded — click Save Settings to update Second Screen.');
+        }
+      };
+      img.src = String(reader.result || '');
+    };
+    reader.readAsDataURL(file);
   };
 
   const navItems: {
@@ -455,6 +496,95 @@ export const AppSettingsScreen: React.FC<AppSettingsScreenProps> = ({
                     onChange={(e) => updateField('fssai', e.target.value)}
                   />
                 </label>
+              </div>
+
+              <div
+                style={{
+                  borderTop: '1px solid var(--border)',
+                  paddingTop: 14,
+                  marginTop: 4,
+                  display: 'flex',
+                  flexWrap: 'wrap',
+                  gap: 16,
+                  alignItems: 'center',
+                  justifyContent: 'space-between',
+                }}
+              >
+                <div style={{ flex: '1 1 260px' }}>
+                  <h4 style={{ margin: 0, fontSize: 14.5 }}>
+                    Second Screen Offer Banner (Customer Display)
+                  </h4>
+                  <p className="muted" style={{ margin: '4px 0 10px', fontSize: 12.5 }}>
+                    Upload any offer or promo photo to display on the Customer Display Screen (auto-fits inside the banner frame). Click <strong>Save Settings</strong> to apply.
+                  </p>
+                  <div className="row-actions" style={{ flexWrap: 'wrap', gap: 8 }}>
+                    <label className="btn btn-primary btn-sm" style={{ cursor: 'pointer' }}>
+                      <Upload size={14} /> Upload Offer Photo
+                      <input
+                        type="file"
+                        accept="image/*"
+                        style={{ display: 'none' }}
+                        onChange={(e) => {
+                          handleBannerUpload(e.target.files?.[0]);
+                          e.target.value = '';
+                        }}
+                      />
+                    </label>
+                    {form.customerDisplayBanner !== 'none' && (
+                      <button
+                        type="button"
+                        className="btn btn-secondary btn-sm"
+                        onClick={() => {
+                          updateField('customerDisplayBanner', 'none');
+                          onShowToast('Banner removed (Full Menu View) — click Save Settings to apply.');
+                        }}
+                      >
+                        Remove Banner (Full View)
+                      </button>
+                    )}
+                    {form.customerDisplayBanner && (
+                      <button
+                        type="button"
+                        className="btn btn-ghost btn-sm"
+                        onClick={() => {
+                          updateField('customerDisplayBanner', '');
+                          onShowToast('Restored default offer photo — click Save Settings to apply.');
+                        }}
+                      >
+                        Use Default Offer
+                      </button>
+                    )}
+                  </div>
+                </div>
+                <div
+                  style={{
+                    width: 140,
+                    height: 140,
+                    borderRadius: 12,
+                    border: '2px solid #f59e0b',
+                    background: '#0f172a',
+                    overflow: 'hidden',
+                    display: 'flex',
+                    alignItems: 'center',
+                    justifyContent: 'center',
+                    flexShrink: 0,
+                    color: '#cbd5e1',
+                    fontSize: 11.5,
+                    fontWeight: 700,
+                    textAlign: 'center',
+                    padding: 8,
+                  }}
+                >
+                  {form.customerDisplayBanner === 'none' ? (
+                    <span>No Banner<br />(Full Menu View)</span>
+                  ) : (
+                    <img
+                      src={form.customerDisplayBanner || '/inaugural-offer.jpg'}
+                      alt="Second Screen Offer Preview"
+                      style={{ width: '100%', height: '100%', objectFit: 'contain', display: 'block' }}
+                    />
+                  )}
+                </div>
               </div>
             </div>
           )}
