@@ -1469,6 +1469,7 @@ export const PosProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       >
     >
   ) => {
+    lastLocalMutationAt.current = Date.now();
     setState((prev) => {
       const target = prev.menuItems.find((m) => m.id === menuItemId);
       return {
@@ -2465,6 +2466,7 @@ export const PosProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     transferId: string,
     receivedQtys?: Record<string, number>
   ) => {
+    lastLocalMutationAt.current = Date.now();
     setState((prev) => {
       const list = prev.interTransfers || [];
       const target = list.find((t) => t.id === transferId);
@@ -2573,6 +2575,7 @@ export const PosProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     handedOverBy?: string,
     takenOverBy?: string
   ) => {
+    lastLocalMutationAt.current = Date.now();
     setState((prev) => {
       const inName = takenOverBy?.trim() || loggedInDisplayName;
       const outName =
