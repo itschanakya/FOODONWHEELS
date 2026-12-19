@@ -24,8 +24,6 @@ interface OrdersScreenProps {
 type PeriodFilter = 'day' | 'week' | 'all';
 type OrderStatusTab = 'preparing' | 'served';
 
-const ONLINE_MODES: PaymentMode[] = ['Website', 'Swiggy', 'Zomato'];
-
 function getStartOfToday(): Date {
   const now = new Date();
   return new Date(now.getFullYear(), now.getMonth(), now.getDate());
@@ -81,14 +79,6 @@ export const OrdersScreen: React.FC<OrdersScreenProps> = ({ onShowToast }) => {
 
   const startOfToday = useMemo(() => getStartOfToday(), []);
 
-  const onlineBillNos = useMemo(() => {
-    const set = new Set<string>();
-    for (const o of onlineOrders) {
-      if (o.billNo) set.add(o.billNo);
-    }
-    return set;
-  }, [onlineOrders]);
-
   const counterLocations = useMemo(
     () =>
       locations.filter(
@@ -99,18 +89,13 @@ export const OrdersScreen: React.FC<OrdersScreenProps> = ({ onShowToast }) => {
     [locations, allowedCounterIds]
   );
 
-  // All paid counter orders excluding online orders (Website / Swiggy / Zomato or linked OnlineOrder)
+  // All paid orders (Counter + Online)
   const counterOnlyBills = useMemo(() => {
     const startOfWeek = new Date(startOfToday);
     startOfWeek.setDate(startOfToday.getDate() - startOfToday.getDay());
 
     return bills.filter((b) => {
       if (b.status === 'Voided') return false;
-
-      const isOnline =
-        onlineBillNos.has(b.billNo) ||
-        b.payments.some((p) => ONLINE_MODES.includes(p.mode));
-      if (isOnline) return false;
 
       const bCounter = b.counterId || 'counter-a';
       if (isCounter && bCounter !== activeCounterId) return false;
@@ -138,7 +123,6 @@ export const OrdersScreen: React.FC<OrdersScreenProps> = ({ onShowToast }) => {
     });
   }, [
     bills,
-    onlineBillNos,
     isCounter,
     activeCounterId,
     allowedCounterIds,
