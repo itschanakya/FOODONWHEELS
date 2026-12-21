@@ -966,30 +966,58 @@ export const CustomerMobilePortal: React.FC<CustomerMobilePortalProps> = ({
 
               {/* Popular Menu Preview */}
               {(() => {
-                const previewItems = liveMenu.slice(0, 3);
-                if (previewItems.length === 0) return null;
+                if (liveMenu.length === 0) return null;
+                const shouldScroll = liveMenu.length > 3;
+                const itemsToRender = shouldScroll ? [...liveMenu, ...liveMenu] : liveMenu;
+                const durationSec = Math.max(10, liveMenu.length * 2.5);
+                const renderPreviewRow = (item: (typeof liveMenu)[number], key: string) => {
+                  const dv = item.discountValue || 0;
+                  const eff =
+                    dv > 0
+                      ? item.discountPrefix === '₹'
+                        ? Math.max(0, item.price - dv)
+                        : Math.max(0, item.price * (1 - dv / 100))
+                      : item.price;
+                  const inclPrice = eff * (1 + (item.gstRate || 0) / 100);
+                  return (
+                    <div key={key} className="mob-welcome-preview-item">
+                      {item.foodType !== 'none' && (
+                        <span
+                          className={`fssai-mark ${item.isVeg ? 'veg' : 'nonveg'}`}
+                          style={{ marginTop: 0 }}
+                        />
+                      )}
+                      <span className="mob-welcome-preview-name">{item.name}</span>
+                      <strong className="mob-welcome-preview-price">
+                        {formatCurrency(inclPrice)}
+                      </strong>
+                    </div>
+                  );
+                };
                 return (
                   <div className="mob-welcome-preview">
                     <div className="mob-welcome-preview-head">
                       <span>🔥 Popular at {trimmedCounterName}</span>
                       <span className="mob-welcome-preview-tag">Freshly Prepared</span>
                     </div>
-                    <div className="mob-welcome-preview-list">
-                      {previewItems.map((item) => (
-                        <div key={item.id} className="mob-welcome-preview-item">
-                          {item.foodType !== 'none' && (
-                            <span
-                              className={`fssai-mark ${item.isVeg ? 'veg' : 'nonveg'}`}
-                              style={{ marginTop: 0 }}
-                            />
+                    {shouldScroll ? (
+                      <div className="mob-welcome-preview-viewport">
+                        <div
+                          className="mob-welcome-preview-track"
+                          style={{ animationDuration: `${durationSec}s` }}
+                        >
+                          {itemsToRender.map((item, idx) =>
+                            renderPreviewRow(item, `pop-${idx}-${item.id}`)
                           )}
-                          <span className="mob-welcome-preview-name">{item.name}</span>
-                          <strong className="mob-welcome-preview-price">
-                            {formatCurrency(item.price)}
-                          </strong>
                         </div>
-                      ))}
-                    </div>
+                      </div>
+                    ) : (
+                      <div className="mob-welcome-preview-list">
+                        {itemsToRender.map((item, idx) =>
+                          renderPreviewRow(item, `pop-${idx}-${item.id}`)
+                        )}
+                      </div>
+                    )}
                   </div>
                 );
               })()}

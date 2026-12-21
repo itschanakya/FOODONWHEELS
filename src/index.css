@@ -2798,6 +2798,32 @@ input[type='number'] {
   border-radius: 999px;
 }
 
+@keyframes mob-popular-scroll-up {
+  0% {
+    transform: translateY(0%);
+  }
+  100% {
+    transform: translateY(-50%);
+  }
+}
+
+.mob-welcome-preview-viewport {
+  max-height: 148px;
+  overflow: hidden;
+}
+
+.mob-welcome-preview-track {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  will-change: transform;
+  animation: mob-popular-scroll-up 16s linear infinite;
+}
+
+.mob-welcome-preview-viewport:hover .mob-welcome-preview-track {
+  animation-play-state: paused;
+}
+
 .mob-welcome-preview-list {
   display: flex;
   flex-direction: column;
