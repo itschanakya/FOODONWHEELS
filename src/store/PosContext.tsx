@@ -380,11 +380,23 @@ interface PosContextValue extends PersistedState {
     updates?: Partial<
       Pick<
         MenuItem,
-        'name' | 'price' | 'image' | 'isVeg' | 'tag' | 'offerText' | 'discountValue' | 'discountPrefix'
+        | 'name'
+        | 'category'
+        | 'price'
+        | 'gstRate'
+        | 'hsnCode'
+        | 'image'
+        | 'isVeg'
+        | 'foodType'
+        | 'tag'
+        | 'offerText'
+        | 'discountValue'
+        | 'discountPrefix'
       >
     >
   ) => void;
   addIngredient: (ing: Omit<Ingredient, 'id'>) => Ingredient;
+  updateIngredient: (ingredientId: string, updates: Partial<Omit<Ingredient, 'id'>>) => void;
   createDemand: (
     lines: DemandLine[],
     asDraft?: boolean,
@@ -673,14 +685,24 @@ export const PosProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       new URLSearchParams(window.location.search).get('portal') === '1';
     // Only poll periodically when signed in (or on the customer portal); login screen fetches once.
     const shouldPoll = Boolean(getAuthToken()) || isPortal;
-    const timer = shouldPoll ? setInterval(pullState, 10000) : null;
+    const timer = shouldPoll ? setInterval(pullState, 3000) : null;
     const onVis = () => {
       if (shouldPoll && !document.hidden) pullState();
     };
+    const syncChannel =
+      typeof BroadcastChannel !== 'undefined'
+        ? new BroadcastChannel('fow_pos_sync')
+        : null;
+    if (syncChannel) {
+      syncChannel.onmessage = () => {
+        if (shouldPoll) pullState();
+      };
+    }
     document.addEventListener('visibilitychange', onVis);
     return () => {
       active = false;
       if (timer) clearInterval(timer);
+      if (syncChannel) syncChannel.close();
       document.removeEventListener('visibilitychange', onVis);
     };
   }, [authVersion]);
@@ -714,7 +736,14 @@ export const PosProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(state),
     })
-      .then((r) => setDbConnected(r.ok))
+      .then((r) => {
+        setDbConnected(r.ok);
+        if (r.ok && typeof BroadcastChannel !== 'undefined') {
+          const ch = new BroadcastChannel('fow_pos_sync');
+          ch.postMessage({ type: 'state_updated' });
+          ch.close();
+        }
+      })
       .catch(() => setDbConnected(false))
       .finally(() => {
         isSyncing.current = false;
@@ -1465,7 +1494,18 @@ export const PosProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     updates?: Partial<
       Pick<
         MenuItem,
-        'name' | 'price' | 'image' | 'isVeg' | 'tag' | 'offerText' | 'discountValue' | 'discountPrefix'
+        | 'name'
+        | 'category'
+        | 'price'
+        | 'gstRate'
+        | 'hsnCode'
+        | 'image'
+        | 'isVeg'
+        | 'foodType'
+        | 'tag'
+        | 'offerText'
+        | 'discountValue'
+        | 'discountPrefix'
       >
     >
   ) => {
@@ -2860,6 +2900,11 @@ export const PosProvider: React.FC<{ children: React.ReactNode }> = ({ children 
           `Updated ${normalized.length} staff login account(s)`
         ),
       }));
+      if (typeof BroadcastChannel !== 'undefined') {
+        const ch = new BroadcastChannel('fow_pos_sync');
+        ch.postMessage({ type: 'staff_updated' });
+        ch.close();
+      }
       return { ok: true };
     } catch {
       return { ok: false, error: 'Cannot reach the server.' };
@@ -3062,6 +3107,19 @@ export const PosProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       body: JSON.stringify(created),
     }).catch(() => {});
     return created;
+  };
+
+  const updateIngredient = (
+    ingredientId: string,
+    updates: Partial<Omit<Ingredient, 'id'>>
+  ) => {
+    lastLocalMutationAt.current = Date.now();
+    setState((prev) => ({
+      ...prev,
+      ingredients: prev.ingredients.map((ing) =>
+        ing.id === ingredientId ? { ...ing, ...updates } : ing
+      ),
+    }));
   };
 
   const confirmOnlineOrderPayment = (
@@ -3396,6 +3454,7 @@ export const PosProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         toggleMenuItemActive,
         updateMenuRecipe,
         addIngredient,
+        updateIngredient,
         createDemand,
         submitDemand,
         updateDraftDemand,

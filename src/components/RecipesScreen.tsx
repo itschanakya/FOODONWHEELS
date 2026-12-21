@@ -48,6 +48,7 @@ export const RecipesScreen: React.FC<RecipesScreenProps> = ({ onShowToast }) => 
     toggleMenuItemActive,
     updateMenuRecipe,
     addIngredient,
+    updateIngredient,
   } = usePos();
 
   const [selectedCategory, setSelectedCategory] =
@@ -62,9 +63,12 @@ export const RecipesScreen: React.FC<RecipesScreenProps> = ({ onShowToast }) => 
   const [name, setName] = useState('');
   const [category, setCategory] = useState<MenuItem['category']>('Burgers');
   const [price, setPrice] = useState('99');
+  const [priceInclGst, setPriceInclGst] = useState('103.95');
   const [gstRate, setGstRate] = useState('5');
   const [hsnCode, setHsnCode] = useState('21069099');
-  const [isVeg, setIsVeg] = useState(true);
+  const [foodType, setFoodType] = useState<'veg' | 'nonveg' | 'none'>('veg');
+  const [isPackaged, setIsPackaged] = useState(false);
+  const [packagedCost, setPackagedCost] = useState('10');
   const [image, setImage] = useState('');
   const [tag, setTag] = useState<'' | "Today's Special" | 'Offer'>('');
   const [offerText, setOfferText] = useState('');
@@ -76,8 +80,14 @@ export const RecipesScreen: React.FC<RecipesScreenProps> = ({ onShowToast }) => 
 
   // Edit Item & BOM state
   const [editName, setEditName] = useState('');
+  const [editCategory, setEditCategory] = useState<MenuItem['category']>('Burgers');
   const [editPrice, setEditPrice] = useState('');
-  const [editIsVeg, setEditIsVeg] = useState(true);
+  const [editPriceInclGst, setEditPriceInclGst] = useState('');
+  const [editGstRate, setEditGstRate] = useState('5');
+  const [editHsnCode, setEditHsnCode] = useState('21069099');
+  const [editFoodType, setEditFoodType] = useState<'veg' | 'nonveg' | 'none'>('veg');
+  const [editIsPackaged, setEditIsPackaged] = useState(false);
+  const [editPackagedCost, setEditPackagedCost] = useState('10');
   const [editImage, setEditImage] = useState('');
   const [editTag, setEditTag] = useState<'' | "Today's Special" | 'Offer'>('');
   const [editOfferText, setEditOfferText] = useState('');
@@ -105,11 +115,56 @@ export const RecipesScreen: React.FC<RecipesScreenProps> = ({ onShowToast }) => 
     reader.readAsDataURL(file);
   };
 
+  const ensurePackagedIngredient = (
+    itemName: string,
+    menuCategory: MenuItem['category'],
+    purchaseCost: number
+  ): string => {
+    const trimmed = itemName.trim();
+    const ingCat: Ingredient['category'] =
+      menuCategory === 'Beverages' ? 'Beverages' : 'Groceries';
+    const existing = ingredients.find(
+      (i) => i.name.trim().toLowerCase() === trimmed.toLowerCase() && i.unit === 'pcs'
+    );
+    if (existing) {
+      updateIngredient(existing.id, {
+        costPerUnit: purchaseCost,
+        category: ingCat,
+      });
+      return existing.id;
+    }
+    const created = addIngredient({
+      name: trimmed,
+      unit: 'pcs',
+      costPerUnit: purchaseCost,
+      reorderLevel: 10,
+      category: ingCat,
+    });
+    return created.id;
+  };
+
   const handleOpenEdit = (item: MenuItem) => {
+    const linkedIng =
+      item.recipe.length === 1 && item.recipe[0].qty === 1
+        ? ingredients.find((i) => i.id === item.recipe[0].ingredientId)
+        : undefined;
+    const looksPackaged =
+      Boolean(linkedIng) &&
+      linkedIng?.unit === 'pcs' &&
+      linkedIng?.name.trim().toLowerCase() === item.name.trim().toLowerCase();
+
     setEditingItem(item);
     setEditName(item.name);
+    setEditCategory(item.category);
     setEditPrice(String(item.price));
-    setEditIsVeg(item.isVeg);
+    setEditGstRate(String(item.gstRate ?? 5));
+    setEditPriceInclGst(
+      (item.price * (1 + (item.gstRate ?? 5) / 100)).toFixed(2)
+    );
+    setEditHsnCode(item.hsnCode || '21069099');
+    setEditFoodType(item.foodType ?? (item.isVeg ? 'veg' : 'nonveg'));
+    setEditIsPackaged(looksPackaged);
+    setEditPackagedCost(linkedIng ? String(linkedIng.costPerUnit) : '10');
     setEditImage(item.image || '');
     setEditTag(item.tag || '');
     setEditOfferText(item.offerText || '');
@@ -122,24 +177,41 @@ export const RecipesScreen: React.FC<RecipesScreenProps> = ({ onShowToast }) => 
     if (role !== 'Manager' && role !== 'Admin') return;
     if (!name.trim()) return;
     const discVal = Math.max(0, parseFloat(discountValue) || 0);
+    let finalRecipe = recipeLines.filter((r) => r.ingredientId && r.qty > 0);
+    if (isPackaged) {
+      const ingId = ensurePackagedIngredient(
+        name,
+        category,
+        Math.max(0, parseFloat(packagedCost) || 0)
+      );
+      finalRecipe = [{ ingredientId: ingId, qty: 1 }];
+    }
     proposeOrAddMenuItem({
       name: name.trim(),
       category,
       price: parseFloat(price) || 0,
       gstRate: parseFloat(gstRate) || 5,
       hsnCode: hsnCode.trim() || '21069099',
-      isVeg,
+      isVeg: foodType !== 'nonveg',
+      foodType,
       image: image.trim() || undefined,
       tag: tag || undefined,
       offerText: tag === 'Offer' && offerText.trim() ? offerText.trim() : undefined,
       discountValue: discVal > 0 ? discVal : undefined,
       discountPrefix: discVal > 0 ? discountPrefix : undefined,
-      recipe: recipeLines.filter((r) => r.ingredientId && r.qty > 0),
+      recipe: finalRecipe,
       availableModifiers: ['mod-cheese', 'mod-dip'],
     });
-    onShowToast(`${name} added and Live`);
+    onShowToast(
+      isPackaged
+        ? `${name} added to Menu, Inventory & Demand (1 pcs)`
+        : `${name} added and Live`
+    );
     setShowAddModal(false);
     setName('');
+    setFoodType('veg');
+    setIsPackaged(false);
+    setPackagedCost('10');
     setImage('');
     setTag('');
     setOfferText('');
@@ -150,13 +222,27 @@ export const RecipesScreen: React.FC<RecipesScreenProps> = ({ onShowToast }) => 
   const handleSaveEdit = () => {
     if (!editingItem) return;
     const discVal = Math.max(0, parseFloat(editDiscountValue) || 0);
+    const nextName = editName.trim() || editingItem.name;
+    let finalRecipe = editRecipe.filter((r) => r.ingredientId && r.qty > 0);
+    if (editIsPackaged) {
+      const ingId = ensurePackagedIngredient(
+        nextName,
+        editCategory,
+        Math.max(0, parseFloat(editPackagedCost) || 0)
+      );
+      finalRecipe = [{ ingredientId: ingId, qty: 1 }];
+    }
     updateMenuRecipe(
       editingItem.id,
-      editRecipe.filter((r) => r.ingredientId && r.qty > 0),
+      finalRecipe,
       {
-        name: editName.trim() || editingItem.name,
+        name: nextName,
+        category: editCategory,
         price: parseFloat(editPrice) || editingItem.price,
-        isVeg: editIsVeg,
+        gstRate: parseFloat(editGstRate) || 0,
+        hsnCode: editHsnCode.trim() || editingItem.hsnCode || '21069099',
+        isVeg: editFoodType !== 'nonveg',
+        foodType: editFoodType,
         image: editImage.trim() || undefined,
         tag: editTag || undefined,
         offerText:
@@ -167,7 +253,7 @@ export const RecipesScreen: React.FC<RecipesScreenProps> = ({ onShowToast }) => 
         discountPrefix: discVal > 0 ? editDiscountPrefix : '%',
       }
     );
-    onShowToast(`Updated recipe, photo & details for ${editingItem.name}`);
+    onShowToast(`Updated recipe, photo & details for ${nextName}`);
     setEditingItem(null);
   };
 
@@ -183,6 +269,69 @@ export const RecipesScreen: React.FC<RecipesScreenProps> = ({ onShowToast }) => 
     onShowToast(`Added raw ingredient: ${created.name} (${created.unit})`);
     setShowNewIngModal(false);
     setIngName('');
+  };
+
+  const renderPriceSummary = (
+    exclStr: string,
+    gstStr: string,
+    discPref: '%' | '₹',
+    discValStr: string
+  ) => {
+    const base = Math.max(0, parseFloat(exclStr) || 0);
+    const gst = Math.max(0, parseFloat(gstStr) || 0);
+    const discVal = Math.max(0, parseFloat(discValStr) || 0);
+    const netExcl =
+      discVal > 0
+        ? discPref === '₹'
+          ? Math.max(0, base - discVal)
+          : Math.max(0, base * (1 - discVal / 100))
+        : base;
+    const gstAmt = (netExcl * gst) / 100;
+    const finalIncl = netExcl + gstAmt;
+
+    return (
+      <div
+        style={{
+          padding: '10px 12px',
+          borderRadius: 10,
+          background: '#f8fafc',
+          border: '1px solid #e2e8f0',
+          fontSize: 12.5,
+          display: 'grid',
+          gap: 4,
+        }}
+      >
+        <div style={{ display: 'flex', justifyContent: 'space-between' }}>
+          <span className="muted">Base Price (Excl. GST)</span>
+          <strong>{formatCurrency(base)}</strong>
+        </div>
+        {discVal > 0 && (
+          <div style={{ display: 'flex', justifyContent: 'space-between', color: '#059669' }}>
+            <span>
+              After Discount ({discPref === '₹' ? `₹${discVal}` : `${discVal}%`})
+            </span>
+            <strong>{formatCurrency(netExcl)}</strong>
+          </div>
+        )}
+        <div style={{ display: 'flex', justifyContent: 'space-between' }}>
+          <span className="muted">GST ({gst}%)</span>
+          <span>+{formatCurrency(gstAmt)}</span>
+        </div>
+        <div
+          style={{
+            display: 'flex',
+            justifyContent: 'space-between',
+            borderTop: '1px dashed #cbd5e1',
+            paddingTop: 5,
+            marginTop: 2,
+            fontSize: 13.5,
+          }}
+        >
+          <strong>Customer Price (Incl. GST)</strong>
+          <strong style={{ color: '#0f172a' }}>{formatCurrency(finalIncl)}</strong>
+        </div>
+      </div>
+    );
   };
 
   const renderBomEditor = (
@@ -434,6 +583,7 @@ export const RecipesScreen: React.FC<RecipesScreenProps> = ({ onShowToast }) => 
                 <th>Category</th>
                 <th>Tag</th>
                 <th align="right">Sell Price</th>
+                <th align="right">Incl. GST</th>
                 <th align="right">Discount</th>
                 <th align="right">BOM Cost</th>
                 <th align="right">Margin</th>
@@ -447,7 +597,7 @@ export const RecipesScreen: React.FC<RecipesScreenProps> = ({ onShowToast }) => 
             <tbody>
               {displayedItems.length === 0 ? (
                 <tr>
-                  <td colSpan={13} className="empty-state">
+                  <td colSpan={14} className="empty-state">
                     No menu items match this category / status filter.
                   </td>
                 </tr>
@@ -493,11 +643,13 @@ export const RecipesScreen: React.FC<RecipesScreenProps> = ({ onShowToast }) => 
                     </td>
                     <td>
                       <div className="tile-title-row">
-                        <span
-                          className={`fssai-mark ${
-                            item.isVeg ? 'veg' : 'nonveg'
-                          }`}
-                        />
+                        {item.foodType !== 'none' && (
+                          <span
+                            className={`fssai-mark ${
+                              item.isVeg ? 'veg' : 'nonveg'
+                            }`}
+                          />
+                        )}
                         <strong>{item.name}</strong>
                       </div>
                     </td>
@@ -520,6 +672,18 @@ export const RecipesScreen: React.FC<RecipesScreenProps> = ({ onShowToast }) => 
                     </td>
                     <td align="right">
                       <strong>{formatCurrency(item.price)}</strong>
+                    </td>
+                    <td align="right">
+                      <strong>
+                        {formatCurrency(
+                          effectivePrice * (1 + (item.gstRate || 0) / 100)
+                        )}
+                      </strong>
+                      {discVal > 0 && (
+                        <div className="muted" style={{ fontSize: 11 }}>
+                          MRP: {formatCurrency(item.price * (1 + (item.gstRate || 0) / 100))}
+                        </div>
+                      )}
                     </td>
                     <td align="right">
                       {discVal > 0 ? (
@@ -623,7 +787,7 @@ export const RecipesScreen: React.FC<RecipesScreenProps> = ({ onShowToast }) => 
 
                   {isExpanded && (
                     <tr className="recipe-expand-row">
-                      <td colSpan={13}>
+                      <td colSpan={14}>
                         <div className="expanded-bom-wrap">
                           <div className="expanded-bom-title">
                             Recipe BOM for 1 × {item.name}
@@ -708,16 +872,76 @@ export const RecipesScreen: React.FC<RecipesScreenProps> = ({ onShowToast }) => 
                   <span>Food Type (FSSAI)</span>
                   <select
                     className="input"
-                    value={isVeg ? 'veg' : 'nonveg'}
-                    onChange={(e) => setIsVeg(e.target.value === 'veg')}
+                    value={foodType}
+                    onChange={(e) =>
+                      setFoodType(e.target.value as 'veg' | 'nonveg' | 'none')
+                    }
                   >
                     <option value="veg">Veg (Green Dot)</option>
                     <option value="nonveg">Non-Veg (Red Dot)</option>
+                    <option value="none">N/A (Water / Packaged)</option>
                   </select>
                 </label>
               </div>
 
               <div className="grid-3">
+                <label className="field">
+                  <span>Price Excl. GST (₹)</span>
+                  <input
+                    type="number"
+                    step="any"
+                    className="input"
+                    value={price}
+                    onChange={(e) => {
+                      const val = e.target.value;
+                      setPrice(val);
+                      const n = parseFloat(val);
+                      const g = parseFloat(gstRate) || 0;
+                      setPriceInclGst(
+                        Number.isFinite(n) ? (n * (1 + g / 100)).toFixed(2) : ''
+                      );
+                    }}
+                  />
+                </label>
+                <label className="field">
+                  <span>Price Incl. GST (₹)</span>
+                  <input
+                    type="number"
+                    step="any"
+                    className="input"
+                    value={priceInclGst}
+                    onChange={(e) => {
+                      const val = e.target.value;
+                      setPriceInclGst(val);
+                      const n = parseFloat(val);
+                      const g = parseFloat(gstRate) || 0;
+                      setPrice(
+                        Number.isFinite(n) ? (n / (1 + g / 100)).toFixed(2) : ''
+                      );
+                    }}
+                  />
+                </label>
+                <label className="field">
+                  <span>GST %</span>
+                  <input
+                    type="number"
+                    step="any"
+                    className="input"
+                    value={gstRate}
+                    onChange={(e) => {
+                      const val = e.target.value;
+                      setGstRate(val);
+                      const excl = parseFloat(price);
+                      const g = parseFloat(val) || 0;
+                      if (Number.isFinite(excl)) {
+                        setPriceInclGst((excl * (1 + g / 100)).toFixed(2));
+                      }
+                    }}
+                  />
+                </label>
+              </div>
+
+              <div className="grid-2">
                 <label className="field">
                   <span>Category</span>
                   <select
@@ -739,27 +963,6 @@ export const RecipesScreen: React.FC<RecipesScreenProps> = ({ onShowToast }) => 
                   </select>
                 </label>
                 <label className="field">
-                  <span>Price (₹)</span>
-                  <input
-                    type="number"
-                    className="input"
-                    value={price}
-                    onChange={(e) => setPrice(e.target.value)}
-                  />
-                </label>
-                <label className="field">
-                  <span>GST %</span>
-                  <input
-                    type="number"
-                    className="input"
-                    value={gstRate}
-                    onChange={(e) => setGstRate(e.target.value)}
-                  />
-                </label>
-              </div>
-
-              <div className="grid-3">
-                <label className="field">
                   <span>HSN Code</span>
                   <input
                     className="input"
@@ -767,6 +970,9 @@ export const RecipesScreen: React.FC<RecipesScreenProps> = ({ onShowToast }) => 
                     onChange={(e) => setHsnCode(e.target.value)}
                   />
                 </label>
+              </div>
+
+              <div className="grid-2">
                 <label className="field">
                   <span>Promo Tag</span>
                   <select
@@ -850,9 +1056,40 @@ export const RecipesScreen: React.FC<RecipesScreenProps> = ({ onShowToast }) => 
                 )}
               </div>
 
+              {renderPriceSummary(price, gstRate, discountPrefix, discountValue)}
+
               <div>
-                <div className="bom-title">Recipe Ingredients (BOM)</div>
-                {renderBomEditor(recipeLines, setRecipeLines)}
+                <label style={{ display: 'flex', alignItems: 'center', gap: 8, cursor: 'pointer', fontWeight: 600, marginBottom: 8 }}>
+                  <input
+                    type="checkbox"
+                    checked={isPackaged}
+                    onChange={(e) => setIsPackaged(e.target.checked)}
+                  />
+                  <span>Packaged / Direct-Sale Item (Track as 1 pcs in Inventory &amp; Demand)</span>
+                </label>
+                {isPackaged ? (
+                  <div style={{ padding: 10, borderRadius: 8, background: '#f8fafc', border: '1px solid #e2e8f0' }}>
+                    <label className="field" style={{ maxWidth: 220 }}>
+                      <span>Purchase Cost per pc (₹)</span>
+                      <input
+                        type="number"
+                        min={0}
+                        step="any"
+                        className="input"
+                        value={packagedCost}
+                        onChange={(e) => setPackagedCost(e.target.value)}
+                      />
+                    </label>
+                    <div className="muted" style={{ fontSize: 11.5, marginTop: 6 }}>
+                      Automatically creates &amp; links a <strong>1 pcs</strong> stock item so it reflects in Menu (BOM Cost &amp; Margin), Inventory, and Demand immediately.
+                    </div>
+                  </div>
+                ) : (
+                  <>
+                    <div className="bom-title">Recipe Ingredients (BOM)</div>
+                    {renderBomEditor(recipeLines, setRecipeLines)}
+                  </>
+                )}
               </div>
             </div>
             <div className="modal-actions">
@@ -901,23 +1138,105 @@ export const RecipesScreen: React.FC<RecipesScreenProps> = ({ onShowToast }) => 
               </label>
               <div className="grid-3">
                 <label className="field">
-                  <span>Selling Price (₹)</span>
+                  <span>Price Excl. GST (₹)</span>
                   <input
                     type="number"
+                    step="any"
                     className="input"
                     value={editPrice}
-                    onChange={(e) => setEditPrice(e.target.value)}
+                    onChange={(e) => {
+                      const val = e.target.value;
+                      setEditPrice(val);
+                      const n = parseFloat(val);
+                      const g = parseFloat(editGstRate) || 0;
+                      setEditPriceInclGst(
+                        Number.isFinite(n) ? (n * (1 + g / 100)).toFixed(2) : ''
+                      );
+                    }}
                   />
                 </label>
+                <label className="field">
+                  <span>Price Incl. GST (₹)</span>
+                  <input
+                    type="number"
+                    step="any"
+                    className="input"
+                    value={editPriceInclGst}
+                    onChange={(e) => {
+                      const val = e.target.value;
+                      setEditPriceInclGst(val);
+                      const n = parseFloat(val);
+                      const g = parseFloat(editGstRate) || 0;
+                      setEditPrice(
+                        Number.isFinite(n) ? (n / (1 + g / 100)).toFixed(2) : ''
+                      );
+                    }}
+                  />
+                </label>
+                <label className="field">
+                  <span>GST %</span>
+                  <input
+                    type="number"
+                    step="any"
+                    className="input"
+                    value={editGstRate}
+                    onChange={(e) => {
+                      const val = e.target.value;
+                      setEditGstRate(val);
+                      const excl = parseFloat(editPrice);
+                      const g = parseFloat(val) || 0;
+                      if (Number.isFinite(excl)) {
+                        setEditPriceInclGst((excl * (1 + g / 100)).toFixed(2));
+                      }
+                    }}
+                  />
+                </label>
+              </div>
+
+              <div className="grid-2">
+                <label className="field">
+                  <span>Category</span>
+                  <select
+                    className="input"
+                    value={editCategory}
+                    onChange={(e) =>
+                      setEditCategory(e.target.value as MenuItem['category'])
+                    }
+                  >
+                    <option value="Burgers">Burgers</option>
+                    <option value="Fries & Sides">Fries &amp; Sides</option>
+                    <option value="Wraps">Wraps</option>
+                    <option value="Paninis">Paninis</option>
+                    <option value="Sandwiches">Sandwiches</option>
+                    <option value="Momos">Momos</option>
+                    <option value="Biryani">Biryani</option>
+                    <option value="Beverages">Beverages</option>
+                    <option value="Combos">Combos</option>
+                  </select>
+                </label>
+                <label className="field">
+                  <span>HSN Code</span>
+                  <input
+                    className="input"
+                    value={editHsnCode}
+                    onChange={(e) => setEditHsnCode(e.target.value)}
+                  />
+                </label>
+              </div>
+
+              <div className="grid-2">
                 <label className="field">
                   <span>Food Type (FSSAI)</span>
                   <select
                     className="input"
-                    value={editIsVeg ? 'veg' : 'nonveg'}
-                    onChange={(e) => setEditIsVeg(e.target.value === 'veg')}
+                    value={editFoodType}
+                    onChange={(e) =>
+                      setEditFoodType(e.target.value as 'veg' | 'nonveg' | 'none')
+                    }
                   >
                     <option value="veg">Veg</option>
                     <option value="nonveg">Non-Veg</option>
+                    <option value="none">N/A (Water / Packaged)</option>
                   </select>
                 </label>
                 <label className="field">
@@ -1003,11 +1322,47 @@ export const RecipesScreen: React.FC<RecipesScreenProps> = ({ onShowToast }) => 
                   <img src={editImage} alt="Preview" className="photo-preview" />
                 )}
               </div>
+
+              {renderPriceSummary(
+                editPrice,
+                editGstRate,
+                editDiscountPrefix,
+                editDiscountValue
+              )}
               </div>
 
               <div style={{ maxHeight: '62vh', overflowY: 'auto', paddingRight: 4 }}>
-                <div className="bom-title">Recipe Lines (Qty Reqd per 1 serving)</div>
-                {renderBomEditor(editRecipe, setEditRecipe)}
+                <label style={{ display: 'flex', alignItems: 'center', gap: 8, cursor: 'pointer', fontWeight: 600, marginBottom: 8 }}>
+                  <input
+                    type="checkbox"
+                    checked={editIsPackaged}
+                    onChange={(e) => setEditIsPackaged(e.target.checked)}
+                  />
+                  <span>Packaged / Direct-Sale Item (1 pcs Stock in Inventory &amp; Demand)</span>
+                </label>
+                {editIsPackaged ? (
+                  <div style={{ padding: 12, borderRadius: 8, background: '#f8fafc', border: '1px solid #e2e8f0' }}>
+                    <label className="field" style={{ maxWidth: 220 }}>
+                      <span>Purchase Cost per pc (₹)</span>
+                      <input
+                        type="number"
+                        min={0}
+                        step="any"
+                        className="input"
+                        value={editPackagedCost}
+                        onChange={(e) => setEditPackagedCost(e.target.value)}
+                      />
+                    </label>
+                    <div className="muted" style={{ fontSize: 11.5, marginTop: 6 }}>
+                      Updates/links a <strong>1 pcs</strong> stock item in Inventory &amp; Demand and sets BOM Cost automatically.
+                    </div>
+                  </div>
+                ) : (
+                  <>
+                    <div className="bom-title">Recipe Lines (Qty Reqd per 1 serving)</div>
+                    {renderBomEditor(editRecipe, setEditRecipe)}
+                  </>
+                )}
               </div>
             </div>
             <div className="modal-actions">

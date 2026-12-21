@@ -703,10 +703,12 @@ export const BillingScreen: React.FC<BillingScreenProps> = ({ onShowToast }) => 
                 </div>
                 <div className="tile-body">
                   <div className="tile-title-row">
-                    <span
-                      className={`fssai-mark ${item.isVeg ? 'veg' : 'nonveg'}`}
-                      title={item.isVeg ? 'Veg' : 'Non-Veg'}
-                    />
+                    {item.foodType !== 'none' && (
+                      <span
+                        className={`fssai-mark ${item.isVeg ? 'veg' : 'nonveg'}`}
+                        title={item.isVeg ? 'Veg' : 'Non-Veg'}
+                      />
+                    )}
                     <div className="tile-name">{item.name}</div>
                   </div>
                   <div className="tile-bottom">
@@ -1111,9 +1113,11 @@ export const BillingScreen: React.FC<BillingScreenProps> = ({ onShowToast }) => 
                         >
                           {idx + 1}.
                         </span>
-                        <span
-                          className={`fssai-mark ${menu.isVeg ? 'veg' : 'nonveg'}`}
-                        />
+                        {menu.foodType !== 'none' && (
+                          <span
+                            className={`fssai-mark ${menu.isVeg ? 'veg' : 'nonveg'}`}
+                          />
+                        )}
                         <span>{menu.name}</span>
                       </div>
                     {mods.map((m) => (
@@ -1330,11 +1334,13 @@ export const BillingScreen: React.FC<BillingScreenProps> = ({ onShowToast }) => 
                 <div>
                   <h3 className="zoho-custom-title">{customizingRow.menu.name}</h3>
                   <div className="zoho-custom-sub">
-                    <span
-                      className={`fssai-mark ${
-                        customizingRow.menu.isVeg ? 'veg' : 'nonveg'
-                      }`}
-                    />
+                    {customizingRow.menu.foodType !== 'none' && (
+                      <span
+                        className={`fssai-mark ${
+                          customizingRow.menu.isVeg ? 'veg' : 'nonveg'
+                        }`}
+                      />
+                    )}
                     <span>{formatCurrency(customizingRow.menu.price)}</span>
                     <span>•</span>
                     <span>
@@ -1427,11 +1433,13 @@ export const BillingScreen: React.FC<BillingScreenProps> = ({ onShowToast }) => 
                               }}
                             >
                               <div className="zoho-mod-name">
-                                <span
-                                  className={`fssai-mark ${
-                                    customizingRow.menu.isVeg ? 'veg' : 'nonveg'
-                                  }`}
-                                />
+                                {customizingRow.menu.foodType !== 'none' && (
+                                  <span
+                                    className={`fssai-mark ${
+                                      customizingRow.menu.isVeg ? 'veg' : 'nonveg'
+                                    }`}
+                                  />
+                                )}
                                 <span>{mod.name}</span>
                               </div>
                               <div className="zoho-mod-price">

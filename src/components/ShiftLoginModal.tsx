@@ -56,18 +56,33 @@ export const ShiftLoginModal: React.FC<ShiftLoginModalProps> = ({
         names.add(u.displayName.trim().toUpperCase());
       }
     }
-    if (loggedInDisplayName) names.add(loggedInDisplayName.toUpperCase());
-    if (shift.openedBy) names.add(shift.openedBy.toUpperCase());
-    if (shift.closedBy) names.add(shift.closedBy.toUpperCase());
-    if (shift.handedOverBy) names.add(shift.handedOverBy.toUpperCase());
+    if (role === 'Counter' && loggedInDisplayName?.trim()) {
+      names.add(loggedInDisplayName.trim().toUpperCase());
+    }
     return Array.from(names);
-  }, [staffUsers, activeCounterId, loggedInDisplayName, shift.openedBy, shift.closedBy, shift.handedOverBy]);
+  }, [staffUsers, activeCounterId, role, loggedInDisplayName]);
 
+  const hasMultipleCounterManagers = counterManagerNames.length > 1;
+  const rawPrevHandover = (
+    shift.openedBy ||
+    shift.handedOverBy ||
+    shift.closedBy ||
+    ''
+  )
+    .trim()
+    .toUpperCase();
   const defaultHandedOver =
-    shift.openedBy || shift.handedOverBy || shift.closedBy || '';
-  const handedOverBy =
-    handedOverOverride !== null ? handedOverOverride : defaultHandedOver;
-  const takenOverBy = takenOverOverride || loggedInDisplayName;
+    hasMultipleCounterManagers && counterManagerNames.includes(rawPrevHandover)
+      ? rawPrevHandover
+      : '';
+  const handedOverBy = hasMultipleCounterManagers
+    ? handedOverOverride !== null
+      ? handedOverOverride
+      : defaultHandedOver
+    : '';
+  const takenOverBy = hasMultipleCounterManagers
+    ? takenOverOverride || loggedInDisplayName
+    : loggedInDisplayName;
 
   const activeCounterName =
     locations.find((l) => l.id === activeCounterId)?.name || activeCounterId;
@@ -232,61 +247,63 @@ export const ShiftLoginModal: React.FC<ShiftLoginModalProps> = ({
         >
           {/* Left Column: Handover Pair + Drawer Summary + Optional Deposit */}
           <div className="stack-sm">
-            {/* 1-Tap Shift Handover Selector */}
-            <div
-              className="card stack-sm"
-              style={{
-                background: '#f8fafc',
-                border: '1px solid var(--border)',
-                padding: '10px 12px',
-              }}
-            >
-              <div className="stack-xs">
-                <div className="muted" style={{ fontSize: 11, fontWeight: 700 }}>
-                  HANDED OVER BY (OUTGOING)
-                </div>
-                <div className="row-actions" style={{ gap: 5, flexWrap: 'wrap' }}>
-                  {counterManagerNames.map((name) => (
+            {/* 1-Tap Shift Handover Selector (only when 2+ Counter Managers exist) */}
+            {hasMultipleCounterManagers && (
+              <div
+                className="card stack-sm"
+                style={{
+                  background: '#f8fafc',
+                  border: '1px solid var(--border)',
+                  padding: '10px 12px',
+                }}
+              >
+                <div className="stack-xs">
+                  <div className="muted" style={{ fontSize: 11, fontWeight: 700 }}>
+                    HANDED OVER BY (OUTGOING)
+                  </div>
+                  <div className="row-actions" style={{ gap: 5, flexWrap: 'wrap' }}>
+                    {counterManagerNames.map((name) => (
+                      <button
+                        key={`out-${name}`}
+                        type="button"
+                        className={`cat-pill ${handedOverBy === name ? 'active' : ''}`}
+                        style={{ padding: '3px 9px', fontSize: 11.5 }}
+                        onClick={() => setHandedOverOverride(name)}
+                      >
+                        {name}
+                      </button>
+                    ))}
                     <button
-                      key={`out-${name}`}
                       type="button"
-                      className={`cat-pill ${handedOverBy === name ? 'active' : ''}`}
+                      className={`cat-pill ${handedOverBy === '' ? 'active' : ''}`}
                       style={{ padding: '3px 9px', fontSize: 11.5 }}
-                      onClick={() => setHandedOverOverride(name)}
+                      onClick={() => setHandedOverOverride('')}
                     >
-                      {name}
+                      None / Fresh Start
                     </button>
-                  ))}
-                  <button
-                    type="button"
-                    className={`cat-pill ${handedOverBy === '' ? 'active' : ''}`}
-                    style={{ padding: '3px 9px', fontSize: 11.5 }}
-                    onClick={() => setHandedOverOverride('')}
-                  >
-                    None / Fresh Start
-                  </button>
+                  </div>
                 </div>
-              </div>
 
-              <div className="stack-xs" style={{ borderTop: '1px dashed var(--border)', paddingTop: 6 }}>
-                <div className="muted" style={{ fontSize: 11, fontWeight: 700 }}>
-                  TAKING OVER BY (INCOMING)
-                </div>
-                <div className="row-actions" style={{ gap: 5, flexWrap: 'wrap' }}>
-                  {counterManagerNames.map((name) => (
-                    <button
-                      key={`in-${name}`}
-                      type="button"
-                      className={`cat-pill ${takenOverBy === name ? 'active' : ''}`}
-                      style={{ padding: '3px 9px', fontSize: 11.5 }}
-                      onClick={() => setTakenOverOverride(name)}
-                    >
-                      {name}
-                    </button>
-                  ))}
+                <div className="stack-xs" style={{ borderTop: '1px dashed var(--border)', paddingTop: 6 }}>
+                  <div className="muted" style={{ fontSize: 11, fontWeight: 700 }}>
+                    TAKING OVER BY (INCOMING)
+                  </div>
+                  <div className="row-actions" style={{ gap: 5, flexWrap: 'wrap' }}>
+                    {counterManagerNames.map((name) => (
+                      <button
+                        key={`in-${name}`}
+                        type="button"
+                        className={`cat-pill ${takenOverBy === name ? 'active' : ''}`}
+                        style={{ padding: '3px 9px', fontSize: 11.5 }}
+                        onClick={() => setTakenOverOverride(name)}
+                      >
+                        {name}
+                      </button>
+                    ))}
+                  </div>
                 </div>
               </div>
-            </div>
+            )}
 
             {shift.isOpen ? (
               <>
@@ -447,10 +464,11 @@ export const ShiftLoginModal: React.FC<ShiftLoginModalProps> = ({
                   style={{ flex: 1, justifyContent: 'center', height: 42 }}
                   onClick={() => {
                     const val = Math.max(0, parseFloat(countedInput) || 0);
-                    closeShift(val, handedOverBy || undefined);
+                    const outBy = hasMultipleCounterManagers ? handedOverBy || undefined : undefined;
+                    closeShift(val, outBy);
                     setOpeningInput(String(val));
                     onShowToast(
-                      `Previous shift closed (${handedOverBy || 'Staff'}) with counted cash ${formatCurrency(val)}`
+                      `Previous shift closed (${outBy || loggedInDisplayName || 'Staff'}) with counted cash ${formatCurrency(val)}`
                     );
                   }}
                 >
@@ -503,14 +521,17 @@ export const ShiftLoginModal: React.FC<ShiftLoginModalProps> = ({
                 style={{ width: '100%', justifyContent: 'center', height: 42, marginTop: 4 }}
                 onClick={() => {
                   const val = Math.max(0, parseFloat(openingInput) || 0);
-                  reopenShift(val, handedOverBy || undefined, takenOverBy);
+                  const outBy = hasMultipleCounterManagers ? handedOverBy || undefined : undefined;
+                  reopenShift(val, outBy, takenOverBy);
                   dismissShiftCheckOnLogin();
                   setHandedOverOverride(null);
                   setTakenOverOverride(null);
                   onShowToast(
-                    `Shift taken over by ${takenOverBy}${
-                      handedOverBy ? ` (handed over by ${handedOverBy})` : ''
-                    } with ${formatCurrency(val)}`
+                    hasMultipleCounterManagers
+                      ? `Shift taken over by ${takenOverBy}${
+                          outBy ? ` (handed over by ${outBy})` : ''
+                        } with ${formatCurrency(val)}`
+                      : `Shift started by ${takenOverBy} with ${formatCurrency(val)}`
                   );
                 }}
               >

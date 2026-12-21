@@ -977,10 +977,12 @@ export const CustomerMobilePortal: React.FC<CustomerMobilePortalProps> = ({
                     <div className="mob-welcome-preview-list">
                       {previewItems.map((item) => (
                         <div key={item.id} className="mob-welcome-preview-item">
-                          <span
-                            className={`fssai-mark ${item.isVeg ? 'veg' : 'nonveg'}`}
-                            style={{ marginTop: 0 }}
-                          />
+                          {item.foodType !== 'none' && (
+                            <span
+                              className={`fssai-mark ${item.isVeg ? 'veg' : 'nonveg'}`}
+                              style={{ marginTop: 0 }}
+                            />
+                          )}
                           <span className="mob-welcome-preview-name">{item.name}</span>
                           <strong className="mob-welcome-preview-price">
                             {formatCurrency(item.price)}
@@ -1272,12 +1274,14 @@ export const CustomerMobilePortal: React.FC<CustomerMobilePortalProps> = ({
                             <div key={m.id} className="mob-dish-card">
                               <div className="mob-dish-left">
                                 <div className="row-actions">
-                                  <span
-                                    className={`fssai-mark ${
-                                      m.isVeg ? 'veg' : 'nonveg'
-                                    }`}
-                                    style={{ marginTop: 0 }}
-                                  />
+                                  {m.foodType !== 'none' && (
+                                    <span
+                                      className={`fssai-mark ${
+                                        m.isVeg ? 'veg' : 'nonveg'
+                                      }`}
+                                      style={{ marginTop: 0 }}
+                                    />
+                                  )}
                                   {m.tag && (
                                     <span
                                       className={`mob-tag ${
@@ -1369,12 +1373,14 @@ export const CustomerMobilePortal: React.FC<CustomerMobilePortalProps> = ({
                 {cartLines.map(({ item, qty, lineTotal }) => (
                   <div key={item.id} className="mob-cart-row">
                     <div className="row-actions">
-                      <span
-                        className={`fssai-mark ${
-                          item.isVeg ? 'veg' : 'nonveg'
-                        }`}
-                        style={{ marginTop: 0 }}
-                      />
+                      {item.foodType !== 'none' && (
+                        <span
+                          className={`fssai-mark ${
+                            item.isVeg ? 'veg' : 'nonveg'
+                          }`}
+                          style={{ marginTop: 0 }}
+                        />
+                      )}
                       <span style={{ fontWeight: 600, fontSize: 13 }}>
                         {item.name}
                       </span>
@@ -1467,98 +1473,104 @@ export const CustomerMobilePortal: React.FC<CustomerMobilePortalProps> = ({
               )}
 
               <div className="mob-card-box stack-sm">
-                <div className="bom-title">Pay Online via UPI App</div>
-                <div className="mob-upi-grid">
-                  <a
-                    href={phonepeLink}
-                    className={`mob-upi-app-card phonepe ${selectedUpiApp === 'PhonePe' ? 'selected' : ''}`}
-                    onClick={() => setSelectedUpiApp('PhonePe')}
-                  >
-                    <span className="mob-upi-logo phonepe" aria-hidden="true">
-                      <svg viewBox="0 0 36 36" width="32" height="32">
-                        <rect width="36" height="36" rx="9" fill="#5f259f" />
-                        <text x="18" y="24" textAnchor="middle" fill="#ffffff" fontSize="18" fontWeight="800" fontFamily="sans-serif">पे</text>
-                      </svg>
-                    </span>
-                    <span className="mob-upi-app-name">PhonePe</span>
-                  </a>
-
-                  <a
-                    href={gpayLink}
-                    className={`mob-upi-app-card gpay ${selectedUpiApp === 'GPay' ? 'selected' : ''}`}
-                    onClick={() => setSelectedUpiApp('GPay')}
-                  >
-                    <span className="mob-upi-logo gpay" aria-hidden="true">
-                      <svg viewBox="0 0 36 36" width="32" height="32">
-                        <rect width="36" height="36" rx="9" fill="#ffffff" stroke="#e2e8f0" />
-                        <path d="M25.6 18.2c0-.6-.1-1.2-.2-1.7H18v3.3h4.3c-.2 1-.7 1.8-1.6 2.4v2h2.6c1.5-1.4 2.3-3.4 2.3-6z" fill="#4285F4" />
-                        <path d="M18 26c2.1 0 3.9-.7 5.2-1.9l-2.6-2c-.7.5-1.6.8-2.6.8-2 0-3.7-1.4-4.3-3.2h-2.7v2.1C12.3 24.4 15 26 18 26z" fill="#34A853" />
-                        <path d="M13.7 19.7c-.2-.5-.3-1.1-.3-1.7s.1-1.2.3-1.7v-2.1H11c-.6 1.1-.9 2.4-.9 3.8s.3 2.7.9 3.8l2.7-2.1z" fill="#FBBC05" />
-                        <path d="M18 13.1c1.2 0 2.2.4 3 1.2l2.3-2.3C21.9 10.7 20.1 10 18 10c-3 0-5.7 1.6-7 4.2l2.7 2.1c.6-1.8 2.3-3.2 4.3-3.2z" fill="#EA4335" />
-                      </svg>
-                    </span>
-                    <span className="mob-upi-app-name">GPay</span>
-                  </a>
-
-                  <a
-                    href={anyUpiLink}
-                    className={`mob-upi-app-card paytm ${selectedUpiApp === 'Paytm / UPI' ? 'selected' : ''}`}
-                    onClick={() => setSelectedUpiApp('Paytm / UPI')}
-                  >
-                    <span className="mob-upi-logo paytm" aria-hidden="true">
-                      <svg viewBox="0 0 36 36" width="32" height="32">
-                        <rect width="36" height="36" rx="9" fill="#002970" />
-                        <rect x="4" y="12" width="28" height="12" rx="3" fill="#00baf2" />
-                        <text x="18" y="21" textAnchor="middle" fill="#ffffff" fontSize="8.5" fontWeight="900" fontFamily="sans-serif">UPI</text>
-                      </svg>
-                    </span>
-                    <span className="mob-upi-app-name">Paytm / UPI</span>
-                  </a>
-                </div>
-
-                {selectedUpiApp ? (
-                  <div className="mob-upi-confirm-box">
-                    <div className="mob-upi-confirm-head">
-                      <span>
-                        Paying <strong>{formatCurrency(grandTotal)}</strong> via{' '}
-                        <strong>{selectedUpiApp}</strong>
-                      </span>
+                {Boolean(appSettings.enablePortalOnlineUpi) ? (
+                  <>
+                    <div className="bom-title">Pay Online via UPI App</div>
+                    <div className="mob-upi-grid">
                       <a
-                        href={
-                          selectedUpiApp === 'PhonePe'
-                            ? phonepeLink
-                            : selectedUpiApp === 'GPay'
-                            ? gpayLink
-                            : anyUpiLink
-                        }
-                        target="_blank"
-                        rel="noopener noreferrer"
-                        className="mob-upi-launch-link"
+                        href={phonepeLink}
+                        className={`mob-upi-app-card phonepe ${selectedUpiApp === 'PhonePe' ? 'selected' : ''}`}
+                        onClick={() => setSelectedUpiApp('PhonePe')}
                       >
-                        Open {selectedUpiApp} &rarr;
+                        <span className="mob-upi-logo phonepe" aria-hidden="true">
+                          <svg viewBox="0 0 36 36" width="32" height="32">
+                            <rect width="36" height="36" rx="9" fill="#5f259f" />
+                            <text x="18" y="24" textAnchor="middle" fill="#ffffff" fontSize="18" fontWeight="800" fontFamily="sans-serif">पे</text>
+                          </svg>
+                        </span>
+                        <span className="mob-upi-app-name">PhonePe</span>
+                      </a>
+
+                      <a
+                        href={gpayLink}
+                        className={`mob-upi-app-card gpay ${selectedUpiApp === 'GPay' ? 'selected' : ''}`}
+                        onClick={() => setSelectedUpiApp('GPay')}
+                      >
+                        <span className="mob-upi-logo gpay" aria-hidden="true">
+                          <svg viewBox="0 0 36 36" width="32" height="32">
+                            <rect width="36" height="36" rx="9" fill="#ffffff" stroke="#e2e8f0" />
+                            <path d="M25.6 18.2c0-.6-.1-1.2-.2-1.7H18v3.3h4.3c-.2 1-.7 1.8-1.6 2.4v2h2.6c1.5-1.4 2.3-3.4 2.3-6z" fill="#4285F4" />
+                            <path d="M18 26c2.1 0 3.9-.7 5.2-1.9l-2.6-2c-.7.5-1.6.8-2.6.8-2 0-3.7-1.4-4.3-3.2h-2.7v2.1C12.3 24.4 15 26 18 26z" fill="#34A853" />
+                            <path d="M13.7 19.7c-.2-.5-.3-1.1-.3-1.7s.1-1.2.3-1.7v-2.1H11c-.6 1.1-.9 2.4-.9 3.8s.3 2.7.9 3.8l2.7-2.1z" fill="#FBBC05" />
+                            <path d="M18 13.1c1.2 0 2.2.4 3 1.2l2.3-2.3C21.9 10.7 20.1 10 18 10c-3 0-5.7 1.6-7 4.2l2.7 2.1c.6-1.8 2.3-3.2 4.3-3.2z" fill="#EA4335" />
+                          </svg>
+                        </span>
+                        <span className="mob-upi-app-name">GPay</span>
+                      </a>
+
+                      <a
+                        href={anyUpiLink}
+                        className={`mob-upi-app-card paytm ${selectedUpiApp === 'Paytm / UPI' ? 'selected' : ''}`}
+                        onClick={() => setSelectedUpiApp('Paytm / UPI')}
+                      >
+                        <span className="mob-upi-logo paytm" aria-hidden="true">
+                          <svg viewBox="0 0 36 36" width="32" height="32">
+                            <rect width="36" height="36" rx="9" fill="#002970" />
+                            <rect x="4" y="12" width="28" height="12" rx="3" fill="#00baf2" />
+                            <text x="18" y="21" textAnchor="middle" fill="#ffffff" fontSize="8.5" fontWeight="900" fontFamily="sans-serif">UPI</text>
+                          </svg>
+                        </span>
+                        <span className="mob-upi-app-name">Paytm / UPI</span>
                       </a>
                     </div>
-                    <div className="muted" style={{ fontSize: 11 }}>
-                      UPI ID: <strong>{appSettings.upiId}</strong> • Browser stays here for live order tracking.
-                    </div>
-                    <button
-                      type="button"
-                      className="mob-upi-complete-btn"
-                      onClick={() => handlePayNow('upi', selectedUpiApp)}
-                    >
-                      Complete Payment &amp; Place Order ({formatCurrency(grandTotal)}) &rarr;
-                    </button>
-                  </div>
-                ) : (
-                  <div className="muted" style={{ fontSize: 11.5 }}>
-                    Tap PhonePe, GPay, or Paytm / UPI above to pay{' '}
-                    <strong>{formatCurrency(grandTotal)}</strong> and track your order live here.
-                  </div>
-                )}
 
-                <div className="mob-or-divider">
-                  <span>OR</span>
-                </div>
+                    {selectedUpiApp ? (
+                      <div className="mob-upi-confirm-box">
+                        <div className="mob-upi-confirm-head">
+                          <span>
+                            Paying <strong>{formatCurrency(grandTotal)}</strong> via{' '}
+                            <strong>{selectedUpiApp}</strong>
+                          </span>
+                          <a
+                            href={
+                              selectedUpiApp === 'PhonePe'
+                                ? phonepeLink
+                                : selectedUpiApp === 'GPay'
+                                ? gpayLink
+                                : anyUpiLink
+                            }
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="mob-upi-launch-link"
+                          >
+                            Open {selectedUpiApp} &rarr;
+                          </a>
+                        </div>
+                        <div className="muted" style={{ fontSize: 11 }}>
+                          UPI ID: <strong>{appSettings.upiId}</strong> • Browser stays here for live order tracking.
+                        </div>
+                        <button
+                          type="button"
+                          className="mob-upi-complete-btn"
+                          onClick={() => handlePayNow('upi', selectedUpiApp)}
+                        >
+                          Complete Payment &amp; Place Order ({formatCurrency(grandTotal)}) &rarr;
+                        </button>
+                      </div>
+                    ) : (
+                      <div className="muted" style={{ fontSize: 11.5 }}>
+                        Tap PhonePe, GPay, or Paytm / UPI above to pay{' '}
+                        <strong>{formatCurrency(grandTotal)}</strong> and track your order live here.
+                      </div>
+                    )}
+
+                    <div className="mob-or-divider">
+                      <span>OR</span>
+                    </div>
+                  </>
+                ) : (
+                  <div className="bom-title">Confirm &amp; Pay at Counter</div>
+                )}
 
                 <button
                   type="button"

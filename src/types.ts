@@ -95,6 +95,7 @@ export interface MenuItem {
   recipe: RecipeLine[];
   availableModifiers: string[]; // modifier IDs
   isVeg: boolean;
+  foodType?: 'veg' | 'nonveg' | 'none';
   image?: string;
   tag?: "Today's Special" | 'Offer';
   offerText?: string;
@@ -325,6 +326,7 @@ export interface AppSettings {
   autoReportTime?: string; // e.g. '08:00'
   autoReportEnabled?: boolean;
   customerDisplayBanner?: string;
+  enablePortalOnlineUpi?: boolean;
 }
 
 export interface InterTransferRequest {

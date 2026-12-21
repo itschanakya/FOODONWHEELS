@@ -1,4 +1,4 @@
-import React, { useMemo, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Clock,
   Eye,
@@ -6,13 +6,12 @@ import {
   Flame,
   LogIn,
   MapPin,
-  Minus,
-  Plus,
   ShieldCheck,
   ShoppingBag,
   Sparkles,
 } from 'lucide-react';
 import { BrandLogo } from './BrandLogo';
+import { DesignerQrCode } from './DesignerQrCode';
 import { CART_SETTINGS } from '../data/seed';
 import { usePos } from '../store/PosContext';
 import { formatCurrency } from '../utils/inventory';
@@ -38,9 +37,47 @@ interface LoginScreenProps {
 export const LoginScreen: React.FC<LoginScreenProps> = ({
   onOpenCustomerPortal,
   cartCounts = {},
-  onUpdateCart,
+  onUpdateCart: _onUpdateCart,
 }) => {
-  const { loginStaff, menuItems, staffUsers } = usePos();
+  const { loginStaff, menuItems, staffUsers, locations, activeCounterId } = usePos();
+
+  const counterLocations = useMemo(() => {
+    const filtered = locations.filter((l) => l.id !== 'main-store');
+    return filtered.length > 0 ? filtered : locations;
+  }, [locations]);
+
+  const [selectedCartId, setSelectedCartId] = useState(
+    () => activeCounterId || counterLocations[0]?.id || 'counter-a'
+  );
+  const [lanHost, setLanHost] = useState('');
+
+  useEffect(() => {
+    fetch('/api/network-info')
+      .then((r) => r.json())
+      .then((data) => {
+        if (data?.ip && data.ip !== '127.0.0.1') {
+          setLanHost(String(data.ip));
+        }
+      })
+      .catch(() => {});
+  }, []);
+
+  const effectiveCartId =
+    counterLocations.find((l) => l.id === selectedCartId)?.id ||
+    counterLocations[0]?.id ||
+    'counter-a';
+
+  const orderPortalUrl = useMemo(() => {
+    if (typeof window === 'undefined') return '';
+    const isLocal =
+      window.location.hostname === 'localhost' ||
+      window.location.hostname === '127.0.0.1';
+    const baseOrigin =
+      isLocal && lanHost
+        ? `${window.location.protocol}//${lanHost}:${window.location.port || '5177'}`
+        : window.location.origin;
+    return `${baseOrigin}/?portal=1&cart=${encodeURIComponent(effectiveCartId)}`;
+  }, [effectiveCartId, lanHost]);
 
   const [userId, setUserId] = useState('');
   const [password, setPassword] = useState('');
@@ -98,7 +135,14 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({
     keyPrefix: string,
     showPromoTag: boolean
   ) => {
-    const qty = cartCounts[item.id] || 0;
+    const dv = item.discountValue || 0;
+    const effPrice =
+      dv > 0
+        ? item.discountPrefix === '₹'
+          ? Math.max(0, item.price - dv)
+          : Math.max(0, item.price * (1 - dv / 100))
+        : item.price;
+    const inclGstPrice = effPrice * (1 + (item.gstRate || 0) / 100);
     return (
       <div key={`${keyPrefix}-${item.id}`} className="site-dish-card">
         <div className="tile-photo-wrap site-dish-photo">
@@ -119,43 +163,16 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({
         </div>
         <div className="tile-body">
           <div className="tile-title-row">
-            <span className={`fssai-mark ${item.isVeg ? 'veg' : 'nonveg'}`} />
+            {item.foodType !== 'none' && (
+              <span className={`fssai-mark ${item.isVeg ? 'veg' : 'nonveg'}`} />
+            )}
             <div className="tile-name">{item.name}</div>
           </div>
-          <div className="tile-bottom">
-            <span className="tile-price">{formatCurrency(item.price)}</span>
-            {qty > 0 && onUpdateCart ? (
-              <div
-                className="qty-stepper compact"
-                onClick={(e) => e.stopPropagation()}
-              >
-                <button
-                  type="button"
-                  onClick={() => onUpdateCart(item.id, -1)}
-                  aria-label="Decrease"
-                >
-                  <Minus size={12} />
-                </button>
-                <span>{qty}</span>
-                <button
-                  type="button"
-                  onClick={() => onUpdateCart(item.id, 1)}
-                  aria-label="Increase"
-                >
-                  <Plus size={12} />
-                </button>
-              </div>
-            ) : (
-              <button
-                type="button"
-                className="btn btn-primary btn-sm"
-                onClick={() =>
-                  onUpdateCart ? onUpdateCart(item.id, 1) : onOpenCustomerPortal()
-                }
-              >
-                <Plus size={13} /> Add to Cart
-              </button>
-            )}
+          <div className="tile-bottom" style={{ alignItems: 'baseline', gap: 6 }}>
+            <span className="tile-price">{formatCurrency(inclGstPrice)}</span>
+            <span className="muted" style={{ fontSize: 11, fontWeight: 600 }}>
+              incl. GST
+            </span>
           </div>
         </div>
       </div>
@@ -357,33 +374,66 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({
 
               <div
                 style={{
-                  padding: '10px 12px',
+                  padding: '8px 12px',
                   borderRadius: 10,
-                  background: 'rgba(37, 99, 235, 0.18)',
-                  border: '1px solid rgba(59, 130, 246, 0.35)',
+                  background: 'rgba(15, 23, 42, 0.65)',
+                  border: '1px solid rgba(148, 163, 184, 0.2)',
                   display: 'flex',
                   alignItems: 'center',
                   justifyContent: 'space-between',
-                  gap: 8,
+                  gap: 10,
                 }}
               >
-                <div>
-                  <div style={{ fontSize: 12, fontWeight: 700, color: '#f8fafc' }}>
-                    Skip the Queue
+                <div style={{ flex: 1, minWidth: 0 }}>
+                  <div style={{ fontSize: 11.5, fontWeight: 700, color: '#f8fafc', marginBottom: 4 }}>
+                    Cart Location &bull; Direct Order
                   </div>
-                  <div style={{ fontSize: 11, color: '#bfdbfe' }}>
-                    Order online &amp; pay via UPI
+                  <select
+                    aria-label="Select Cart Location"
+                    value={effectiveCartId}
+                    onChange={(e) => setSelectedCartId(e.target.value)}
+                    style={{
+                      width: '100%',
+                      padding: '4px 8px',
+                      borderRadius: 7,
+                      border: '1px solid rgba(148, 163, 184, 0.35)',
+                      background: '#0f172a',
+                      color: '#f8fafc',
+                      fontSize: 11.5,
+                      fontWeight: 600,
+                    }}
+                  >
+                    {counterLocations.map((loc) => (
+                      <option key={loc.id} value={loc.id}>
+                        {loc.name}
+                      </option>
+                    ))}
+                  </select>
+                  <div style={{ fontSize: 10.5, color: '#94a3b8', marginTop: 3 }}>
+                    Scan QR for direct order
                   </div>
                 </div>
-                <button
-                  type="button"
-                  className="btn btn-primary btn-sm"
-                  onClick={onOpenCustomerPortal}
-                  style={{ whiteSpace: 'nowrap' }}
-                >
-                  Order Now
-                </button>
+                {orderPortalUrl && (
+                  <div
+                    style={{
+                      background: 'linear-gradient(135deg, #dc2626 0%, #f59e0b 50%, #2563eb 100%)',
+                      padding: 3,
+                      borderRadius: 10,
+                      flexShrink: 0,
+                      boxShadow: '0 2px 10px rgba(0,0,0,0.3)',
+                    }}
+                    title="Scan to open Direct Order Portal"
+                  >
+                    <DesignerQrCode
+                      value={orderPortalUrl}
+                      variant="order"
+                      alt="Direct Order QR Code"
+                      sizeStyle={{ width: 68, height: 68 }}
+                    />
+                  </div>
+                )}
               </div>
+
             </div>
           </div>
 

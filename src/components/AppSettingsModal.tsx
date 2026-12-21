@@ -488,6 +488,41 @@ export const AppSettingsScreen: React.FC<AppSettingsScreenProps> = ({
                   />
                 </label>
 
+                <div
+                  style={{
+                    padding: '12px 14px',
+                    borderRadius: 10,
+                    background: '#f8fafc',
+                    border: '1px solid var(--border)',
+                    display: 'flex',
+                    alignItems: 'center',
+                    justifyContent: 'space-between',
+                    gap: 12,
+                  }}
+                >
+                  <div>
+                    <div style={{ fontWeight: 700, fontSize: 13 }}>
+                      Customer Mobile Portal — Online UPI Payment (PhonePe / GPay)
+                    </div>
+                    <div className="muted" style={{ fontSize: 12, marginTop: 2 }}>
+                      {form.enablePortalOnlineUpi
+                        ? 'Visible on Mobile Portal: customers can tap PhonePe / GPay / UPI or Pay at Counter.'
+                        : 'Hidden on Mobile Portal (Recommended): orders go straight to POS and payment is taken at the Counter.'}
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    className={`btn btn-sm ${form.enablePortalOnlineUpi ? 'btn-success' : 'btn-secondary'}`}
+                    style={{ whiteSpace: 'nowrap', flexShrink: 0 }}
+                    disabled={role !== 'Admin'}
+                    onClick={() =>
+                      updateField('enablePortalOnlineUpi', !form.enablePortalOnlineUpi)
+                    }
+                  >
+                    {form.enablePortalOnlineUpi ? 'ON (Visible)' : 'OFF (Hidden)'}
+                  </button>
+                </div>
+
                 <div className="info-banner">
                   <strong>Supported Apps:</strong> PhonePe, Google Pay (GPay),
                   Paytm, BHIM UPI. Customers scanning your QR or tapping Pay on

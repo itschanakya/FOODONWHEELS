@@ -275,6 +275,7 @@ function readPublicState() {
       payeeName: s.payeeName,
       fssai: s.fssai,
       customerDisplayBanner: s.customerDisplayBanner || undefined,
+      enablePortalOnlineUpi: Boolean(s.enablePortalOnlineUpi),
     },
   };
 }

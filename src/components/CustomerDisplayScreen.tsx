@@ -1,5 +1,4 @@
-import React, { useEffect, useState } from 'react';
-import QRCode from 'qrcode';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   Banknote,
   CheckCircle2,
@@ -16,6 +15,7 @@ import {
   Utensils,
 } from 'lucide-react';
 import { BrandLogo } from './BrandLogo';
+import { DesignerQrCode } from './DesignerQrCode';
 import { OfferHangingTag } from './OfferHangingTag';
 import { SEED_MENU_ITEMS } from '../data/seed';
 import type { MenuItem } from '../types';
@@ -77,7 +77,7 @@ const STORAGE_KEY = 'fow_customer_display_state';
 
 function loadIdleMenuItems(): MenuItem[] {
   try {
-    const raw = localStorage.getItem('fow_pos_state');
+    const raw = localStorage.getItem('frostbyte_pos_state_v2');
     if (raw) {
       const parsed = JSON.parse(raw) as { menuItems?: MenuItem[] };
       if (Array.isArray(parsed.menuItems) && parsed.menuItems.length > 0) {
@@ -107,11 +107,9 @@ export const CustomerDisplayScreen: React.FC = () => {
       items: [],
     };
   });
-  const [qrDataUrl, setQrDataUrl] = useState('');
   const [isFullScreen, setIsFullScreen] = useState<boolean>(
     () => localStorage.getItem('fow_customer_display_full') !== '0'
   );
-  const [onlineOrderQrUrl, setOnlineOrderQrUrl] = useState('');
   const [lanHost, setLanHost] = useState<string>('');
   const [bannerUrl, setBannerUrl] = useState<string>(() => {
     try {
@@ -146,8 +144,8 @@ export const CustomerDisplayScreen: React.FC = () => {
       .catch(() => {});
   }, []);
 
-  useEffect(() => {
-    if (typeof window === 'undefined') return;
+  const portalUrl = useMemo(() => {
+    if (typeof window === 'undefined') return '';
     const isLocal =
       window.location.hostname === 'localhost' ||
       window.location.hostname === '127.0.0.1';
@@ -155,14 +153,7 @@ export const CustomerDisplayScreen: React.FC = () => {
       isLocal && lanHost
         ? `${window.location.protocol}//${lanHost}:${window.location.port || '5177'}`
         : window.location.origin;
-    const portalUrl = `${baseOrigin}/?portal=1&cart=${encodeURIComponent(effectiveCounterId)}`;
-    QRCode.toDataURL(portalUrl, {
-      width: 220,
-      margin: 1,
-      color: { dark: '#0f172a', light: '#ffffff' },
-    })
-      .then((url) => setOnlineOrderQrUrl(url))
-      .catch(() => setOnlineOrderQrUrl(''));
+    return `${baseOrigin}/?portal=1&cart=${encodeURIComponent(effectiveCounterId)}`;
   }, [effectiveCounterId, lanHost]);
 
   useEffect(() => {
@@ -221,14 +212,32 @@ export const CustomerDisplayScreen: React.FC = () => {
           if (data?.appSettings && 'customerDisplayBanner' in data.appSettings) {
             setBannerUrl(data.appSettings.customerDisplayBanner || '');
           }
+          if (Array.isArray(data?.menuItems) && data.menuItems.length > 0) {
+            setIdleMenu(
+              (data.menuItems as MenuItem[]).filter(
+                (m) => m.status === 'Live' && m.isActive !== false
+              )
+            );
+          }
         })
         .catch(() => {});
     };
     syncBannerFromServer();
-    const bannerTimer = setInterval(syncBannerFromServer, 30000);
+    const bannerTimer = setInterval(syncBannerFromServer, 5000);
+    const posSyncChannel =
+      typeof BroadcastChannel !== 'undefined'
+        ? new BroadcastChannel('fow_pos_sync')
+        : null;
+    if (posSyncChannel) {
+      posSyncChannel.onmessage = () => {
+        setIdleMenu(loadIdleMenuItems());
+        syncBannerFromServer();
+      };
+    }
 
     return () => {
       channel.close();
+      if (posSyncChannel) posSyncChannel.close();
       window.removeEventListener('storage', onStorage);
       clearInterval(bannerTimer);
     };
@@ -242,27 +251,21 @@ export const CustomerDisplayScreen: React.FC = () => {
     });
   };
 
-  useEffect(() => {
+  const upiUri = useMemo(() => {
     const qrAmount =
       payload.type === 'upi_qr' || payload.type === 'cart'
         ? payload.grandTotal
         : payload.type === 'split_payment' && payload.splitBalanceMode === 'UPI'
           ? payload.splitBalanceAmount ?? 0
           : 0;
-    if (!(qrAmount > 0)) {
-      setQrDataUrl('');
-      return;
-    }
-    const upiUri = `upi://pay?pa=${encodeURIComponent(
+    if (!(qrAmount > 0)) return '';
+    return `upi://pay?pa=${encodeURIComponent(
       payload.upiId
     )}&pn=${encodeURIComponent(
       payload.payeeName
     )}&am=${qrAmount.toFixed(2)}&cu=INR&tn=${encodeURIComponent(
       payload.storeName || 'Food on Wheels POS'
     )}`;
-    QRCode.toDataURL(upiUri, { width: 280, margin: 1 })
-      .then((url) => setQrDataUrl(url))
-      .catch(() => setQrDataUrl(''));
   }, [payload]);
 
   const [idleMenu, setIdleMenu] = useState<MenuItem[]>(() => loadIdleMenuItems());
@@ -450,16 +453,29 @@ export const CustomerDisplayScreen: React.FC = () => {
                 </div>
               </div>
             </div>
-            <div
-              style={{
-                fontWeight: 800,
-                fontSize: isFullScreen ? 16 : 12,
-                color: '#0f172a',
-                fontVariantNumeric: 'tabular-nums',
-                flexShrink: 0,
-              }}
-            >
-              {formatCurrency(it.lineTotal)}
+            <div style={{ textAlign: 'right', flexShrink: 0 }}>
+              <div
+                style={{
+                  fontWeight: 800,
+                  fontSize: isFullScreen ? 16 : 12,
+                  color: '#0f172a',
+                  fontVariantNumeric: 'tabular-nums',
+                }}
+              >
+                {formatCurrency(it.lineTotal)}
+              </div>
+              {typeof it.gstRate === 'number' && it.gstRate > 0 && (
+                <div
+                  style={{
+                    fontSize: isFullScreen ? 11.5 : 9.5,
+                    color: '#059669',
+                    fontWeight: 700,
+                    fontVariantNumeric: 'tabular-nums',
+                  }}
+                >
+                  Incl. GST: {formatCurrency(it.lineTotal * (1 + it.gstRate / 100))}
+                </div>
+              )}
             </div>
           </div>
         ))}
@@ -726,23 +742,22 @@ export const CustomerDisplayScreen: React.FC = () => {
                   {formatCurrency(payload.grandTotal)}
                 </div>
 
-                {qrDataUrl && (
+                {upiUri && (
                   <div
                     style={{
-                      padding: isFullScreen ? 14 : 10,
-                      background: '#ffffff',
-                      borderRadius: 14,
-                      border: '2px solid #10b981',
-                      boxShadow: '0 8px 20px rgba(16, 185, 129, 0.14)',
+                      padding: isFullScreen ? 12 : 8,
+                      background: 'linear-gradient(135deg, #10b981 0%, #2563eb 50%, #dc2626 100%)',
+                      borderRadius: 18,
+                      boxShadow: '0 10px 24px rgba(16, 185, 129, 0.22)',
                     }}
                   >
-                    <img
-                      src={qrDataUrl}
+                    <DesignerQrCode
+                      value={upiUri}
+                      variant="payment"
                       alt="UPI Payment QR Code"
-                      style={{
-                        width: isFullScreen ? 'min(290px, 34vw)' : 'min(200px, 34vw)',
-                        height: isFullScreen ? 'min(290px, 34vw)' : 'min(200px, 34vw)',
-                        display: 'block',
+                      sizeStyle={{
+                        width: isFullScreen ? 'min(380px, 44vw, 52vh)' : 'min(240px, 40vw)',
+                        height: isFullScreen ? 'min(380px, 44vw, 52vh)' : 'min(240px, 40vw)',
                       }}
                     />
                   </div>
@@ -1028,23 +1043,22 @@ export const CustomerDisplayScreen: React.FC = () => {
                   </div>
                 </div>
 
-                {payload.splitBalanceMode === 'UPI' && (payload.splitBalanceAmount ?? 0) > 0 && qrDataUrl ? (
+                {payload.splitBalanceMode === 'UPI' && (payload.splitBalanceAmount ?? 0) > 0 && upiUri ? (
                   <>
                     <div
                       style={{
-                        padding: 8,
-                        background: '#ffffff',
-                        borderRadius: 12,
-                        border: '2px solid #10b981',
+                        padding: 6,
+                        background: 'linear-gradient(135deg, #10b981 0%, #2563eb 100%)',
+                        borderRadius: 14,
                       }}
                     >
-                      <img
-                        src={qrDataUrl}
+                      <DesignerQrCode
+                        value={upiUri}
+                        variant="payment"
                         alt="Split UPI Payment QR"
-                        style={{
-                          width: 'min(170px, 30vw)',
-                          height: 'min(170px, 30vw)',
-                          display: 'block',
+                        sizeStyle={{
+                          width: isFullScreen ? 'min(260px, 36vw, 40vh)' : 'min(200px, 36vw)',
+                          height: isFullScreen ? 'min(260px, 36vw, 40vh)' : 'min(200px, 36vw)',
                         }}
                       />
                     </div>
@@ -1392,23 +1406,22 @@ export const CustomerDisplayScreen: React.FC = () => {
                   {formatCurrency(payload.grandTotal)}
                 </div>
 
-                {qrDataUrl && (
+                {upiUri && (
                   <div
                     style={{
-                      padding: isFullScreen ? 14 : 10,
-                      background: '#ffffff',
-                      borderRadius: 14,
-                      border: '2px solid #10b981',
-                      boxShadow: '0 8px 20px rgba(16, 185, 129, 0.14)',
+                      padding: isFullScreen ? 12 : 8,
+                      background: 'linear-gradient(135deg, #10b981 0%, #2563eb 50%, #dc2626 100%)',
+                      borderRadius: 18,
+                      boxShadow: '0 10px 24px rgba(16, 185, 129, 0.22)',
                     }}
                   >
-                    <img
-                      src={qrDataUrl}
+                    <DesignerQrCode
+                      value={upiUri}
+                      variant="payment"
                       alt="Live UPI Payment QR Code"
-                      style={{
-                        width: isFullScreen ? 'min(290px, 34vw)' : 'min(200px, 34vw)',
-                        height: isFullScreen ? 'min(290px, 34vw)' : 'min(200px, 34vw)',
-                        display: 'block',
+                      sizeStyle={{
+                        width: isFullScreen ? 'min(380px, 44vw, 52vh)' : 'min(240px, 40vw)',
+                        height: isFullScreen ? 'min(380px, 44vw, 52vh)' : 'min(240px, 40vw)',
                       }}
                     />
                   </div>
@@ -1523,24 +1536,23 @@ export const CustomerDisplayScreen: React.FC = () => {
                   </div>
                 </div>
 
-                {onlineOrderQrUrl && (
+                {portalUrl && (
                   <div
                     style={{
-                      padding: isFullScreen ? 12 : 6,
-                      background: '#ffffff',
-                      borderRadius: 14,
-                      border: '2px solid #2563eb',
-                      boxShadow: '0 8px 20px rgba(37, 99, 235, 0.16)',
+                      padding: isFullScreen ? 8 : 5,
+                      background: 'linear-gradient(135deg, #dc2626 0%, #f59e0b 50%, #2563eb 100%)',
+                      borderRadius: 16,
+                      boxShadow: '0 8px 20px rgba(37, 99, 235, 0.2)',
                       flexShrink: 0,
                     }}
                   >
-                    <img
-                      src={onlineOrderQrUrl}
+                    <DesignerQrCode
+                      value={portalUrl}
+                      variant="order"
                       alt={`Order Online QR for ${effectiveCounterLabel}`}
-                      style={{
+                      sizeStyle={{
                         width: isFullScreen ? 'min(240px, 24vw)' : 104,
                         height: isFullScreen ? 'min(240px, 24vw)' : 104,
-                        display: 'block',
                       }}
                     />
                   </div>
@@ -1587,10 +1599,11 @@ export const CustomerDisplayScreen: React.FC = () => {
                     flex: 1,
                     minWidth: 0,
                     minHeight: 0,
+                    height: isFullScreen ? '100%' : undefined,
                     display: 'flex',
                     flexDirection: 'column',
-                    justifyContent: 'center',
-                    gap: isFullScreen ? 14 : 6,
+                    justifyContent: 'flex-start',
+                    gap: isFullScreen ? 12 : 8,
                     overflow: 'hidden',
                   }}
                 >
@@ -1626,82 +1639,176 @@ export const CustomerDisplayScreen: React.FC = () => {
                   </div>
 
                   {(() => {
-                    const repeated = idleMenu.length < 6 ? [...idleMenu, ...idleMenu] : idleMenu;
-                    return (
-                      <div className="site-marquee-wrap" style={{ width: '100%', padding: '2px 0' }}>
+                    const getInclGstPrice = (item: MenuItem) => {
+                      const dv = item.discountValue || 0;
+                      const eff =
+                        dv > 0
+                          ? item.discountPrefix === '₹'
+                            ? Math.max(0, item.price - dv)
+                            : Math.max(0, item.price * (1 - dv / 100))
+                          : item.price;
+                      return formatCurrency(eff * (1 + (item.gstRate || 0) / 100));
+                    };
+
+                    const renderCard = (
+                      item: MenuItem,
+                      key: string,
+                      compactHorizontal = false
+                    ) => (
+                      <div
+                        key={key}
+                        className="site-dish-card cd-3d-card"
+                        style={{
+                          cursor: 'default',
+                          ...(compactHorizontal
+                            ? { flex: '0 0 175px', borderRadius: 12 }
+                            : { width: '100%', minWidth: 0, borderRadius: 16 }),
+                        }}
+                      >
                         <div
-                          className="site-marquee-track menu"
-                          style={{ animationDuration: '14s', gap: isFullScreen ? 14 : 10 }}
+                          className="tile-photo-wrap cd-3d-photo-wrap"
+                          style={{
+                            height: compactHorizontal
+                              ? 92
+                              : 'clamp(170px, 24vh, 250px)',
+                          }}
                         >
-                          {[...repeated, ...repeated].map((item, idx) => (
+                          {item.image && (
+                            <img src={item.image} alt={item.name} className="tile-photo" />
+                          )}
+                          <OfferHangingTag
+                            offerLabel={
+                              item.tag
+                                ? item.tag === "Today's Special"
+                                  ? item.offerText || 'Special'
+                                  : item.offerText || 'Offer'
+                                : undefined
+                            }
+                            isSpecial={item.tag === "Today's Special"}
+                            discountValue={item.discountValue}
+                            discountPrefix={item.discountPrefix}
+                            compact={compactHorizontal}
+                          />
+                        </div>
+                        <div
+                          className="tile-body"
+                          style={{
+                            textAlign: 'left',
+                            padding: compactHorizontal ? '6px 8px' : '10px 14px',
+                            gap: compactHorizontal ? 3 : 4,
+                          }}
+                        >
+                          <div
+                            className="tile-title-row"
+                            style={{
+                              gap: compactHorizontal ? 5 : 6,
+                              alignItems: 'center',
+                            }}
+                          >
+                            {item.foodType !== 'none' && (
+                              <span
+                                className={`fssai-mark ${item.isVeg ? 'veg' : 'nonveg'}`}
+                                style={{
+                                  transform: compactHorizontal ? 'scale(0.8)' : 'scale(0.95)',
+                                  marginTop: 0,
+                                }}
+                              />
+                            )}
                             <div
-                              key={`cd-r0-${idx}-${item.id}`}
-                              className="site-dish-card cd-3d-card"
+                              className="tile-name"
                               style={{
-                                cursor: 'default',
-                                flex: isFullScreen ? '0 0 215px' : '0 0 175px',
-                                borderRadius: isFullScreen ? 14 : 12,
+                                fontSize: compactHorizontal ? 12 : 15.5,
+                                fontWeight: 700,
+                                lineHeight: 1.25,
+                                overflow: 'hidden',
+                                textOverflow: 'ellipsis',
+                                whiteSpace: 'nowrap',
                               }}
                             >
-                              <div
-                                className="tile-photo-wrap cd-3d-photo-wrap"
-                                style={{ height: isFullScreen ? 135 : 92 }}
-                              >
-                                {item.image && (
-                                  <img src={item.image} alt={item.name} className="tile-photo" />
-                                )}
-                                <OfferHangingTag
-                                  offerLabel={
-                                    item.tag
-                                      ? item.tag === "Today's Special"
-                                        ? item.offerText || 'Special'
-                                        : item.offerText || 'Offer'
-                                      : undefined
-                                  }
-                                  isSpecial={item.tag === "Today's Special"}
-                                  discountValue={item.discountValue}
-                                  discountPrefix={item.discountPrefix}
-                                  compact={!isFullScreen}
-                                />
-                              </div>
-                              <div
-                                className="tile-body"
-                                style={{
-                                  textAlign: 'left',
-                                  padding: isFullScreen ? '9px 11px' : '6px 8px',
-                                  gap: isFullScreen ? 4 : 3,
-                                }}
-                              >
-                                <div className="tile-title-row" style={{ gap: isFullScreen ? 6 : 5, alignItems: 'center' }}>
-                                  <span
-                                    className={`fssai-mark ${item.isVeg ? 'veg' : 'nonveg'}`}
-                                    style={{ transform: isFullScreen ? 'scale(0.9)' : 'scale(0.8)', marginTop: 0 }}
-                                  />
-                                  <div
-                                    className="tile-name"
-                                    style={{
-                                      fontSize: isFullScreen ? 14 : 12,
-                                      fontWeight: 700,
-                                      lineHeight: 1.25,
-                                      overflow: 'hidden',
-                                      textOverflow: 'ellipsis',
-                                      whiteSpace: 'nowrap',
-                                    }}
-                                  >
-                                    {item.name}
-                                  </div>
-                                </div>
-                                <div className="tile-bottom">
-                                  <span
-                                    className="tile-price"
-                                    style={{ fontSize: isFullScreen ? 15 : 13, fontWeight: 800 }}
-                                  >
-                                    {formatCurrency(item.price)}
-                                  </span>
-                                </div>
-                              </div>
+                              {item.name}
                             </div>
-                          ))}
+                          </div>
+                          <div
+                            className="tile-bottom"
+                            style={{
+                              alignItems: 'baseline',
+                              gap: compactHorizontal ? 4 : 5,
+                            }}
+                          >
+                            <span
+                              className="tile-price"
+                              style={{
+                                fontSize: compactHorizontal ? 13 : 17,
+                                fontWeight: 800,
+                              }}
+                            >
+                              {getInclGstPrice(item)}
+                            </span>
+                            <span
+                              style={{
+                                fontSize: compactHorizontal ? 9 : 11,
+                                color: '#64748b',
+                                fontWeight: 600,
+                              }}
+                            >
+                              incl. GST
+                            </span>
+                          </div>
+                        </div>
+                      </div>
+                    );
+
+                    if (!isFullScreen) {
+                      const repeated =
+                        idleMenu.length < 6 ? [...idleMenu, ...idleMenu] : idleMenu;
+                      return (
+                        <div
+                          className="site-marquee-wrap"
+                          style={{ width: '100%', padding: '2px 0' }}
+                        >
+                          <div
+                            className="site-marquee-track menu"
+                            style={{ animationDuration: '14s', gap: 10 }}
+                          >
+                            {[...repeated, ...repeated].map((item, idx) =>
+                              renderCard(item, `cd-r0-${idx}-${item.id}`, true)
+                            )}
+                          </div>
+                        </div>
+                      );
+                    }
+
+                    const evenBase =
+                      idleMenu.length % 2 === 1 && idleMenu.length > 1
+                        ? [...idleMenu, idleMenu[0]]
+                        : idleMenu;
+                    const baseList =
+                      evenBase.length < 4 ? [...evenBase, ...evenBase] : evenBase;
+                    const durationSec = Math.max(18, Math.round(baseList.length * 2.5));
+                    const renderGrid = (prefix: string) => (
+                      <div
+                        style={{
+                          display: 'grid',
+                          gridTemplateColumns: 'repeat(2, minmax(0, 1fr))',
+                          gap: 14,
+                        }}
+                      >
+                        {baseList.map((item, idx) =>
+                          renderCard(item, `${prefix}-${idx}-${item.id}`, false)
+                        )}
+                      </div>
+                    );
+                    return (
+                      <div
+                        className="cd-vertical-marquee-wrap"
+                        style={{ maxHeight: '100%', padding: '2px 2px' }}
+                      >
+                        <div
+                          className="cd-vertical-marquee-track"
+                          style={{ animationDuration: `${durationSec}s`, gap: 14 }}
+                        >
+                          {renderGrid('cd-v1')}
+                          {renderGrid('cd-v2')}
                         </div>
                       </div>
                     );
