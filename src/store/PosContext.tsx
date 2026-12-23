@@ -519,9 +519,11 @@ export const PosProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const [state, setState] = useState<PersistedState>(loadInitialState);
   const [dbConnected, setDbConnected] = useState<boolean>(false);
   const hydratedFromDb = useRef<boolean>(false);
+  const awaitingAuthHydration = useRef<boolean>(false);
   const skipNextSync = useRef<boolean>(false);
   const lastLocalMutationAt = useRef<number>(0);
   const isSyncing = useRef<boolean>(false);
+  const lastSyncFailed = useRef<boolean>(false);
   const [cart, setCart] = useState<CartItem[]>([]);
   const [discountPct, setDiscountPct] = useState<number>(0);
   const [customerName, setCustomerName] = useState<string>('');
@@ -574,7 +576,7 @@ export const PosProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         if (lastEtag) headers['If-None-Match'] = lastEtag;
         const res = await apiFetch('/api/state', { headers });
         if (res.status === 304) {
-          if (active) setDbConnected(true);
+          if (active && !lastSyncFailed.current) setDbConnected(true);
           return;
         }
         if (!res.ok) return;
@@ -591,6 +593,9 @@ export const PosProvider: React.FC<{ children: React.ReactNode }> = ({ children 
           return;
         }
         hydratedFromDb.current = true;
+        if (!data.public) {
+          awaitingAuthHydration.current = false;
+        }
         setDbConnected(true);
         const hasDupOrders =
           Array.isArray(data.onlineOrders) &&
@@ -608,7 +613,16 @@ export const PosProvider: React.FC<{ children: React.ReactNode }> = ({ children 
               return true;
             });
           };
-          const loadedBills: Bill[] = dedupById(data.bills ?? prev.bills);
+          const serverBills: Bill[] = dedupById(data.bills ?? prev.bills);
+          const serverBillIds = new Set(serverBills.map((b) => b.id));
+          const nowMs = Date.now();
+          // Preserve any locally created/unsynced bills not yet returned by the server
+          const pendingLocalBills = prev.bills.filter(
+            (b) =>
+              !serverBillIds.has(b.id) &&
+              (b.synced === false || nowMs - new Date(b.createdAt).getTime() < 60_000)
+          );
+          const loadedBills: Bill[] = dedupById([...pendingLocalBills, ...serverBills]);
           const loadedOrders: OnlineOrder[] = dedupById(data.onlineOrders ?? prev.onlineOrders);
           const loadedExpenses: ExpenseEntry[] = dedupById(data.expenses ?? prev.expenses);
           const rawBatches: StockBatch[] = dedupById(data.batches ?? prev.batches);
@@ -719,7 +733,7 @@ export const PosProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       // ignore storage quota errors
     }
 
-    if (!hydratedFromDb.current) return;
+    if (!hydratedFromDb.current || awaitingAuthHydration.current) return;
     if (typeof window !== 'undefined' && new URLSearchParams(window.location.search).get('portal') === '1') {
       return;
     }
@@ -737,6 +751,7 @@ export const PosProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       body: JSON.stringify(state),
     })
       .then((r) => {
+        lastSyncFailed.current = !r.ok;
         setDbConnected(r.ok);
         if (r.ok && typeof BroadcastChannel !== 'undefined') {
           const ch = new BroadcastChannel('fow_pos_sync');
@@ -744,7 +759,10 @@ export const PosProvider: React.FC<{ children: React.ReactNode }> = ({ children 
           ch.close();
         }
       })
-      .catch(() => setDbConnected(false))
+      .catch(() => {
+        lastSyncFailed.current = true;
+        setDbConnected(false);
+      })
       .finally(() => {
         isSyncing.current = false;
       });
@@ -793,6 +811,7 @@ export const PosProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     }
     setWeakPin(Boolean(acct.weakPin));
     setMustChangePin(Boolean(acct.mustChangePin));
+    awaitingAuthHydration.current = true;
     setState((prev) => ({
       ...prev,
       isAuthenticated: true,
@@ -1318,6 +1337,22 @@ export const PosProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         }),
       }).catch(() => {});
     }
+
+    apiFetch('/api/bills', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(bill),
+    })
+      .then((r) => {
+        if (!r.ok) {
+          lastSyncFailed.current = true;
+          setDbConnected(false);
+        }
+      })
+      .catch(() => {
+        lastSyncFailed.current = true;
+        setDbConnected(false);
+      });
 
     clearCart();
     return { bill, shortfalls: dedResult.shortfalls };
@@ -3265,6 +3300,7 @@ export const PosProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       state.role
     );
 
+    lastLocalMutationAt.current = Date.now();
     setState((prev) => ({
       ...prev,
       onlineOrders: prev.onlineOrders.map((o) =>
@@ -3279,6 +3315,11 @@ export const PosProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         `${order.orderNo} (${order.source}) accepted → ${billNo} & recipe stock deducted`
       ),
     }));
+    apiFetch('/api/bills', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(bill),
+    }).catch(() => {});
     apiFetch(`/api/online-orders/${encodeURIComponent(orderId)}`, {
       method: 'PATCH',
       headers: { 'Content-Type': 'application/json' },

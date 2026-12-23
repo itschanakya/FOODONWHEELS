@@ -766,11 +766,55 @@ app.post('/api/customers', (req, res) => {
   res.json({ ok: true });
 });
 
-function writeStateToSqlite(s) {
+// Direct atomic bill upsert so a newly confirmed bill is immediately persisted without waiting for full-state sync
+app.post('/api/bills', requireAuth(), (req, res) => {
+  const b = req.body;
+  if (!b || !b.id || !b.billNo) {
+    return res.status(400).json({ error: 'Invalid bill payload' });
+  }
+  try {
+    db.prepare(
+      'INSERT OR REPLACE INTO bills (id, bill_no, counter_id, created_at, cashier_role, items_json, subtotal, discount_pct, discount_amount, cgst_amount, sgst_amount, grand_total, payments_json, customer_name, customer_phone, points_earned, points_redeemed, status, fulfillment_status, served_at, void_reason, synced) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)'
+    ).run(
+      b.id,
+      b.billNo,
+      b.counterId || 'counter-a',
+      b.createdAt || new Date().toISOString(),
+      b.cashierRole || req.auth.role || 'Counter',
+      JSON.stringify(b.items || []),
+      b.subtotal ?? 0,
+      b.discountPct ?? 0,
+      b.discountAmount ?? 0,
+      b.cgstAmount ?? 0,
+      b.sgstAmount ?? 0,
+      b.grandTotal ?? 0,
+      JSON.stringify(b.payments || []),
+      b.customerName || null,
+      b.customerPhone || null,
+      b.pointsEarned ?? 0,
+      b.pointsRedeemed ?? 0,
+      b.status || 'Paid',
+      b.fulfillmentStatus || null,
+      b.servedAt || null,
+      b.voidReason || null,
+      1
+    );
+    bumpStateVersion();
+    scheduleCloudPush();
+    res.json({ ok: true, id: b.id });
+  } catch (err) {
+    res.status(500).json({ error: String(err) });
+  }
+});
+
+function writeStateToSqlite(s, { replaceBills = true } = {}) {
   s = sanitizeIncomingState(s);
   db.exec('BEGIN');
   try {
-    db.exec('DELETE FROM ingredients; DELETE FROM stock_batches; DELETE FROM inventory_ledger; DELETE FROM menu_items; DELETE FROM bills; DELETE FROM demands; DELETE FROM online_orders; DELETE FROM customers; DELETE FROM wastage_logs; DELETE FROM audit_logs;');
+    const delTables = replaceBills
+      ? 'DELETE FROM ingredients; DELETE FROM stock_batches; DELETE FROM inventory_ledger; DELETE FROM menu_items; DELETE FROM bills; DELETE FROM demands; DELETE FROM online_orders; DELETE FROM customers; DELETE FROM wastage_logs; DELETE FROM audit_logs;'
+      : 'DELETE FROM ingredients; DELETE FROM stock_batches; DELETE FROM inventory_ledger; DELETE FROM menu_items; DELETE FROM demands; DELETE FROM online_orders; DELETE FROM customers; DELETE FROM wastage_logs; DELETE FROM audit_logs;';
+    db.exec(delTables);
 
     const insIng = db.prepare('INSERT INTO ingredients (id, name, unit, reorder_level, cost_per_unit, category) VALUES (?, ?, ?, ?, ?, ?)');
     for (const i of s.ingredients) insIng.run(i.id, i.name, i.unit, i.reorderLevel, i.costPerUnit, i.category);
@@ -784,7 +828,7 @@ function writeStateToSqlite(s) {
     const insMenu = db.prepare('INSERT INTO menu_items (id, name, category, price, gst_rate, hsn_code, status, proposed_by, is_veg, image, tag, offer_text, discount_value, discount_prefix, recipe_json, modifiers_json, is_active, last_active_by, last_active_at, last_inactive_by, last_inactive_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)');
     for (const m of s.menuItems || []) insMenu.run(m.id, m.name, m.category, m.price, m.gstRate, m.hsnCode, m.status, m.proposedBy || null, m.isVeg ? 1 : 0, m.image || null, m.tag || null, m.offerText || null, m.discountValue || 0, m.discountPrefix || '%', JSON.stringify(m.recipe || []), JSON.stringify(m.availableModifiers || []), m.isActive === false ? 0 : 1, m.lastActiveBy || null, m.lastActiveAt || null, m.lastInactiveBy || null, m.lastInactiveAt || null);
 
-    const insBill = db.prepare('INSERT INTO bills (id, bill_no, counter_id, created_at, cashier_role, items_json, subtotal, discount_pct, discount_amount, cgst_amount, sgst_amount, grand_total, payments_json, customer_name, customer_phone, points_earned, points_redeemed, status, fulfillment_status, served_at, void_reason, synced) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)');
+    const insBill = db.prepare('INSERT OR REPLACE INTO bills (id, bill_no, counter_id, created_at, cashier_role, items_json, subtotal, discount_pct, discount_amount, cgst_amount, sgst_amount, grand_total, payments_json, customer_name, customer_phone, points_earned, points_redeemed, status, fulfillment_status, served_at, void_reason, synced) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)');
     for (const b of s.bills || []) insBill.run(b.id, b.billNo, b.counterId || 'counter-a', b.createdAt, b.cashierRole, JSON.stringify(b.items), b.subtotal, b.discountPct, b.discountAmount, b.cgstAmount, b.sgstAmount, b.grandTotal, JSON.stringify(b.payments), b.customerName || null, b.customerPhone || null, b.pointsEarned ?? 0, b.pointsRedeemed ?? 0, b.status, b.fulfillmentStatus || null, b.servedAt || null, b.voidReason || null, b.synced ? 1 : 0);
 
     const insDem = db.prepare('INSERT INTO demands (id, demand_no, from_location_id, supply_source_id, created_at, created_by, status, lines_json, manager_note, reject_reason) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)');
@@ -874,8 +918,7 @@ function scheduleCloudPush() {
   cloudPushTimer = setTimeout(async () => {
     cloudPushTimer = null;
     if (cloudSyncInFlight) {
-      bumpStateVersion();
-  scheduleCloudPush();
+      scheduleCloudPush();
       return;
     }
     cloudSyncInFlight = true;
@@ -904,6 +947,10 @@ async function pullFromCloudOnce() {
       return;
     }
     const remote = await pullCloudState();
+    // Re-check dirty flag after network await so a bill saved mid-pull is never overwritten by stale cloud state
+    if (cloudLocalDirty) {
+      return;
+    }
     if (!remote) {
       const ts = new Date().toISOString();
       await pushCloudState(readCloudPayload(), ts);
@@ -973,7 +1020,7 @@ app.post('/api/sync-state', requireAuth(), (req, res) => {
         }
       }
     }
-    writeStateToSqlite(s);
+    writeStateToSqlite(s, { replaceBills: false });
     if (profileUsers && (req.auth.role === 'Admin' || req.auth.role === 'Manager')) mergeStaffProfiles(profileUsers, req.auth.role);
     bumpStateVersion();
   scheduleCloudPush();
