@@ -8,7 +8,7 @@ import {
   Wallet,
 } from 'lucide-react';
 import { usePos } from '../store/PosContext';
-import { formatCurrency } from '../utils/inventory';
+import { formatCurrency, toLocalDateKey } from '../utils/inventory';
 
 interface AccountsScreenProps {
   onShowToast: (msg: string) => void;
@@ -37,13 +37,11 @@ function csvCell(val: string | number | undefined): string {
 }
 
 export const AccountsScreen: React.FC<AccountsScreenProps> = ({ onShowToast }) => {
-  const { bills, expenses, shift, appSettings, locations, role, clearPastBilling } = usePos();
+  const { bills, expenses, shift, appSettings, locations } = usePos();
   const cashDeposits = shift.deposits || [];
-  const [confirmClear, setConfirmClear] = useState(false);
-  const [clearing, setClearing] = useState(false);
   const [subTab, setSubTab] = useState<AccountsSubTab>('overview');
 
-  const today = new Date().toISOString().slice(0, 10);
+  const today = toLocalDateKey(new Date());
   const monthStart = `${today.slice(0, 7)}-01`;
   const [fromDate, setFromDate] = useState<string>(monthStart);
   const [toDate, setToDate] = useState<string>(today);
@@ -52,17 +50,18 @@ export const AccountsScreen: React.FC<AccountsScreenProps> = ({ onShowToast }) =
     const now = new Date();
     const y = now.getFullYear();
     const m = now.getMonth();
+    const currentToday = toLocalDateKey(now);
     if (preset === 'today') {
-      setFromDate(today);
-      setToDate(today);
+      setFromDate(currentToday);
+      setToDate(currentToday);
     } else if (preset === 'month') {
-      setFromDate(`${today.slice(0, 7)}-01`);
-      setToDate(today);
+      setFromDate(`${currentToday.slice(0, 7)}-01`);
+      setToDate(currentToday);
     } else if (preset === 'lastMonth') {
       const start = new Date(y, m - 1, 1);
       const end = new Date(y, m, 0);
-      setFromDate(start.toISOString().slice(0, 10));
-      setToDate(end.toISOString().slice(0, 10));
+      setFromDate(toLocalDateKey(start));
+      setToDate(toLocalDateKey(end));
     } else {
       setFromDate('');
       setToDate('');
@@ -70,7 +69,8 @@ export const AccountsScreen: React.FC<AccountsScreenProps> = ({ onShowToast }) =
   };
 
   const inRange = (iso: string) => {
-    const d = iso.slice(0, 10);
+    const d = toLocalDateKey(iso);
+    if (!d) return false;
     if (fromDate && d < fromDate) return false;
     if (toDate && d > toDate) return false;
     return true;
@@ -377,46 +377,6 @@ export const AccountsScreen: React.FC<AccountsScreenProps> = ({ onShowToast }) =
           >
             <Landmark size={16} /> GST (Filing &amp; GSTR-1)
           </button>
-          {role === 'Admin' && (
-            confirmClear ? (
-              <div className="row-actions">
-                <button
-                  type="button"
-                  className="btn btn-danger btn-sm"
-                  disabled={clearing}
-                  onClick={async () => {
-                    setClearing(true);
-                    const res = await clearPastBilling();
-                    setClearing(false);
-                    setConfirmClear(false);
-                    if (res.ok) {
-                      onShowToast('All past billing cleared! Fresh billing starts from INV-1001.');
-                    } else {
-                      onShowToast(res.error || 'Failed to clear past billing');
-                    }
-                  }}
-                >
-                  {clearing ? 'Clearing...' : 'Confirm Clear All Billing'}
-                </button>
-                <button
-                  type="button"
-                  className="btn btn-ghost btn-sm"
-                  onClick={() => setConfirmClear(false)}
-                >
-                  Cancel
-                </button>
-              </div>
-            ) : (
-              <button
-                type="button"
-                className="btn btn-danger"
-                onClick={() => setConfirmClear(true)}
-                title="Clears all trial Bills, Online Orders & Held Bills while keeping Stock, Recipes & Menu intact"
-              >
-                Clear All Past Billing
-              </button>
-            )
-          )}
         </div>
       </div>
 

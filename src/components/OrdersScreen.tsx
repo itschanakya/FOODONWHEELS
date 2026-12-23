@@ -14,7 +14,7 @@ import {
 } from 'lucide-react';
 import { usePos } from '../store/PosContext';
 import type { Bill } from '../types';
-import { formatCurrency, formatDateTime } from '../utils/inventory';
+import { formatCurrency, formatDateTime, toLocalDateKey } from '../utils/inventory';
 import { ReceiptModal } from './ReceiptModal';
 
 interface OrdersScreenProps {
@@ -77,7 +77,8 @@ export const OrdersScreen: React.FC<OrdersScreenProps> = ({ onShowToast }) => {
     return () => clearInterval(t);
   }, []);
 
-  const startOfToday = useMemo(() => getStartOfToday(), []);
+  const todayKey = toLocalDateKey(new Date(nowMs));
+  const startOfToday = useMemo(() => getStartOfToday(), [todayKey]);
 
   const counterLocations = useMemo(
     () =>

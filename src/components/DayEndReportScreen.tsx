@@ -8,6 +8,7 @@ import {
   formatDate,
   formatDateTime,
   getUsableStock,
+  toLocalDateKey,
 } from '../utils/inventory';
 
 interface DayEndReportScreenProps {
@@ -53,10 +54,10 @@ export const DayEndReportScreen: React.FC<DayEndReportScreenProps> = ({ onShowTo
     useState<PropertyConditionStatus>('Serviceable');
   const [editPropRemarks, setEditPropRemarks] = useState('');
   const [editPropResponse, setEditPropResponse] = useState('');
-  const todayIsoDate = new Date().toISOString().slice(0, 10);
+  const todayIsoDate = toLocalDateKey(new Date());
   const auditSectionRef = useRef<HTMLDivElement>(null);
   const [reportDate, setReportDate] = useState(() =>
-    new Date().toISOString().slice(0, 10)
+    toLocalDateKey(new Date())
   );
 
   // Counter users can ONLY see their own counter's inventory
@@ -146,7 +147,7 @@ export const DayEndReportScreen: React.FC<DayEndReportScreenProps> = ({ onShowTo
   const wastageValue = useMemo(
     () =>
       wastageLogs
-        .filter((w) => w.timestamp.slice(0, 10) === reportDate)
+        .filter((w) => toLocalDateKey(w.timestamp) === reportDate)
         .reduce((s, w) => {
           const ing = ingredients.find((i) => i.id === w.ingredientId);
           return s + (ing ? ing.costPerUnit * w.qty : 0);
@@ -183,7 +184,7 @@ export const DayEndReportScreen: React.FC<DayEndReportScreenProps> = ({ onShowTo
         .filter(
           (b) =>
             b.status === 'Paid' &&
-            b.createdAt.slice(0, 10) === reportDate &&
+            toLocalDateKey(b.createdAt) === reportDate &&
             (b.counterId || 'counter-a') === loc.id
         )
         .reduce((s, b) => s + b.grandTotal, 0);
@@ -443,7 +444,7 @@ export const DayEndReportScreen: React.FC<DayEndReportScreenProps> = ({ onShowTo
                       const isAtWorkshop = /workshop|repair/i.test(currentLocDisplay);
                       const isCheckedToday =
                         Boolean(p.lastCheckedAt) &&
-                        p.lastCheckedAt!.slice(0, 10) === todayIsoDate;
+                        toLocalDateKey(p.lastCheckedAt!) === todayIsoDate;
 
                       const isCounterRole = role === 'Counter';
                       const condStatus: PropertyConditionStatus = p.conditionStatus || 'Serviceable';

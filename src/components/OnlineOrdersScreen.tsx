@@ -14,7 +14,7 @@ import {
 } from 'lucide-react';
 import { usePos } from '../store/PosContext';
 import type { OnlineOrderStatus, OnlineSource } from '../types';
-import { formatCurrency } from '../utils/inventory';
+import { formatCurrency, toLocalDateKey } from '../utils/inventory';
 
 interface OnlineOrdersScreenProps {
   onShowToast: (msg: string) => void;
@@ -89,7 +89,7 @@ export const OnlineOrdersScreen: React.FC<OnlineOrdersScreenProps> = ({
     () => [{ menuItemId: liveMenu[0]?.id || '', qty: 1 }]
   );
 
-  const todayIsoDate = new Date().toISOString().slice(0, 10);
+  const todayIsoDate = toLocalDateKey(new Date(nowMs));
   const isCounterRole = role === 'Counter';
   const isMonitorOnly = role === 'Manager' || role === 'Admin';
   const paidBills = useMemo(
@@ -110,7 +110,7 @@ export const OnlineOrdersScreen: React.FC<OnlineOrdersScreenProps> = ({
   const totalSaleToday = useMemo(
     () =>
       paidBills
-        .filter((b) => b.createdAt.slice(0, 10) === todayIsoDate)
+        .filter((b) => toLocalDateKey(b.createdAt) === todayIsoDate)
         .reduce((s, b) => s + b.grandTotal, 0),
     [paidBills, todayIsoDate]
   );
@@ -991,7 +991,7 @@ export const OnlineOrdersScreen: React.FC<OnlineOrdersScreenProps> = ({
                 );
                 const cSaleTotal = cBills.reduce((s, b) => s + b.grandTotal, 0);
                 const cSaleToday = cBills
-                  .filter((b) => b.createdAt.slice(0, 10) === todayIsoDate)
+                  .filter((b) => toLocalDateKey(b.createdAt) === todayIsoDate)
                   .reduce((s, b) => s + b.grandTotal, 0);
                 return (
                   <button

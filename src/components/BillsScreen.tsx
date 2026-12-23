@@ -21,7 +21,7 @@ import {
 } from 'lucide-react';
 import { usePos } from '../store/PosContext';
 import type { Bill, ExpenseEntry, PaymentMode } from '../types';
-import { formatCurrency, formatDate, formatDateTime } from '../utils/inventory';
+import { formatCurrency, formatDate, formatDateTime, toLocalDateKey } from '../utils/inventory';
 import { ReceiptModal } from './ReceiptModal';
 
 interface BillsScreenProps {
@@ -32,15 +32,6 @@ type PeriodFilter = 'day' | 'week' | 'month' | 'year' | 'all';
 type ChannelFilter = 'All' | 'Offline' | 'Online';
 
 const ONLINE_MODES: PaymentMode[] = ['Website', 'Swiggy', 'Zomato'];
-
-function toLocalDateKey(input: string | Date): string {
-  const d = typeof input === 'string' ? new Date(input) : input;
-  if (Number.isNaN(d.getTime())) return '';
-  const y = d.getFullYear();
-  const m = String(d.getMonth() + 1).padStart(2, '0');
-  const day = String(d.getDate()).padStart(2, '0');
-  return `${y}-${m}-${day}`;
-}
 
 export const BillsScreen: React.FC<BillsScreenProps> = ({ onShowToast }) => {
   const {
@@ -200,7 +191,18 @@ export const BillsScreen: React.FC<BillsScreenProps> = ({ onShowToast }) => {
 
       return true;
     });
-  }, [bills, counterSlicer, period, channelFilter, modeFilter, statusFilter, search]);
+  }, [
+    bills,
+    isCounterRole,
+    activeCounterId,
+    allowedCounterIds,
+    counterSlicer,
+    period,
+    channelFilter,
+    modeFilter,
+    statusFilter,
+    search,
+  ]);
 
   const stats = useMemo(() => {
     const paid = filteredBills.filter((b) => b.status === 'Paid');

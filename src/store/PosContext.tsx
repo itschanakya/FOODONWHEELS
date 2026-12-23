@@ -1233,6 +1233,7 @@ export const PosProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       state.activeCounterId
     );
 
+    lastLocalMutationAt.current = Date.now();
     setState((prev) => {
       let updatedCustomers = prev.customers;
       if (cleanPhone.length >= 10) {
@@ -1327,6 +1328,7 @@ export const PosProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     nextStatus: 'Preparing' | 'Served'
   ) => {
     if (state.role !== 'Counter') return;
+    lastLocalMutationAt.current = Date.now();
     const now = new Date().toISOString();
     const targetBill = state.bills.find((b) => b.id === billId);
     const linkedOnline = targetBill?.billNo
