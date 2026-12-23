@@ -6220,14 +6220,22 @@ input[type='number'] {
    ========================================================= */
 .demand-cat-layout {
   display: grid;
-  grid-template-columns: 152px minmax(0, 1fr) 330px;
-  gap: 14px;
+  grid-template-columns: 264px minmax(0, 1fr) 330px;
+  gap: 18px;
   align-items: start;
 }
 
 .demand-cat-rail {
   position: sticky;
   top: 66px;
+  max-height: calc(100vh - 80px);
+  overflow-y: auto;
+  gap: 10px;
+  padding: 2px 8px 16px 14px;
+}
+
+.demand-cat-rail .cat-rail-card {
+  padding: 12px 14px;
 }
 
 .demand-table-main {

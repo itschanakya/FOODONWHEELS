@@ -15,8 +15,60 @@ import {
   formatCurrency,
   formatDateTime,
   formatDoubleDigit,
+  getDisplayUnit,
   getUsableStock,
+  toBaseQty,
+  toBaseRate,
+  toDisplayQty,
+  toDisplayRate,
 } from '../utils/inventory';
+
+interface DecimalQtyInputProps {
+  baseQty: number;
+  unit: Unit | string;
+  onChangeBaseQty: (nextBaseQty: number) => void;
+  placeholder?: string;
+  className?: string;
+  style?: React.CSSProperties;
+}
+
+const DecimalQtyInput: React.FC<DecimalQtyInputProps> = ({
+  baseQty,
+  unit,
+  onChangeBaseQty,
+  placeholder = '0',
+  className = 'input input-sm',
+  style,
+}) => {
+  const [focused, setFocused] = useState(false);
+  const [draft, setDraft] = useState('');
+  const displayVal = baseQty > 0 ? String(toDisplayQty(baseQty, unit)) : '';
+
+  return (
+    <input
+      type="text"
+      inputMode="decimal"
+      className={className}
+      style={style}
+      value={focused ? draft : displayVal}
+      placeholder={placeholder}
+      onFocus={() => {
+        setFocused(true);
+        setDraft(displayVal);
+      }}
+      onChange={(e) => {
+        const raw = e.target.value.replace(/[^0-9.]/g, '');
+        const parts = raw.split('.');
+        const clean = parts.length > 2 ? `${parts[0]}.${parts.slice(1).join('')}` : raw;
+        setDraft(clean);
+        onChangeBaseQty(toBaseQty(Math.max(0, parseFloat(clean) || 0), unit));
+      }}
+      onBlur={() => {
+        setFocused(false);
+      }}
+    />
+  );
+};
 
 interface DemandScreenProps {
   onShowToast: (msg: string) => void;
@@ -32,6 +84,7 @@ export const DemandScreen: React.FC<DemandScreenProps> = ({ onShowToast }) => {
     ingredients,
     batches,
     demands,
+    menuItems = [],
     addIngredient,
     createDemand,
     approveDemand,
@@ -62,6 +115,11 @@ export const DemandScreen: React.FC<DemandScreenProps> = ({ onShowToast }) => {
 
   // Row-level demand quantities keyed by ingredientId
   const [rowDemands, setRowDemands] = useState<Record<string, number>>({});
+
+  // Left rail mode: 'category' | 'menu'
+  const [railMode, setRailMode] = useState<'category' | 'menu'>('category');
+  const [selectedMenuId, setSelectedMenuId] = useState<string>('ALL');
+  const [railSearch, setRailSearch] = useState('');
 
   // Manager tabs & filters
   const [managerTab, setManagerTab] = useState<'review' | 'new' | 'all' | 'transfer'>('review');
@@ -130,9 +188,10 @@ export const DemandScreen: React.FC<DemandScreenProps> = ({ onShowToast }) => {
     for (const l of d.lines) {
       qMap[l.ingredientId] = l.approvedQty ?? l.demandedQty;
       const ing = ingredients.find((i) => i.id === l.ingredientId);
-      const rounded = Number((ing?.costPerUnit ?? 0).toFixed(2));
-      rMap[l.ingredientId] = rounded;
-      tMap[l.ingredientId] = rounded.toFixed(2);
+      const baseRate = ing?.costPerUnit ?? 0;
+      const dispRate = toDisplayRate(baseRate, ing?.unit ?? l.unit);
+      rMap[l.ingredientId] = baseRate;
+      tMap[l.ingredientId] = dispRate.toFixed(2);
     }
     setVendorRecQtys(qMap);
     setVendorRecRates(rMap);
@@ -230,9 +289,24 @@ export const DemandScreen: React.FC<DemandScreenProps> = ({ onShowToast }) => {
     return <span style={{ marginLeft: 4, color: '#2563eb' }}>{sortDir === 'asc' ? '▲' : '▼'}</span>;
   };
 
+  const selectedMenuObj = useMemo(
+    () =>
+      railMode === 'menu' && selectedMenuId !== 'ALL'
+        ? menuItems.find((m) => m.id === selectedMenuId) ?? null
+        : null,
+    [railMode, selectedMenuId, menuItems]
+  );
+
   const filteredIngredients = useMemo(() => {
+    const selectedRecipeIds = selectedMenuObj
+      ? new Set(selectedMenuObj.recipe.map((r) => r.ingredientId))
+      : null;
+
     const list = ingredients.filter((i) => {
-      const catOk = catFilter === 'All' || i.category === catFilter;
+      const catOk =
+        railMode === 'menu'
+          ? selectedRecipeIds === null || selectedRecipeIds.has(i.id)
+          : catFilter === 'All' || i.category === catFilter;
       const searchOk = i.name.toLowerCase().includes(ingSearch.toLowerCase());
       return catOk && searchOk;
     });
@@ -279,6 +353,8 @@ export const DemandScreen: React.FC<DemandScreenProps> = ({ onShowToast }) => {
     activeCounterId,
     batches,
     rowDemands,
+    railMode,
+    selectedMenuObj,
   ]);
 
   const selectedDemandCount = useMemo(
@@ -294,6 +370,29 @@ export const DemandScreen: React.FC<DemandScreenProps> = ({ onShowToast }) => {
         return sum + qty * (ing?.costPerUnit ?? 0);
       }, 0),
     [rowDemands, ingredients]
+  );
+
+  const ingredientUsageMap = useMemo(() => {
+    const map = new Map<string, { name: string; isOffline: boolean }[]>();
+    const stockLoc = isManager ? 'main-store' : activeCounterId;
+    for (const m of menuItems) {
+      if (m.status !== 'Live') continue;
+      for (const line of m.recipe) {
+        const avail = getUsableStock(batches, line.ingredientId, stockLoc);
+        const list = map.get(line.ingredientId) ?? [];
+        list.push({ name: m.name, isOffline: avail < line.qty });
+        map.set(line.ingredientId, list);
+      }
+    }
+    return map;
+  }, [menuItems, batches, isManager, activeCounterId]);
+
+  const liveMenuItemsForDemand = useMemo(
+    () =>
+      menuItems.filter(
+        (m) => m.status === 'Live' && m.recipe.length > 0
+      ),
+    [menuItems]
   );
 
   const setRowQty = (ingredientId: string, nextQty: number) => {
@@ -379,8 +478,8 @@ export const DemandScreen: React.FC<DemandScreenProps> = ({ onShowToast }) => {
             <td>${idx + 1}</td>
             <td><strong>${escHtml(l.ingredientName)}</strong></td>
             <td>${escHtml(ing?.category || '-')}</td>
-            <td style="text-align:right">${curStock} ${escHtml(l.unit)}</td>
-            <td style="text-align:right"><strong>${l.demandedQty} ${escHtml(l.unit)}</strong></td>
+            <td style="text-align:right">${toDisplayQty(curStock, l.unit)} ${escHtml(getDisplayUnit(l.unit))}</td>
+            <td style="text-align:right"><strong>${toDisplayQty(l.demandedQty, l.unit)} ${escHtml(getDisplayUnit(l.unit))}</strong></td>
           </tr>
         `;
       })
@@ -743,38 +842,136 @@ export const DemandScreen: React.FC<DemandScreenProps> = ({ onShowToast }) => {
       {/* COUNTER-TO-MAIN-STORE VIEW: TAB 1 — LEFT CATEGORY SIDEBAR + BEAUTIFUL DEMAND TABLE */}
       {((isCounter && counterTab === 'new') || (isManager && managerTab === 'new')) && (
         <div className="demand-cat-layout">
-          <aside className="pos-cat-rail demand-cat-rail" aria-label="Ingredient categories">
-            {categories.map((c) => {
-              const count =
-                c === 'All'
-                  ? ingredients.length
-                  : ingredients.filter((i) => i.category === c).length;
-              const tints: Record<string, string> = {
-                All: '#e0f2fe',
-                Frozen: '#e0e7ff',
-                Sauces: '#ffe4e6',
-                Groceries: '#fef3c7',
-                Veggies: '#dcfce7',
-                Bakery: '#ffedd5',
-                Dairy: '#f3e8ff',
-                Beverages: '#cffafe',
-                Packaging: '#f1f5f9',
-              };
-              return (
+          <aside className="pos-cat-rail demand-cat-rail" aria-label="Ingredient categories or menu items">
+            <div
+              style={{
+                display: 'grid',
+                gridTemplateColumns: '1fr 1fr',
+                gap: 4,
+                padding: 4,
+                borderRadius: 10,
+                background: '#f1f5f9',
+                border: '1px solid #e2e8f0',
+                marginBottom: 4,
+              }}
+            >
+              <button
+                type="button"
+                className={`btn btn-sm ${railMode === 'category' ? 'btn-primary' : 'btn-ghost'}`}
+                style={{ padding: '5px 6px', fontSize: 11.5, justifyContent: 'center' }}
+                onClick={() => setRailMode('category')}
+              >
+                Category
+              </button>
+              <button
+                type="button"
+                className={`btn btn-sm ${railMode === 'menu' ? 'btn-primary' : 'btn-ghost'}`}
+                style={{ padding: '5px 6px', fontSize: 11.5, justifyContent: 'center' }}
+                onClick={() => setRailMode('menu')}
+              >
+                Menu
+              </button>
+            </div>
+
+            <div
+              className="search-box"
+              style={{
+                width: '100%',
+                padding: '6px 10px',
+                borderRadius: 10,
+                background: '#ffffff',
+                border: '1px solid #e2e8f0',
+                marginBottom: 4,
+              }}
+            >
+              <Search size={14} />
+              <input
+                type="text"
+                placeholder={railMode === 'menu' ? 'Search menu...' : 'Search category...'}
+                value={railSearch}
+                onChange={(e) => setRailSearch(e.target.value)}
+                style={{ fontSize: 12.5 }}
+              />
+            </div>
+
+            {railMode === 'category' ? (
+              categories
+                .filter((c) => c === 'All' || c.toLowerCase().includes(railSearch.toLowerCase()))
+                .map((c) => {
+                const count =
+                  c === 'All'
+                    ? ingredients.length
+                    : ingredients.filter((i) => i.category === c).length;
+                const tints: Record<string, string> = {
+                  All: '#e0f2fe',
+                  Frozen: '#e0e7ff',
+                  Sauces: '#ffe4e6',
+                  Groceries: '#fef3c7',
+                  Veggies: '#dcfce7',
+                  Bakery: '#ffedd5',
+                  Dairy: '#f3e8ff',
+                  Beverages: '#cffafe',
+                  Packaging: '#f1f5f9',
+                };
+                return (
+                  <button
+                    key={c}
+                    type="button"
+                    className={`cat-rail-card ${catFilter === c ? 'active' : ''}`}
+                    style={{ '--cat-tint': tints[c] || '#f8fafc' } as React.CSSProperties}
+                    onClick={() => setCatFilter(c)}
+                  >
+                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', width: '100%', gap: 6 }}>
+                      <span className="cat-rail-label">{c}</span>
+                      <span className="muted" style={{ fontSize: 11 }}>{count}</span>
+                    </div>
+                  </button>
+                );
+              })
+            ) : (
+              <>
                 <button
-                  key={c}
                   type="button"
-                  className={`cat-rail-card ${catFilter === c ? 'active' : ''}`}
-                  style={{ '--cat-tint': tints[c] || '#f8fafc' } as React.CSSProperties}
-                  onClick={() => setCatFilter(c)}
+                  className={`cat-rail-card ${selectedMenuId === 'ALL' ? 'active' : ''}`}
+                  style={{ '--cat-tint': '#e0f2fe' } as React.CSSProperties}
+                  onClick={() => setSelectedMenuId('ALL')}
                 >
                   <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', width: '100%', gap: 6 }}>
-                    <span className="cat-rail-label">{c}</span>
-                    <span className="muted" style={{ fontSize: 11 }}>{count}</span>
+                    <span className="cat-rail-label">All Menus</span>
+                    <span className="muted" style={{ fontSize: 11 }}>{ingredients.length}</span>
                   </div>
                 </button>
-              );
-            })}
+                {liveMenuItemsForDemand
+                  .filter((m) => m.name.toLowerCase().includes(railSearch.toLowerCase()))
+                  .map((m) => {
+                  const menuTints: Record<string, string> = {
+                    Burgers: '#ede9fe',
+                    'Fries & Sides': '#dcfce7',
+                    Wraps: '#e0e7ff',
+                    Paninis: '#fce7f3',
+                    Sandwiches: '#f3e8ff',
+                    Momos: '#ffedd5',
+                    Biryani: '#fef9c3',
+                    Beverages: '#cffafe',
+                    Combos: '#f1f5f9',
+                  };
+                  return (
+                    <button
+                      key={m.id}
+                      type="button"
+                      className={`cat-rail-card ${selectedMenuId === m.id ? 'active' : ''}`}
+                      style={{ '--cat-tint': menuTints[m.category] || '#f8fafc' } as React.CSSProperties}
+                      onClick={() => setSelectedMenuId(m.id)}
+                    >
+                      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', width: '100%', gap: 6 }}>
+                        <span className="cat-rail-label" style={{ textAlign: 'left' }}>{m.name}</span>
+                        <span className="muted" style={{ fontSize: 11 }}>{m.recipe.length}</span>
+                      </div>
+                    </button>
+                  );
+                })}
+              </>
+            )}
           </aside>
 
           <div className="demand-table-main">
@@ -814,8 +1011,8 @@ export const DemandScreen: React.FC<DemandScreenProps> = ({ onShowToast }) => {
               </div>
             )}
 
-            <div className="stock-toolbar" style={{ marginBottom: 10 }}>
-              <div className="search-box" style={{ maxWidth: 360, flex: 1 }}>
+            <div className="stock-toolbar" style={{ marginBottom: 10, flexWrap: 'wrap', gap: 8 }}>
+              <div className="search-box" style={{ maxWidth: 340, flex: 1 }}>
                 <Search size={15} />
                 <input
                   type="text"
@@ -824,6 +1021,11 @@ export const DemandScreen: React.FC<DemandScreenProps> = ({ onShowToast }) => {
                   onChange={(e) => setIngSearch(e.target.value)}
                 />
               </div>
+              {selectedMenuObj && (
+                <span className="pill pill-indigo" style={{ fontSize: 12 }}>
+                  Menu: <strong>{selectedMenuObj.name}</strong> ({selectedMenuObj.recipe.length} ingredients)
+                </span>
+              )}
               <span className="muted" style={{ fontSize: 12.5 }}>
                 Showing <strong>{filteredIngredients.length}</strong> items •{' '}
                 <strong className="text-green">{selectedDemandCount}</strong> selected for demand
@@ -902,40 +1104,54 @@ export const DemandScreen: React.FC<DemandScreenProps> = ({ onShowToast }) => {
                         <td className="muted">{formatDoubleDigit(idx + 1)}</td>
                         <td>
                           <strong>{ing.name}</strong>
+                          {(() => {
+                            const usages = ingredientUsageMap.get(ing.id) ?? [];
+                            if (usages.length === 0) return null;
+                            const offlineNames = usages.filter((u) => u.isOffline).map((u) => u.name);
+                            const allNames = usages.map((u) => u.name);
+                            return (
+                              <div style={{ fontSize: 11, marginTop: 2, lineHeight: 1.35 }}>
+                                <span className="muted">
+                                  Used in: {allNames.slice(0, 3).join(', ')}
+                                  {allNames.length > 3 ? ` +${allNames.length - 3} more` : ''}
+                                </span>
+                                {offlineNames.length > 0 && (
+                                  <div style={{ color: '#dc2626', fontWeight: 600 }}>
+                                    Offline: {offlineNames.slice(0, 3).join(', ')}
+                                    {offlineNames.length > 3 ? ` +${offlineNames.length - 3} more` : ''}
+                                  </div>
+                                )}
+                              </div>
+                            );
+                          })()}
                         </td>
                         <td>
                           <span className="pill pill-slate">{ing.category}</span>
                         </td>
-                        <td className="muted">{ing.unit}</td>
+                        <td className="muted">{getDisplayUnit(ing.unit)}</td>
                         {!(isManager && managerTab === 'new') && (
                           <td style={{ textAlign: 'right' }} className="muted">
-                            {formatCurrency(ing.costPerUnit)}
+                            {formatCurrency(toDisplayRate(ing.costPerUnit, ing.unit))}
                           </td>
                         )}
                         <td style={{ textAlign: 'center' }}>
                           <span className={`pill ${isLow ? 'pill-red' : 'pill-green'}`}>
-                            {formatDoubleDigit(stock)} {ing.unit}
+                            {formatDoubleDigit(toDisplayQty(stock, ing.unit))} {getDisplayUnit(ing.unit)}
                           </span>
                         </td>
                         <td style={{ textAlign: 'center' }} className="muted">
-                          {formatDoubleDigit(ing.reorderLevel)} {ing.unit}
+                          {formatDoubleDigit(toDisplayQty(ing.reorderLevel, ing.unit))} {getDisplayUnit(ing.unit)}
                         </td>
                         <td style={{ textAlign: 'center' }}>
-                          <input
-                            type="text"
-                            inputMode="decimal"
-                            className="input input-sm"
+                          <DecimalQtyInput
+                            baseQty={demandQty}
+                            unit={ing.unit}
                             style={{
                               width: 80,
                               textAlign: 'center',
                               fontWeight: 700,
                             }}
-                            value={demandQty || ''}
-                            placeholder="0"
-                            onChange={(e) => {
-                              const raw = e.target.value.replace(/[^0-9.]/g, '');
-                              setRowQty(ing.id, parseFloat(raw) || 0);
-                            }}
+                            onChangeBaseQty={(q) => setRowQty(ing.id, q)}
                           />
                         </td>
                         {!(isManager && managerTab === 'new') && (
@@ -998,7 +1214,7 @@ export const DemandScreen: React.FC<DemandScreenProps> = ({ onShowToast }) => {
                           <span>
                             {ing?.name || id}{' '}
                             <span className="muted">
-                              ({qty} {ing?.unit})
+                              ({toDisplayQty(qty, ing?.unit || 'pcs')} {getDisplayUnit(ing?.unit || 'pcs')})
                             </span>
                           </span>
                           <strong>{formatCurrency(amt)}</strong>
@@ -1135,48 +1351,48 @@ export const DemandScreen: React.FC<DemandScreenProps> = ({ onShowToast }) => {
                               <td>
                                 <span className="pill pill-slate">{ing?.category ?? '—'}</span>
                               </td>
-                              <td className="muted">{ing?.unit ?? l.unit}</td>
+                              <td className="muted">{getDisplayUnit(ing?.unit ?? l.unit)}</td>
                               <td style={{ textAlign: 'right' }} className="muted">
-                                {formatCurrency(ing?.costPerUnit ?? 0)}
+                                {formatCurrency(toDisplayRate(ing?.costPerUnit ?? 0, ing?.unit ?? l.unit))}
                               </td>
                               <td style={{ textAlign: 'center' }}>
                                 {locations.some((loc) => loc.id === srcId)
-                                  ? `${srcStock} ${ing?.unit ?? ''}`
+                                  ? `${toDisplayQty(srcStock, ing?.unit ?? l.unit)} ${getDisplayUnit(ing?.unit ?? l.unit)}`
                                   : 'Vendor'}
                               </td>
-                              <td style={{ textAlign: 'center' }}>{formatDoubleDigit(l.demandedQty)}</td>
+                              <td style={{ textAlign: 'center' }}>
+                                {formatDoubleDigit(toDisplayQty(l.demandedQty, ing?.unit ?? l.unit))}
+                              </td>
                               <td style={{ textAlign: 'center' }}>
                                 {canEdit ? (
-                                  <input
-                                    type="text"
-                                    inputMode="decimal"
-                                    className="input input-sm"
+                                  <DecimalQtyInput
+                                    baseQty={qty}
+                                    unit={ing?.unit ?? l.unit}
+                                    placeholder="00"
                                     style={{
                                       width: 78,
                                       textAlign: 'center',
                                       fontWeight: 700,
                                     }}
-                                    value={qty || ''}
-                                    placeholder="00"
-                                    onChange={(e) => {
-                                      const raw = e.target.value.replace(/[^0-9.]/g, '');
-                                      setInlineQty(d.id, l.ingredientId, parseFloat(raw) || 0);
-                                    }}
+                                    onChangeBaseQty={(q) => setInlineQty(d.id, l.ingredientId, q)}
                                   />
                                 ) : (
-                                  <strong>{formatDoubleDigit(qty)}</strong>
+                                  <strong>{formatDoubleDigit(toDisplayQty(qty, ing?.unit ?? l.unit))}</strong>
                                 )}
                               </td>
                               <td style={{ textAlign: 'center' }}>
                                 {l.receivedQty === undefined ? (
                                   <span className="muted">—</span>
                                 ) : (() => {
+                                  const unit = ing?.unit ?? l.unit;
                                   const expectedQty = l.dispatchedQty ?? l.approvedQty ?? l.demandedQty;
-                                  const diff = Number((l.receivedQty - expectedQty).toFixed(2));
+                                  const dispRec = toDisplayQty(l.receivedQty, unit);
+                                  const dispExp = toDisplayQty(expectedQty, unit);
+                                  const diff = Number((dispRec - dispExp).toFixed(3));
                                   const isMatch = diff === 0;
                                   return (
                                     <span className={`pill ${isMatch ? 'pill-green' : 'pill-red'}`}>
-                                      {formatDoubleDigit(l.receivedQty)}
+                                      {formatDoubleDigit(dispRec)}
                                       {!isMatch ? ` (${diff > 0 ? `+${diff}` : diff})` : ''}
                                     </span>
                                   );
@@ -1561,68 +1777,56 @@ export const DemandScreen: React.FC<DemandScreenProps> = ({ onShowToast }) => {
                                 <td>
                                   <span className="pill pill-slate">{ing?.category ?? '—'}</span>
                                 </td>
-                                <td className="muted">{ing?.unit ?? l.unit}</td>
+                                <td className="muted">{getDisplayUnit(ing?.unit ?? l.unit)}</td>
                                 <td style={{ textAlign: 'right' }} className="muted">
                                   {isInlineVendorReceiving
-                                    ? `₹${oldRate.toFixed(2)}`
-                                    : formatCurrency(oldRate)}
+                                    ? `₹${toDisplayRate(oldRate, ing?.unit ?? l.unit).toFixed(2)}`
+                                    : formatCurrency(toDisplayRate(oldRate, ing?.unit ?? l.unit))}
                                 </td>
-                                <td style={{ textAlign: 'center' }}>{formatDoubleDigit(l.demandedQty)}</td>
+                                <td style={{ textAlign: 'center' }}>
+                                  {formatDoubleDigit(toDisplayQty(l.demandedQty, ing?.unit ?? l.unit))}
+                                </td>
                                 {!isInlineVendorReceiving && (
                                   <td style={{ textAlign: 'center' }}>
                                     {l.dispatchedQty !== undefined
-                                      ? formatDoubleDigit(l.dispatchedQty)
+                                      ? formatDoubleDigit(toDisplayQty(l.dispatchedQty, ing?.unit ?? l.unit))
                                       : '—'}
                                   </td>
                                 )}
                                 <td style={{ textAlign: 'center' }}>
                                   {isInlineVendorReceiving ? (
-                                    <input
-                                      type="number"
-                                      min={0}
-                                      step="any"
-                                      className="input input-sm"
+                                    <DecimalQtyInput
+                                      baseQty={vRecQty}
+                                      unit={ing?.unit ?? l.unit}
                                       style={{
                                         width: 86,
                                         textAlign: 'center',
                                         fontWeight: 700,
                                       }}
-                                      value={vRecQty}
-                                      onChange={(e) =>
+                                      onChangeBaseQty={(q) =>
                                         setVendorRecQtys((prev) => ({
                                           ...prev,
-                                          [l.ingredientId]: Math.max(
-                                            0,
-                                            parseFloat(e.target.value) || 0
-                                          ),
+                                          [l.ingredientId]: q,
                                         }))
                                       }
                                     />
                                   ) : canReceive ? (
-                                    <input
-                                      type="text"
-                                      inputMode="decimal"
-                                      className="input input-sm"
+                                    <DecimalQtyInput
+                                      baseQty={recQty}
+                                      unit={ing?.unit ?? l.unit}
                                       style={{
                                         width: 80,
                                         textAlign: 'center',
                                         fontWeight: 700,
                                       }}
-                                      value={recQty || ''}
-                                      placeholder="0"
-                                      onChange={(e) => {
-                                        const raw = e.target.value.replace(/[^0-9.]/g, '');
-                                        setInlineReceiveQty(
-                                          d.id,
-                                          l.ingredientId,
-                                          parseFloat(raw) || 0
-                                        );
-                                      }}
+                                      onChangeBaseQty={(q) =>
+                                        setInlineReceiveQty(d.id, l.ingredientId, q)
+                                      }
                                     />
                                   ) : (
                                     <strong>
                                       {l.receivedQty !== undefined
-                                        ? formatDoubleDigit(l.receivedQty)
+                                        ? formatDoubleDigit(toDisplayQty(l.receivedQty, ing?.unit ?? l.unit))
                                         : '—'}
                                     </strong>
                                   )}
@@ -1640,30 +1844,36 @@ export const DemandScreen: React.FC<DemandScreenProps> = ({ onShowToast }) => {
                                           fontWeight: 700,
                                         }}
                                         value={
-                                          vendorRecRateText[l.ingredientId] ?? vNewRate.toFixed(2)
+                                          vendorRecRateText[l.ingredientId] ??
+                                          toDisplayRate(vNewRate, ing?.unit ?? l.unit).toFixed(2)
                                         }
                                         onChange={(e) => {
                                           const raw = e.target.value.replace(/[^0-9.]/g, '');
+                                          const unit = ing?.unit ?? l.unit;
                                           setVendorRecRateText((prev) => ({
                                             ...prev,
                                             [l.ingredientId]: raw,
                                           }));
                                           setVendorRecRates((prev) => ({
                                             ...prev,
-                                            [l.ingredientId]: Math.max(0, parseFloat(raw) || 0),
+                                            [l.ingredientId]: toBaseRate(
+                                              Math.max(0, parseFloat(raw) || 0),
+                                              unit
+                                            ),
                                           }));
                                         }}
                                         onBlur={(e) => {
-                                          const num = Number(
+                                          const unit = ing?.unit ?? l.unit;
+                                          const dispNum = Number(
                                             Math.max(0, parseFloat(e.target.value) || 0).toFixed(2)
                                           );
                                           setVendorRecRates((prev) => ({
                                             ...prev,
-                                            [l.ingredientId]: num,
+                                            [l.ingredientId]: toBaseRate(dispNum, unit),
                                           }));
                                           setVendorRecRateText((prev) => ({
                                             ...prev,
-                                            [l.ingredientId]: num.toFixed(2),
+                                            [l.ingredientId]: dispNum.toFixed(2),
                                           }));
                                         }}
                                       />
@@ -1672,7 +1882,7 @@ export const DemandScreen: React.FC<DemandScreenProps> = ({ onShowToast }) => {
                                       <strong
                                         className={vAvgRate !== oldRate ? 'text-blue' : 'text-green'}
                                       >
-                                        ₹{vAvgRate.toFixed(2)}
+                                        ₹{toDisplayRate(vAvgRate, ing?.unit ?? l.unit).toFixed(2)}
                                       </strong>
                                     </td>
                                   </>
@@ -2025,35 +2235,31 @@ export const DemandScreen: React.FC<DemandScreenProps> = ({ onShowToast }) => {
                         <td>
                           <span className="pill pill-slate">{ing?.category ?? '—'}</span>
                         </td>
-                        <td className="muted">{ing?.unit ?? '—'}</td>
+                        <td className="muted">{getDisplayUnit(ing?.unit ?? l.unit)}</td>
                         <td align="right" className="muted">
-                          {formatCurrency(ing?.costPerUnit ?? 0)}
+                          {formatCurrency(toDisplayRate(ing?.costPerUnit ?? 0, ing?.unit ?? l.unit))}
                         </td>
                         <td align="right">
                           {locations.some((loc) => loc.id === reviewSourceId)
-                            ? `${sourceStock} ${ing?.unit ?? ''}`
+                            ? `${toDisplayQty(sourceStock, ing?.unit ?? l.unit)} ${getDisplayUnit(ing?.unit ?? l.unit)}`
                             : 'Vendor'}
                         </td>
-                        <td align="right">{l.demandedQty}</td>
+                        <td align="right">{toDisplayQty(l.demandedQty, ing?.unit ?? l.unit)}</td>
                         <td align="center">
-                          <input
-                            type="text"
-                            inputMode="decimal"
-                            className="input input-sm"
+                          <DecimalQtyInput
+                            baseQty={qty}
+                            unit={ing?.unit ?? l.unit}
                             style={{
                               width: 78,
                               textAlign: 'center',
                               fontWeight: 700,
                             }}
-                            value={qty || ''}
-                            placeholder="0"
-                            onChange={(e) => {
-                              const raw = e.target.value.replace(/[^0-9.]/g, '');
+                            onChangeBaseQty={(q) =>
                               setReviewQtys((p) => ({
                                 ...p,
-                                [l.ingredientId]: Math.max(0, parseFloat(raw) || 0),
-                              }));
-                            }}
+                                [l.ingredientId]: q,
+                              }))
+                            }
                           />
                         </td>
                         <td style={{ textAlign: 'right' }}>
@@ -2207,22 +2413,18 @@ export const DemandScreen: React.FC<DemandScreenProps> = ({ onShowToast }) => {
                     <tr key={l.ingredientId}>
                       <td>
                         <strong>{ing?.name ?? l.ingredientId}</strong>{' '}
-                        <span className="muted">({ing?.unit})</span>
+                        <span className="muted">({getDisplayUnit(ing?.unit ?? l.unit)})</span>
                       </td>
-                      <td align="right">{l.dispatchedQty ?? 0}</td>
+                      <td align="right">{toDisplayQty(l.dispatchedQty ?? 0, ing?.unit ?? l.unit)}</td>
                       <td align="right">
-                        <input
-                          type="number"
-                          min={0}
+                        <DecimalQtyInput
+                          baseQty={val}
+                          unit={ing?.unit ?? l.unit}
                           className="input input-sm phys-input"
-                          value={val}
-                          onChange={(e) =>
+                          onChangeBaseQty={(q) =>
                             setReceiveQtys((p) => ({
                               ...p,
-                              [l.ingredientId]: Math.max(
-                                0,
-                                parseFloat(e.target.value) || 0
-                              ),
+                              [l.ingredientId]: q,
                             }))
                           }
                         />
@@ -2308,38 +2510,136 @@ export const DemandScreen: React.FC<DemandScreenProps> = ({ onShowToast }) => {
       {/* INLINE COUNTER-TO-COUNTER INTER-TRANSFER VIEW (NO MODAL!) */}
       {((isCounter && counterTab === 'transfer') || (!isCounter && managerTab === 'transfer')) && (
         <div className="demand-cat-layout">
-          <aside className="pos-cat-rail demand-cat-rail" aria-label="Ingredient categories">
-            {categories.map((c) => {
-              const count =
-                c === 'All'
-                  ? ingredients.length
-                  : ingredients.filter((i) => i.category === c).length;
-              const tints: Record<string, string> = {
-                All: '#e0f2fe',
-                Frozen: '#e0e7ff',
-                Sauces: '#ffe4e6',
-                Groceries: '#fef3c7',
-                Veggies: '#dcfce7',
-                Bakery: '#ffedd5',
-                Dairy: '#f3e8ff',
-                Beverages: '#cffafe',
-                Packaging: '#f1f5f9',
-              };
-              return (
+          <aside className="pos-cat-rail demand-cat-rail" aria-label="Ingredient categories or menu items">
+            <div
+              style={{
+                display: 'grid',
+                gridTemplateColumns: '1fr 1fr',
+                gap: 4,
+                padding: 4,
+                borderRadius: 10,
+                background: '#f1f5f9',
+                border: '1px solid #e2e8f0',
+                marginBottom: 4,
+              }}
+            >
+              <button
+                type="button"
+                className={`btn btn-sm ${railMode === 'category' ? 'btn-primary' : 'btn-ghost'}`}
+                style={{ padding: '5px 6px', fontSize: 11.5, justifyContent: 'center' }}
+                onClick={() => setRailMode('category')}
+              >
+                Category
+              </button>
+              <button
+                type="button"
+                className={`btn btn-sm ${railMode === 'menu' ? 'btn-primary' : 'btn-ghost'}`}
+                style={{ padding: '5px 6px', fontSize: 11.5, justifyContent: 'center' }}
+                onClick={() => setRailMode('menu')}
+              >
+                Menu
+              </button>
+            </div>
+
+            <div
+              className="search-box"
+              style={{
+                width: '100%',
+                padding: '6px 10px',
+                borderRadius: 10,
+                background: '#ffffff',
+                border: '1px solid #e2e8f0',
+                marginBottom: 4,
+              }}
+            >
+              <Search size={14} />
+              <input
+                type="text"
+                placeholder={railMode === 'menu' ? 'Search menu...' : 'Search category...'}
+                value={railSearch}
+                onChange={(e) => setRailSearch(e.target.value)}
+                style={{ fontSize: 12.5 }}
+              />
+            </div>
+
+            {railMode === 'category' ? (
+              categories
+                .filter((c) => c === 'All' || c.toLowerCase().includes(railSearch.toLowerCase()))
+                .map((c) => {
+                const count =
+                  c === 'All'
+                    ? ingredients.length
+                    : ingredients.filter((i) => i.category === c).length;
+                const tints: Record<string, string> = {
+                  All: '#e0f2fe',
+                  Frozen: '#e0e7ff',
+                  Sauces: '#ffe4e6',
+                  Groceries: '#fef3c7',
+                  Veggies: '#dcfce7',
+                  Bakery: '#ffedd5',
+                  Dairy: '#f3e8ff',
+                  Beverages: '#cffafe',
+                  Packaging: '#f1f5f9',
+                };
+                return (
+                  <button
+                    key={c}
+                    type="button"
+                    className={`cat-rail-card ${catFilter === c ? 'active' : ''}`}
+                    style={{ '--cat-tint': tints[c] || '#f8fafc' } as React.CSSProperties}
+                    onClick={() => setCatFilter(c)}
+                  >
+                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', width: '100%', gap: 6 }}>
+                      <span className="cat-rail-label">{c}</span>
+                      <span className="muted" style={{ fontSize: 11 }}>{count}</span>
+                    </div>
+                  </button>
+                );
+              })
+            ) : (
+              <>
                 <button
-                  key={c}
                   type="button"
-                  className={`cat-rail-card ${catFilter === c ? 'active' : ''}`}
-                  style={{ '--cat-tint': tints[c] || '#f8fafc' } as React.CSSProperties}
-                  onClick={() => setCatFilter(c)}
+                  className={`cat-rail-card ${selectedMenuId === 'ALL' ? 'active' : ''}`}
+                  style={{ '--cat-tint': '#e0f2fe' } as React.CSSProperties}
+                  onClick={() => setSelectedMenuId('ALL')}
                 >
                   <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', width: '100%', gap: 6 }}>
-                    <span className="cat-rail-label">{c}</span>
-                    <span className="muted" style={{ fontSize: 11 }}>{count}</span>
+                    <span className="cat-rail-label">All Menus</span>
+                    <span className="muted" style={{ fontSize: 11 }}>{ingredients.length}</span>
                   </div>
                 </button>
-              );
-            })}
+                {liveMenuItemsForDemand
+                  .filter((m) => m.name.toLowerCase().includes(railSearch.toLowerCase()))
+                  .map((m) => {
+                  const menuTints: Record<string, string> = {
+                    Burgers: '#ede9fe',
+                    'Fries & Sides': '#dcfce7',
+                    Wraps: '#e0e7ff',
+                    Paninis: '#fce7f3',
+                    Sandwiches: '#f3e8ff',
+                    Momos: '#ffedd5',
+                    Biryani: '#fef9c3',
+                    Beverages: '#cffafe',
+                    Combos: '#f1f5f9',
+                  };
+                  return (
+                    <button
+                      key={m.id}
+                      type="button"
+                      className={`cat-rail-card ${selectedMenuId === m.id ? 'active' : ''}`}
+                      style={{ '--cat-tint': menuTints[m.category] || '#f8fafc' } as React.CSSProperties}
+                      onClick={() => setSelectedMenuId(m.id)}
+                    >
+                      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', width: '100%', gap: 6 }}>
+                        <span className="cat-rail-label" style={{ textAlign: 'left' }}>{m.name}</span>
+                        <span className="muted" style={{ fontSize: 11 }}>{m.recipe.length}</span>
+                      </div>
+                    </button>
+                  );
+                })}
+              </>
+            )}
           </aside>
 
           <div className="demand-table-main">
@@ -2458,46 +2758,42 @@ export const DemandScreen: React.FC<DemandScreenProps> = ({ onShowToast }) => {
                             <td>
                               <span className="pill pill-slate">{ing?.category ?? '—'}</span>
                             </td>
-                            <td className="muted">{ing?.unit ?? l.unit}</td>
+                            <td className="muted">{getDisplayUnit(ing?.unit ?? l.unit)}</td>
                             <td style={{ textAlign: 'right' }} className="muted">
-                              {formatCurrency(ing?.costPerUnit ?? 0)}
+                              {formatCurrency(toDisplayRate(ing?.costPerUnit ?? 0, ing?.unit ?? l.unit))}
                             </td>
                             <td style={{ textAlign: 'center' }}>
                               <span className="pill pill-slate">
-                                {fromStock} {ing?.unit ?? l.unit}
+                                {toDisplayQty(fromStock, ing?.unit ?? l.unit)} {getDisplayUnit(ing?.unit ?? l.unit)}
                               </span>
                             </td>
                             <td style={{ textAlign: 'center' }}>
                               <span className="pill pill-slate">
-                                {toStock} {ing?.unit ?? l.unit}
+                                {toDisplayQty(toStock, ing?.unit ?? l.unit)} {getDisplayUnit(ing?.unit ?? l.unit)}
                               </span>
                             </td>
                             <td style={{ textAlign: 'center' }}>
-                              <strong>{l.qty}</strong>
+                              <strong>{toDisplayQty(l.qty, ing?.unit ?? l.unit)}</strong>
                             </td>
                             {canReceive && (
                               <td style={{ textAlign: 'center' }}>
-                                <input
-                                  type="text"
-                                  inputMode="decimal"
-                                  className="input input-sm"
+                                <DecimalQtyInput
+                                  baseQty={recVal}
+                                  unit={ing?.unit ?? l.unit}
                                   style={{
                                     width: 80,
                                     textAlign: 'center',
                                     fontWeight: 700,
                                   }}
-                                  value={recVal || ''}
-                                  placeholder="0"
-                                  onChange={(e) => {
-                                    const raw = e.target.value.replace(/[^0-9.]/g, '');
+                                  onChangeBaseQty={(q) =>
                                     setTrfReceiveQtyMap((p) => ({
                                       ...p,
                                       [t.id]: {
                                         ...(p[t.id] || {}),
-                                        [l.ingredientId]: Math.max(0, parseFloat(raw) || 0),
+                                        [l.ingredientId]: q,
                                       },
-                                    }));
-                                  }}
+                                    }))
+                                  }
                                 />
                               </td>
                             )}
@@ -2539,40 +2835,54 @@ export const DemandScreen: React.FC<DemandScreenProps> = ({ onShowToast }) => {
                         <td className="muted">{idx + 1}</td>
                         <td>
                           <strong>{ing.name}</strong>
+                          {(() => {
+                            const usages = ingredientUsageMap.get(ing.id) ?? [];
+                            if (usages.length === 0) return null;
+                            const offlineNames = usages.filter((u) => u.isOffline).map((u) => u.name);
+                            const allNames = usages.map((u) => u.name);
+                            return (
+                              <div style={{ fontSize: 11, marginTop: 2, lineHeight: 1.35 }}>
+                                <span className="muted">
+                                  Used in: {allNames.slice(0, 3).join(', ')}
+                                  {allNames.length > 3 ? ` +${allNames.length - 3} more` : ''}
+                                </span>
+                                {offlineNames.length > 0 && (
+                                  <div style={{ color: '#dc2626', fontWeight: 600 }}>
+                                    Offline: {offlineNames.slice(0, 3).join(', ')}
+                                    {offlineNames.length > 3 ? ` +${offlineNames.length - 3} more` : ''}
+                                  </div>
+                                )}
+                              </div>
+                            );
+                          })()}
                         </td>
                         <td>
                           <span className="pill pill-slate">{ing.category}</span>
                         </td>
-                        <td className="muted">{ing.unit}</td>
+                        <td className="muted">{getDisplayUnit(ing.unit)}</td>
                         <td style={{ textAlign: 'right' }} className="muted">
-                          {formatCurrency(ing.costPerUnit)}
+                          {formatCurrency(toDisplayRate(ing.costPerUnit, ing.unit))}
                         </td>
                         <td style={{ textAlign: 'center' }}>
                           <span className="pill pill-slate">
-                            {fromStock} {ing.unit}
+                            {toDisplayQty(fromStock, ing.unit)} {getDisplayUnit(ing.unit)}
                           </span>
                         </td>
                         <td style={{ textAlign: 'center' }}>
                           <span className="pill pill-slate">
-                            {toStock} {ing.unit}
+                            {toDisplayQty(toStock, ing.unit)} {getDisplayUnit(ing.unit)}
                           </span>
                         </td>
                         <td style={{ textAlign: 'center' }}>
-                          <input
-                            type="text"
-                            inputMode="decimal"
-                            className="input input-sm"
+                          <DecimalQtyInput
+                            baseQty={qty}
+                            unit={ing.unit}
                             style={{
                               width: 80,
                               textAlign: 'center',
                               fontWeight: 700,
                             }}
-                            value={qty || ''}
-                            placeholder="0"
-                            onChange={(e) => {
-                              const raw = e.target.value.replace(/[^0-9.]/g, '');
-                              setTransferQty(ing.id, parseFloat(raw) || 0);
-                            }}
+                            onChangeBaseQty={(q) => setTransferQty(ing.id, q)}
                           />
                         </td>
                         <td style={{ textAlign: 'right' }}>
@@ -2625,7 +2935,7 @@ export const DemandScreen: React.FC<DemandScreenProps> = ({ onShowToast }) => {
                         <div key={id} className="split-stat" style={{ fontSize: 12 }}>
                           <span>{ing?.name || id}</span>
                           <strong>
-                            {qty} {ing?.unit}
+                            {toDisplayQty(qty, ing?.unit || 'pcs')} {getDisplayUnit(ing?.unit || 'pcs')}
                           </strong>
                         </div>
                       );
@@ -2904,15 +3214,17 @@ export const DemandScreen: React.FC<DemandScreenProps> = ({ onShowToast }) => {
                   const created = addIngredient({
                     name: newIngName.trim(),
                     unit: newIngUnit,
-                    reorderLevel: 10,
+                    reorderLevel: toBaseQty(newIngUnit === 'pcs' ? 10 : 5, newIngUnit),
                     costPerUnit: 0,
                     category: newIngCat,
                   });
-                  const qty = Math.max(1, parseFloat(newIngQty) || 1);
-                  setRowQty(created.id, qty);
+                  const rawQty = Math.max(0.001, parseFloat(newIngQty) || 1);
+                  setRowQty(created.id, toBaseQty(rawQty, newIngUnit));
                   setNewIngName('');
                   setShowNewIngModal(false);
-                  onShowToast(`Added ${created.name} with Demand Qty ${qty}`);
+                  onShowToast(
+                    `Added ${created.name} with Demand Qty ${rawQty} ${getDisplayUnit(newIngUnit)}`
+                  );
                 }}
               >
                 Add Item

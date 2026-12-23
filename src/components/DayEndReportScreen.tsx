@@ -1,5 +1,5 @@
 import React, { useMemo, useRef, useState } from 'react';
-import { Calendar, Check, ClipboardList, Package, Pencil, Plus, Printer, Trash2, X } from 'lucide-react';
+import { Calendar, Check, ClipboardList, Eye, ImagePlus, Package, Pencil, Plus, Printer, Trash2, X } from 'lucide-react';
 import { usePos } from '../store/PosContext';
 import type { PropertyConditionStatus } from '../types';
 import {
@@ -16,6 +16,35 @@ interface DayEndReportScreenProps {
 }
 
 type ConsumptionPeriod = 'day' | 'week' | 'month' | 'year';
+
+function compressPropertyPhoto(file: File): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => {
+      const img = new Image();
+      img.onload = () => {
+        const maxDim = 900;
+        const scale = Math.min(1, maxDim / Math.max(img.width, img.height));
+        const w = Math.max(1, Math.round(img.width * scale));
+        const h = Math.max(1, Math.round(img.height * scale));
+        const canvas = document.createElement('canvas');
+        canvas.width = w;
+        canvas.height = h;
+        const ctx = canvas.getContext('2d');
+        if (!ctx) {
+          resolve(String(reader.result || ''));
+          return;
+        }
+        ctx.drawImage(img, 0, 0, w, h);
+        resolve(canvas.toDataURL('image/webp', 0.82));
+      };
+      img.onerror = () => reject(new Error('Invalid image'));
+      img.src = String(reader.result || '');
+    };
+    reader.onerror = () => reject(new Error('Read failed'));
+    reader.readAsDataURL(file);
+  });
+}
 
 export const DayEndReportScreen: React.FC<DayEndReportScreenProps> = ({ onShowToast }) => {
   const {
@@ -41,10 +70,12 @@ export const DayEndReportScreen: React.FC<DayEndReportScreenProps> = ({ onShowTo
   const [period, setPeriod] = useState<ConsumptionPeriod>('day');
   const [showAuditLog, setShowAuditLog] = useState(false);
   const [showProperty, setShowProperty] = useState(false);
+  const [propLocationFilter, setPropLocationFilter] = useState<string>('All');
   const [propName, setPropName] = useState('');
   const [propQty, setPropQty] = useState('1');
   const [propLocId, setPropLocId] = useState(() => activeCounterId || 'counter-a');
   const [propRemarks, setPropRemarks] = useState('');
+  const [propPhoto, setPropPhoto] = useState('');
   const [editingPropId, setEditingPropId] = useState<string | null>(null);
   const [editPropName, setEditPropName] = useState('');
   const [editPropQty, setEditPropQty] = useState('1');
@@ -54,6 +85,8 @@ export const DayEndReportScreen: React.FC<DayEndReportScreenProps> = ({ onShowTo
     useState<PropertyConditionStatus>('Serviceable');
   const [editPropRemarks, setEditPropRemarks] = useState('');
   const [editPropResponse, setEditPropResponse] = useState('');
+  const [editPropPhoto, setEditPropPhoto] = useState('');
+  const [viewPropPhoto, setViewPropPhoto] = useState<{ name: string; photo: string } | null>(null);
   const todayIsoDate = toLocalDateKey(new Date());
   const auditSectionRef = useRef<HTMLDivElement>(null);
   const [reportDate, setReportDate] = useState(() =>
@@ -62,6 +95,9 @@ export const DayEndReportScreen: React.FC<DayEndReportScreenProps> = ({ onShowTo
 
   // Counter users can ONLY see their own counter's inventory
   const effectiveLocationFilter = isManager ? selectedStoreId : activeCounterId;
+  const isMainStoreSelected =
+    effectiveLocationFilter === 'main-store' ||
+    locations.find((l) => l.id === effectiveLocationFilter)?.type === 'MainStore';
 
   const visibleLocations = useMemo(
     () =>
@@ -334,6 +370,33 @@ export const DayEndReportScreen: React.FC<DayEndReportScreenProps> = ({ onShowTo
           </div>
 
           {isManager && (
+            <div className="category-pills no-print" style={{ marginBottom: 4 }}>
+              <button
+                type="button"
+                className={`cat-pill ${propLocationFilter === 'All' ? 'active' : ''}`}
+                onClick={() => setPropLocationFilter('All')}
+              >
+                All Counters ({counterProperties.length})
+              </button>
+              {locations
+                .filter((l) => l.type === 'Counter')
+                .map((loc) => {
+                  const cnt = counterProperties.filter((p) => p.locationId === loc.id).length;
+                  return (
+                    <button
+                      key={loc.id}
+                      type="button"
+                      className={`cat-pill ${propLocationFilter === loc.id ? 'active' : ''}`}
+                      onClick={() => setPropLocationFilter(loc.id)}
+                    >
+                      {loc.name.split(' (')[0]} ({cnt})
+                    </button>
+                  );
+                })}
+            </div>
+          )}
+
+          {isManager && (
             <form
               className="no-print"
               onSubmit={(e) => {
@@ -344,16 +407,18 @@ export const DayEndReportScreen: React.FC<DayEndReportScreenProps> = ({ onShowTo
                   qty: Number(propQty) || 1,
                   locationId: propLocId || activeCounterId || 'counter-a',
                   remarks: propRemarks,
+                  photo: propPhoto || undefined,
                 });
                 onShowToast(`Added "${propName.trim()}" to Property at Counter`);
                 setPropName('');
                 setPropQty('1');
                 setPropRemarks('');
+                setPropPhoto('');
               }}
               style={{
                 display: 'grid',
                 gridTemplateColumns:
-                  'minmax(180px, 2fr) minmax(80px, 0.7fr) minmax(160px, 1.3fr) minmax(180px, 2fr) auto',
+                  'minmax(170px, 1.8fr) minmax(75px, 0.6fr) minmax(150px, 1.2fr) minmax(160px, 1.6fr) auto auto',
                 gap: 8,
                 alignItems: 'end',
               }}
@@ -402,6 +467,41 @@ export const DayEndReportScreen: React.FC<DayEndReportScreenProps> = ({ onShowTo
                   onChange={(e) => setPropRemarks(e.target.value)}
                 />
               </label>
+              <div className="field">
+                <span>Photo</span>
+                <div className="row-actions" style={{ gap: 6 }}>
+                  <label className="btn btn-secondary btn-sm" style={{ cursor: 'pointer', margin: 0 }}>
+                    <ImagePlus size={14} /> {propPhoto ? 'Change' : 'Photo'}
+                    <input
+                      type="file"
+                      accept="image/*"
+                      style={{ display: 'none' }}
+                      onChange={async (e) => {
+                        const file = e.target.files?.[0];
+                        if (!file) return;
+                        try {
+                          const dataUrl = await compressPropertyPhoto(file);
+                          setPropPhoto(dataUrl);
+                        } catch {
+                          onShowToast('Could not read image');
+                        }
+                        e.target.value = '';
+                      }}
+                    />
+                  </label>
+                  {propPhoto && (
+                    <button
+                      type="button"
+                      className="btn btn-ghost btn-sm"
+                      title="Remove photo"
+                      onClick={() => setPropPhoto('')}
+                      style={{ padding: '4px 6px' }}
+                    >
+                      <X size={13} />
+                    </button>
+                  )}
+                </div>
+              </div>
               <button type="submit" className="btn btn-primary btn-sm">
                 <Plus size={14} /> Add
               </button>
@@ -430,10 +530,10 @@ export const DayEndReportScreen: React.FC<DayEndReportScreenProps> = ({ onShowTo
                 </thead>
                 <tbody>
                   {counterProperties
-                    .filter(
-                      (p) =>
-                        effectiveLocationFilter === 'All' ||
-                        p.locationId === effectiveLocationFilter
+                    .filter((p) =>
+                      isManager
+                        ? propLocationFilter === 'All' || p.locationId === propLocationFilter
+                        : p.locationId === activeCounterId
                     )
                     .map((p) => {
                       const isEditing = editingPropId === p.id;
@@ -465,11 +565,44 @@ export const DayEndReportScreen: React.FC<DayEndReportScreenProps> = ({ onShowTo
                         <tr key={p.id}>
                           <td>
                             {isEditing && isManager ? (
-                              <input
-                                className="input input-sm"
-                                value={editPropName}
-                                onChange={(e) => setEditPropName(e.target.value)}
-                              />
+                              <div className="stack-xs">
+                                <input
+                                  className="input input-sm"
+                                  value={editPropName}
+                                  onChange={(e) => setEditPropName(e.target.value)}
+                                />
+                                <div className="row-actions" style={{ gap: 6 }}>
+                                  <label className="btn btn-secondary btn-sm" style={{ cursor: 'pointer', margin: 0, fontSize: 11 }}>
+                                    <ImagePlus size={12} /> {editPropPhoto ? 'Change Photo' : 'Add Photo'}
+                                    <input
+                                      type="file"
+                                      accept="image/*"
+                                      style={{ display: 'none' }}
+                                      onChange={async (e) => {
+                                        const file = e.target.files?.[0];
+                                        if (!file) return;
+                                        try {
+                                          const dataUrl = await compressPropertyPhoto(file);
+                                          setEditPropPhoto(dataUrl);
+                                        } catch {
+                                          onShowToast('Could not read image');
+                                        }
+                                        e.target.value = '';
+                                      }}
+                                    />
+                                  </label>
+                                  {editPropPhoto && (
+                                    <button
+                                      type="button"
+                                      className="btn btn-ghost btn-sm"
+                                      style={{ fontSize: 11, padding: '2px 6px' }}
+                                      onClick={() => setEditPropPhoto('')}
+                                    >
+                                      Remove
+                                    </button>
+                                  )}
+                                </div>
+                              </div>
                             ) : (
                               <strong>{p.itemName}</strong>
                             )}
@@ -644,6 +777,7 @@ export const DayEndReportScreen: React.FC<DayEndReportScreenProps> = ({ onShowTo
                                           itemName: editPropName,
                                           qty: Number(editPropQty) || 0,
                                           locationId: editPropLocId,
+                                          photo: editPropPhoto,
                                           ...(needsRepair
                                             ? role === 'Admin'
                                               ? { adminRemarks: editPropResponse }
@@ -667,6 +801,18 @@ export const DayEndReportScreen: React.FC<DayEndReportScreenProps> = ({ onShowTo
                                 </>
                               ) : (
                                 <>
+                                  {p.photo && (
+                                    <button
+                                      type="button"
+                                      className="btn btn-secondary btn-sm"
+                                      title="View Property Photo"
+                                      onClick={() =>
+                                        setViewPropPhoto({ name: p.itemName, photo: p.photo! })
+                                      }
+                                    >
+                                      <Eye size={13} />
+                                    </button>
+                                  )}
                                   {isCounterRole && !isCheckedToday && (
                                     <button
                                       type="button"
@@ -695,6 +841,7 @@ export const DayEndReportScreen: React.FC<DayEndReportScreenProps> = ({ onShowTo
                                       setEditPropName(p.itemName);
                                       setEditPropQty(String(p.qty));
                                       setEditPropLocId(p.locationId);
+                                      setEditPropPhoto(p.photo || '');
                                       setEditPropCurrentLoc(currentLocDisplay);
                                       setEditPropCondition(condStatus);
                                       setEditPropRemarks(p.remarks || '');
@@ -734,6 +881,43 @@ export const DayEndReportScreen: React.FC<DayEndReportScreenProps> = ({ onShowTo
         </div>
       )}
 
+      {viewPropPhoto && (
+        <div
+          className="modal-backdrop"
+          style={{ zIndex: 120 }}
+          onClick={() => setViewPropPhoto(null)}
+        >
+          <div
+            className="modal-card"
+            style={{ maxWidth: 560, width: 'min(560px, 94vw)', padding: 16 }}
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="modal-header" style={{ marginBottom: 10 }}>
+              <h3 style={{ margin: 0 }}>{viewPropPhoto.name}</h3>
+              <button
+                type="button"
+                className="btn btn-ghost btn-sm"
+                onClick={() => setViewPropPhoto(null)}
+              >
+                <X size={16} />
+              </button>
+            </div>
+            <div style={{ textAlign: 'center', background: '#f8fafc', borderRadius: 10, padding: 8 }}>
+              <img
+                src={viewPropPhoto.photo}
+                alt={viewPropPhoto.name}
+                style={{
+                  maxWidth: '100%',
+                  maxHeight: '70vh',
+                  borderRadius: 8,
+                  objectFit: 'contain',
+                }}
+              />
+            </div>
+          </div>
+        </div>
+      )}
+
       {/* Inventory KPI Cards (hidden when viewing Property at Counter) */}
       {!showProperty && (
         <>
@@ -761,12 +945,20 @@ export const DayEndReportScreen: React.FC<DayEndReportScreenProps> = ({ onShowTo
             </div>
           </div>
         ) : (
-          <div className="card kpi-card">
-            <div className="muted">Wastage Value ({formatDate(reportDate)})</div>
-            <div className="kpi-value text-red">
-              {formatCurrency(wastageValue)}
+          <>
+            <div className="card kpi-card">
+              <div className="muted">Total Consumed Today ({formatDate(reportDate)})</div>
+              <div className="kpi-value text-amber">
+                {formatCurrency(totalConsumptionCost)}
+              </div>
             </div>
-          </div>
+            <div className="card kpi-card">
+              <div className="muted">Wastage Value ({formatDate(reportDate)})</div>
+              <div className="kpi-value text-red">
+                {formatCurrency(wastageValue)}
+              </div>
+            </div>
+          </>
         )}
         <div className="card kpi-card">
           <div className="muted">Shrinkage / Variance ({varianceCount} items)</div>
@@ -808,9 +1000,8 @@ export const DayEndReportScreen: React.FC<DayEndReportScreenProps> = ({ onShowTo
         </div>
       )}
 
-      {/* Manager Consumption Breakdown (Daily / Weekly / Monthly / Annual) */}
-      {isManager && (
-        <div className="card table-card">
+      {/* Consumption Breakdown (Daily / Weekly / Monthly / Annual for Manager; Daily for Counter) */}
+      <div className="card table-card">
           <div className="card-subhead">
             <h3>
               {periodLabel} Consumption — {selectedLocationName}
@@ -824,7 +1015,7 @@ export const DayEndReportScreen: React.FC<DayEndReportScreenProps> = ({ onShowTo
               <tr>
                 <th>Ingredient</th>
                 <th align="right">Received</th>
-                <th align="right">Sold (Recipe)</th>
+                {!isMainStoreSelected && <th align="right">Sold (Recipe)</th>}
                 <th align="right">Wastage</th>
                 <th align="right">Total Consumed</th>
                 <th align="right">Consumption Cost</th>
@@ -833,7 +1024,7 @@ export const DayEndReportScreen: React.FC<DayEndReportScreenProps> = ({ onShowTo
             <tbody>
               {consumptionRows.length === 0 ? (
                 <tr>
-                  <td colSpan={6} className="muted" style={{ textAlign: 'center', padding: 18 }}>
+                  <td colSpan={isMainStoreSelected ? 5 : 6} className="muted" style={{ textAlign: 'center', padding: 18 }}>
                     No consumption recorded in this {periodLabel.toLowerCase()} period.
                   </td>
                 </tr>
@@ -844,10 +1035,12 @@ export const DayEndReportScreen: React.FC<DayEndReportScreenProps> = ({ onShowTo
                       <strong>{r.ingredient.name}</strong>{' '}
                       <span className="muted">({r.ingredient.unit})</span>
                     </td>
-                    <td align="right">{r.received}</td>
-                    <td align="right">{r.sold}</td>
+                    <td align="right">{r.received} {r.ingredient.unit}</td>
+                    {!isMainStoreSelected && (
+                      <td align="right">{r.sold} {r.ingredient.unit}</td>
+                    )}
                     <td align="right" className={r.wastage > 0 ? 'text-red' : ''}>
-                      {r.wastage}
+                      {r.wastage} {r.ingredient.unit}
                     </td>
                     <td align="right">
                       <strong>
@@ -862,8 +1055,7 @@ export const DayEndReportScreen: React.FC<DayEndReportScreenProps> = ({ onShowTo
               )}
             </tbody>
           </table>
-        </div>
-      )}
+      </div>
 
       {/* Day-End Stock & Shrinkage Table */}
       <div className="card table-card">
@@ -881,7 +1073,7 @@ export const DayEndReportScreen: React.FC<DayEndReportScreenProps> = ({ onShowTo
               <th>Ingredient</th>
               <th align="right">Opening</th>
               <th align="right">Received</th>
-              <th align="right">Sold (Recipe)</th>
+              {!isMainStoreSelected && <th align="right">Sold (Recipe)</th>}
               <th align="right">Wastage</th>
               <th align="right">Expected Closing</th>
               <th align="right">Physical Count</th>
@@ -895,28 +1087,33 @@ export const DayEndReportScreen: React.FC<DayEndReportScreenProps> = ({ onShowTo
                   <strong>{r.ingredient.name}</strong>{' '}
                   <span className="muted">({r.ingredient.unit})</span>
                 </td>
-                <td align="right">{r.opening}</td>
-                <td align="right">{r.received}</td>
-                <td align="right">{r.sold}</td>
-                <td align="right">{r.wastage}</td>
+                <td align="right">{r.opening} {r.ingredient.unit}</td>
+                <td align="right">{r.received} {r.ingredient.unit}</td>
+                {!isMainStoreSelected && (
+                  <td align="right">{r.sold} {r.ingredient.unit}</td>
+                )}
+                <td align="right">{r.wastage} {r.ingredient.unit}</td>
                 <td align="right">
-                  <strong>{r.expectedClosing}</strong>
+                  <strong>{r.expectedClosing} {r.ingredient.unit}</strong>
                 </td>
                 <td align="right">
                   {isManager ? (
-                    <strong>{r.physicalCount}</strong>
+                    <strong>{r.physicalCount} {r.ingredient.unit}</strong>
                   ) : (
-                    <input
-                      type="number"
-                      className="input input-sm phys-input"
-                      value={r.physicalCount}
-                      onChange={(e) =>
-                        setPhysicalCount(
-                          r.ingredient.id,
-                          parseFloat(e.target.value) || 0
-                        )
-                      }
-                    />
+                    <div className="row-actions" style={{ justifyContent: 'flex-end', gap: 4 }}>
+                      <input
+                        type="number"
+                        className="input input-sm phys-input"
+                        value={r.physicalCount}
+                        onChange={(e) =>
+                          setPhysicalCount(
+                            r.ingredient.id,
+                            parseFloat(e.target.value) || 0
+                          )
+                        }
+                      />
+                      <span className="muted" style={{ fontSize: 12 }}>{r.ingredient.unit}</span>
+                    </div>
                   )}
                 </td>
                 <td align="right">

@@ -60,6 +60,7 @@ const PosShell: React.FC = () => {
 
   // Reset tab on logout; Manager & Admin do not use Billing
   useEffect(() => {
+    if (!authReady) return;
     if (!isAuthenticated) {
       setActiveTab('billing');
       return;
@@ -69,7 +70,7 @@ const PosShell: React.FC = () => {
     } else if ((role === 'Manager' || role === 'Admin') && activeTab === 'billing') {
       setActiveTab('online');
     }
-  }, [isAuthenticated, role, activeTab]);
+  }, [authReady, isAuthenticated, role, activeTab]);
 
   const showToast = (msg: string) => {
     setToast(msg);
@@ -83,6 +84,34 @@ const PosShell: React.FC = () => {
 
   // Unlock Web Audio on first user interaction
   useEffect(() => bindAudioUnlock(), []);
+
+  // Auto-reload browser in real time whenever a new production build (dist/index.html) is deployed
+  useEffect(() => {
+    if (!import.meta.env.PROD) return;
+    let initialVersion: string | null = null;
+    let cancelled = false;
+    const checkBuild = async () => {
+      try {
+        const res = await fetch('/api/build-version', { cache: 'no-store' });
+        if (!res.ok) return;
+        const data = (await res.json()) as { version?: string };
+        if (!data.version || data.version === 'dev' || cancelled) return;
+        if (initialVersion === null) {
+          initialVersion = data.version;
+        } else if (data.version !== initialVersion) {
+          window.location.reload();
+        }
+      } catch {
+        // ignore transient network errors
+      }
+    };
+    checkBuild();
+    const id = window.setInterval(checkBuild, 4000);
+    return () => {
+      cancelled = true;
+      window.clearInterval(id);
+    };
+  }, []);
 
   // Track seen New online orders & Demand statuses to play distinct notification sounds
   const seenNewOnlineIdsRef = useRef<Set<string> | null>(null);

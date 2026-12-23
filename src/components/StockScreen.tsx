@@ -11,12 +11,17 @@ import { usePos } from '../store/PosContext';
 import type { Ingredient } from '../types';
 import {
   daysUntilExpiry,
+  expandCartToRecipeTotals,
   formatCurrency,
   formatDate,
   formatDoubleDigit,
+  getDisplayUnit,
   getExpiredStock,
   getExpiryStatus,
   getUsableStock,
+  toBaseQty,
+  toDisplayQty,
+  toDisplayRate,
 } from '../utils/inventory';
 
 interface StockScreenProps {
@@ -44,6 +49,9 @@ export const StockScreen: React.FC<StockScreenProps> = ({ onShowToast }) => {
     ingredients,
     batches,
     wastageLogs,
+    heldBills = [],
+    menuItems = [],
+    modifiers = [],
     receiveStockBatch,
     moveExpiredBatchToWastage,
   } = usePos();
@@ -84,6 +92,17 @@ export const StockScreen: React.FC<StockScreenProps> = ({ onShowToast }) => {
       ? undefined
       : locFilter
     : activeCounterId;
+
+  const heldTotals = useMemo(() => {
+    const combined = new Map<string, number>();
+    for (const h of heldBills) {
+      const billTotals = expandCartToRecipeTotals(h.items, menuItems, modifiers);
+      for (const [ingId, qty] of billTotals.entries()) {
+        combined.set(ingId, (combined.get(ingId) ?? 0) + qty);
+      }
+    }
+    return combined;
+  }, [heldBills, menuItems, modifiers]);
 
   const expiredBatches = useMemo(
     () =>
@@ -149,15 +168,17 @@ export const StockScreen: React.FC<StockScreenProps> = ({ onShowToast }) => {
 
   const handleReceive = () => {
     const qty = parseFloat(recQty);
+    const recIng = ingredients.find((i) => i.id === recIngId);
     if (!recIngId || !recBatchNo.trim() || !(qty > 0) || !recExpiry) return;
+    const baseQty = toBaseQty(qty, recIng?.unit || 'pcs');
     receiveStockBatch(
       recIngId,
       recBatchNo.trim(),
-      qty,
+      baseQty,
       recExpiry,
       activeLocArg || activeCounterId
     );
-    onShowToast(`Received +${qty} (Batch ${recBatchNo})`);
+    onShowToast(`Received +${qty} ${getDisplayUnit(recIng?.unit || 'pcs')} (Batch ${recBatchNo})`);
     setShowReceive(false);
     setRecBatchNo('');
   };
@@ -305,7 +326,7 @@ export const StockScreen: React.FC<StockScreenProps> = ({ onShowToast }) => {
                     <div>
                       <strong>{ing?.name}</strong> • Batch <code>{b.batchNo}</code>
                       <div className="muted">
-                        {b.qtyRemaining} {ing?.unit} •{' '}
+                        {toDisplayQty(b.qtyRemaining, ing?.unit || 'pcs')} {getDisplayUnit(ing?.unit || 'pcs')} •{' '}
                         {status === 'expired'
                           ? `EXPIRED (${Math.abs(days)}d ago — blocked)`
                           : days === 0
@@ -394,8 +415,10 @@ export const StockScreen: React.FC<StockScreenProps> = ({ onShowToast }) => {
                   </th>
                 ))}
               <th>Expired</th>
+              <th>Qty Held</th>
               <th>Damage</th>
               <th>Reorder Level</th>
+              <th>Offline Impact</th>
               <th>Active Batches (FEFO Order)</th>
               <th align="right">Quick Actions</th>
             </tr>
@@ -411,6 +434,12 @@ export const StockScreen: React.FC<StockScreenProps> = ({ onShowToast }) => {
                 .filter((w) => w.ingredientId === ing.id && w.reason !== 'Expired')
                 .reduce((sum, w) => sum + w.qty, 0);
               const isLow = usable <= ing.reorderLevel;
+              const heldQty = heldTotals.get(ing.id) ?? 0;
+              const offlineMenuItems = menuItems.filter((m) => {
+                if (m.status !== 'Live') return false;
+                const line = m.recipe.find((r) => r.ingredientId === ing.id);
+                return line ? usable < line.qty : false;
+              });
               const ingBatches = batches
                 .filter(
                   (b) =>
@@ -426,17 +455,17 @@ export const StockScreen: React.FC<StockScreenProps> = ({ onShowToast }) => {
                   <td>
                     <strong>{ing.name}</strong>
                     <div className="muted">
-                      {ing.category} • {formatCurrency(ing.costPerUnit)}/{ing.unit}
+                      {ing.category} • {formatCurrency(toDisplayRate(ing.costPerUnit, ing.unit))}/{getDisplayUnit(ing.unit)}
                     </div>
                   </td>
                   <td>
                     <div>
                       <span className={isLow ? 'text-red font-bold' : 'font-bold'}>
-                        {formatDoubleDigit(usable)} {ing.unit}
+                        {formatDoubleDigit(toDisplayQty(usable, ing.unit))} {getDisplayUnit(ing.unit)}
                       </span>
                       {canViewAllLocations && activeLocArg && (
                         <div className="muted" style={{ fontSize: 11 }}>
-                          Total: {formatDoubleDigit(totalUsable)} {ing.unit}
+                          Total: {formatDoubleDigit(toDisplayQty(totalUsable, ing.unit))} {getDisplayUnit(ing.unit)}
                         </div>
                       )}
                       {isLow && <span className="pill pill-red ml-xs">Low</span>}
@@ -448,7 +477,7 @@ export const StockScreen: React.FC<StockScreenProps> = ({ onShowToast }) => {
                       return (
                         <td key={loc.id}>
                           <span className={locQty === 0 ? 'text-red font-bold' : 'font-bold'}>
-                            {formatDoubleDigit(locQty)} {ing.unit}
+                            {formatDoubleDigit(toDisplayQty(locQty, ing.unit))} {getDisplayUnit(ing.unit)}
                           </span>
                         </td>
                       );
@@ -456,7 +485,16 @@ export const StockScreen: React.FC<StockScreenProps> = ({ onShowToast }) => {
                   <td>
                     {expired > 0 ? (
                       <span className="pill pill-red">
-                        {formatDoubleDigit(expired)} {ing.unit}
+                        {formatDoubleDigit(toDisplayQty(expired, ing.unit))} {getDisplayUnit(ing.unit)}
+                      </span>
+                    ) : (
+                      <span className="muted">—</span>
+                    )}
+                  </td>
+                  <td>
+                    {heldQty > 0 ? (
+                      <span className="pill pill-amber">
+                        {formatDoubleDigit(toDisplayQty(heldQty, ing.unit))} {getDisplayUnit(ing.unit)}
                       </span>
                     ) : (
                       <span className="muted">—</span>
@@ -465,14 +503,27 @@ export const StockScreen: React.FC<StockScreenProps> = ({ onShowToast }) => {
                   <td>
                     {damaged > 0 ? (
                       <span className="pill pill-amber">
-                        {formatDoubleDigit(damaged)} {ing.unit}
+                        {formatDoubleDigit(toDisplayQty(damaged, ing.unit))} {getDisplayUnit(ing.unit)}
                       </span>
                     ) : (
                       <span className="muted">—</span>
                     )}
                   </td>
                   <td className="muted">
-                    {formatDoubleDigit(ing.reorderLevel)} {ing.unit}
+                    {formatDoubleDigit(toDisplayQty(ing.reorderLevel, ing.unit))} {getDisplayUnit(ing.unit)}
+                  </td>
+                  <td>
+                    {offlineMenuItems.length > 0 ? (
+                      <div style={{ display: 'flex', flexWrap: 'wrap', gap: 4, maxWidth: 200 }}>
+                        {offlineMenuItems.map((m) => (
+                          <span key={m.id} className="pill pill-red" style={{ fontSize: 11 }}>
+                            Offline: {m.name}
+                          </span>
+                        ))}
+                      </div>
+                    ) : (
+                      <span className="muted">—</span>
+                    )}
                   </td>
                   <td>
                     <div className="batch-pills">
@@ -481,8 +532,8 @@ export const StockScreen: React.FC<StockScreenProps> = ({ onShowToast }) => {
                         const days = daysUntilExpiry(b.expiryDate);
                         return (
                           <span key={b.id} className={`batch-pill status-${st}`}>
-                            {b.batchNo}: {b.qtyRemaining}
-                            {ing.unit} (
+                            {b.batchNo}: {toDisplayQty(b.qtyRemaining, ing.unit)}{' '}
+                            {getDisplayUnit(ing.unit)} (
                             {st === 'expired' ? 'EXP' : `${days}d`})
                           </span>
                         );
@@ -524,7 +575,7 @@ export const StockScreen: React.FC<StockScreenProps> = ({ onShowToast }) => {
                 >
                   {ingredients.map((i) => (
                     <option key={i.id} value={i.id}>
-                      {i.name} ({i.unit})
+                      {i.name} ({getDisplayUnit(i.unit)})
                     </option>
                   ))}
                 </select>
@@ -540,9 +591,13 @@ export const StockScreen: React.FC<StockScreenProps> = ({ onShowToast }) => {
                   />
                 </label>
                 <label className="field">
-                  <span>Quantity</span>
+                  <span>
+                    Quantity ({getDisplayUnit(ingredients.find((i) => i.id === recIngId)?.unit || 'pcs')})
+                  </span>
                   <input
                     type="number"
+                    step="any"
+                    min="0"
                     className="input"
                     value={recQty}
                     onChange={(e) => setRecQty(e.target.value)}

@@ -400,6 +400,7 @@ export interface CounterProperty {
   currentLocation?: string; // Where item currently is (e.g. MG Road Counter, Workshop)
   conditionStatus?: PropertyConditionStatus;
   remarks?: string;
+  photo?: string;
   managerRemarks?: string;
   adminRemarks?: string;
   lastCheckedAt?: string;

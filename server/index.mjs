@@ -291,6 +291,17 @@ app.get('/api/health', (_req, res) => {
   });
 });
 
+const distIndexFile = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', 'dist', 'index.html');
+app.get('/api/build-version', (_req, res) => {
+  res.setHeader('Cache-Control', 'no-store');
+  try {
+    const stat = fs.statSync(distIndexFile);
+    res.json({ version: String(Math.round(stat.mtimeMs)) });
+  } catch {
+    res.json({ version: 'dev' });
+  }
+});
+
 app.get('/api/network-info', (_req, res) => {
   const nets = os.networkInterfaces();
   const ips = [];

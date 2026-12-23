@@ -446,6 +446,7 @@ interface PosContextValue extends PersistedState {
     locationId: string;
     currentLocation?: string;
     remarks?: string;
+    photo?: string;
   }) => void;
   updateCounterProperty: (
     id: string,
@@ -456,6 +457,7 @@ interface PosContextValue extends PersistedState {
       currentLocation?: string;
       conditionStatus?: PropertyConditionStatus;
       remarks?: string;
+      photo?: string;
       managerRemarks?: string;
       adminRemarks?: string;
       markChecked?: boolean;
@@ -2251,6 +2253,7 @@ export const PosProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     locationId: string;
     currentLocation?: string;
     remarks?: string;
+    photo?: string;
   }) => {
     if (state.role !== 'Manager' && state.role !== 'Admin') return;
     const cleanName = input.itemName.trim();
@@ -2265,6 +2268,7 @@ export const PosProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       locationId: locId,
       currentLocation: input.currentLocation?.trim() || defaultLocName,
       remarks: input.remarks?.trim() || undefined,
+      photo: input.photo || undefined,
       updatedAt: new Date().toISOString(),
       updatedBy: state.role,
     };
@@ -2288,6 +2292,7 @@ export const PosProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       currentLocation?: string;
       conditionStatus?: PropertyConditionStatus;
       remarks?: string;
+      photo?: string;
       managerRemarks?: string;
       adminRemarks?: string;
       markChecked?: boolean;
@@ -2320,6 +2325,10 @@ export const PosProvider: React.FC<{ children: React.ReactNode }> = ({ children 
             isAdminOrManager && patch.locationId !== undefined
               ? patch.locationId
               : p.locationId,
+          photo:
+            isAdminOrManager && patch.photo !== undefined
+              ? patch.photo || undefined
+              : p.photo,
           // Only Counter Manager performs the daily property check (location, condition, remarks)
           currentLocation:
             isCounter && patch.currentLocation !== undefined
@@ -2626,8 +2635,8 @@ export const PosProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
   const closeShift = (countedCash: number, handedOverBy?: string) => {
     setState((prev) => {
-      const outName =
-        handedOverBy?.trim() || prev.shift.openedBy || loggedInDisplayName;
+      const explicitOut = handedOverBy?.trim() || undefined;
+      const outName = explicitOut || prev.shift.openedBy || loggedInDisplayName;
       return {
         ...prev,
         shift: {
@@ -2635,13 +2644,13 @@ export const PosProvider: React.FC<{ children: React.ReactNode }> = ({ children 
           isOpen: false,
           closedAt: new Date().toISOString(),
           closedBy: outName,
-          handedOverBy: outName,
+          handedOverBy: explicitOut,
           countedCash,
         },
         auditLogs: appendAudit(
           prev,
           'Shift Closed',
-          `Counted cash ₹${countedCash} recorded at shift close (Handed over by ${outName})`
+          `Counted cash ₹${countedCash} recorded at shift close (Closed by ${outName})`
         ),
       };
     });
@@ -2655,11 +2664,7 @@ export const PosProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     lastLocalMutationAt.current = Date.now();
     setState((prev) => {
       const inName = takenOverBy?.trim() || loggedInDisplayName;
-      const outName =
-        handedOverBy?.trim() ||
-        prev.shift.handedOverBy ||
-        prev.shift.closedBy ||
-        prev.shift.openedBy;
+      const outName = handedOverBy?.trim() || undefined;
       return {
         ...prev,
         shift: {
@@ -2667,15 +2672,15 @@ export const PosProvider: React.FC<{ children: React.ReactNode }> = ({ children 
           openedAt: new Date().toISOString(),
           openedBy: inName,
           handedOverBy: outName,
-          takenOverBy: inName,
+          takenOverBy: outName ? inName : undefined,
           openingCash,
           deposits: prev.shift.deposits || [],
         },
         auditLogs: appendAudit(
           prev,
           'Shift Opened',
-          `New shift opened with float ₹${openingCash} (Taken over by ${inName}${
-            outName ? `, Handed over by ${outName}` : ''
+          `New shift opened with float ₹${openingCash} (${
+            outName ? `Taken over by ${inName}, Handed over by ${outName}` : `Started by ${inName}`
           })`
         ),
       };

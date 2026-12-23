@@ -9,7 +9,13 @@ import {
 } from 'lucide-react';
 import { usePos } from '../store/PosContext';
 import type { Ingredient, MenuItem, RecipeLine, Unit } from '../types';
-import { formatCurrency } from '../utils/inventory';
+import {
+  expandCartToRecipeTotals,
+  formatCurrency,
+  getDisplayUnit,
+  getUsableStock,
+  toDisplayQty,
+} from '../utils/inventory';
 
 type RecipeCategoryFilter =
   | 'All'
@@ -41,8 +47,12 @@ interface RecipesScreenProps {
 export const RecipesScreen: React.FC<RecipesScreenProps> = ({ onShowToast }) => {
   const {
     role,
+    activeCounterId,
     menuItems,
     ingredients,
+    batches,
+    heldBills = [],
+    modifiers = [],
     proposeOrAddMenuItem,
     approveMenuItem,
     toggleMenuItemActive,
@@ -58,6 +68,17 @@ export const RecipesScreen: React.FC<RecipesScreenProps> = ({ onShowToast }) => 
   const [showAddModal, setShowAddModal] = useState(false);
   const [editingItem, setEditingItem] = useState<MenuItem | null>(null);
   const [showNewIngModal, setShowNewIngModal] = useState(false);
+
+  const heldTotals = useMemo(() => {
+    const combined = new Map<string, number>();
+    for (const h of heldBills) {
+      const billTotals = expandCartToRecipeTotals(h.items, menuItems, modifiers);
+      for (const [ingId, qty] of billTotals.entries()) {
+        combined.set(ingId, (combined.get(ingId) ?? 0) + qty);
+      }
+    }
+    return combined;
+  }, [heldBills, menuItems, modifiers]);
 
   // Add/Propose form state
   const [name, setName] = useState('');
@@ -621,6 +642,16 @@ export const RecipesScreen: React.FC<RecipesScreenProps> = ({ onShowToast }) => 
                 effectivePrice > 0
                   ? Math.round(((effectivePrice - bomCost) / effectivePrice) * 100)
                   : 0;
+              const shortageIngredients = item.recipe
+                .map((line) => {
+                  const ing = ingredients.find((i) => i.id === line.ingredientId);
+                  const avail = getUsableStock(batches, line.ingredientId, activeCounterId);
+                  return {
+                    name: ing?.name ?? line.ingredientId,
+                    isShort: avail < line.qty,
+                  };
+                })
+                .filter((x) => x.isShort);
 
               return (
                 <React.Fragment key={item.id}>
@@ -743,6 +774,19 @@ export const RecipesScreen: React.FC<RecipesScreenProps> = ({ onShowToast }) => 
                           )}
                         </div>
                       )}
+                      {shortageIngredients.length > 0 && (
+                        <div
+                          style={{
+                            marginTop: 4,
+                            fontSize: 11,
+                            fontWeight: 600,
+                            color: '#dc2626',
+                          }}
+                        >
+                          Offline (Stock Out):{' '}
+                          {shortageIngredients.map((s) => s.name).join(', ')}
+                        </div>
+                      )}
                     </td>
                     <td>
                       <span className="recipe-expand-pill">
@@ -798,6 +842,9 @@ export const RecipesScreen: React.FC<RecipesScreenProps> = ({ onShowToast }) => 
                                 <th>Ingredient</th>
                                 <th align="right">Qty Reqd</th>
                                 <th>Unit</th>
+                                <th align="right">Available Stock</th>
+                                <th align="right">Qty Held</th>
+                                <th align="center">Status</th>
                                 <th align="right">Cost / Unit</th>
                                 <th align="right">Line Cost</th>
                               </tr>
@@ -810,6 +857,14 @@ export const RecipesScreen: React.FC<RecipesScreenProps> = ({ onShowToast }) => 
                                 const lineCost = ing
                                   ? ing.costPerUnit * line.qty
                                   : 0;
+                                const avail = getUsableStock(
+                                  batches,
+                                  line.ingredientId,
+                                  activeCounterId
+                                );
+                                const held = heldTotals.get(line.ingredientId) ?? 0;
+                                const isShort = avail < line.qty;
+                                const dispUnit = ing ? getDisplayUnit(ing.unit) : '—';
                                 return (
                                   <tr key={i}>
                                     <td>{ing?.name ?? line.ingredientId}</td>
@@ -817,6 +872,29 @@ export const RecipesScreen: React.FC<RecipesScreenProps> = ({ onShowToast }) => 
                                       <strong>{line.qty}</strong>
                                     </td>
                                     <td>{ing?.unit ?? '—'}</td>
+                                    <td align="right">
+                                      <span className={isShort ? 'text-red font-bold' : ''}>
+                                        {ing ? `${toDisplayQty(avail, ing.unit)} ${dispUnit}` : '—'}
+                                      </span>
+                                    </td>
+                                    <td align="right">
+                                      {held > 0 && ing ? (
+                                        <span className="pill pill-amber">
+                                          {toDisplayQty(held, ing.unit)} {dispUnit}
+                                        </span>
+                                      ) : (
+                                        <span className="muted">—</span>
+                                      )}
+                                    </td>
+                                    <td align="center">
+                                      {isShort ? (
+                                        <span className="pill pill-red">
+                                          Offline (Stock Out)
+                                        </span>
+                                      ) : (
+                                        <span className="pill pill-green">OK</span>
+                                      )}
+                                    </td>
                                     <td align="right">
                                       {ing
                                         ? formatCurrency(ing.costPerUnit)

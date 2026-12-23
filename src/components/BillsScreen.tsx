@@ -38,6 +38,7 @@ export const BillsScreen: React.FC<BillsScreenProps> = ({ onShowToast }) => {
     role,
     activeCounterId,
     allowedCounterIds,
+    staffUsers = [],
     bills,
     locations,
     expenses,
@@ -60,6 +61,20 @@ export const BillsScreen: React.FC<BillsScreenProps> = ({ onShowToast }) => {
   const isManager = role === 'Manager' || role === 'Admin';
   const isDedicatedManager = role === 'Manager';
   const isAdmin = role === 'Admin';
+
+  const hasMultipleCounterManagers = useMemo(() => {
+    const names = new Set<string>();
+    for (const u of staffUsers) {
+      if (u.role !== 'Counter') continue;
+      const onCounter =
+        (u.counterId || 'counter-a') === activeCounterId ||
+        (u.assignedCounterIds?.includes(activeCounterId) ?? false);
+      if (onCounter && u.displayName?.trim()) {
+        names.add(u.displayName.trim().toUpperCase());
+      }
+    }
+    return names.size > 1;
+  }, [staffUsers, activeCounterId]);
 
   const [counterSlicer, setCounterSlicer] = useState<string>('All');
   const [period, setPeriod] = useState<PeriodFilter>('day');
@@ -2006,7 +2021,8 @@ export const BillsScreen: React.FC<BillsScreenProps> = ({ onShowToast }) => {
             </div>
             {showCashDrawer && (
               <div className="stack-sm" style={{ marginTop: 10 }}>
-              {(shift.handedOverBy || shift.closedBy || shift.takenOverBy || shift.openedBy) && (
+              {hasMultipleCounterManagers &&
+                (shift.handedOverBy || shift.closedBy || shift.takenOverBy || shift.openedBy) && (
                 <div
                   className="stack-xs"
                   style={{

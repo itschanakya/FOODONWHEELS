@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   CheckCircle2,
   Clock,
@@ -41,17 +41,17 @@ export const ShiftLoginModal: React.FC<ShiftLoginModalProps> = ({
   const [depositNote, setDepositNote] = useState('');
   const [handedOverOverride, setHandedOverOverride] = useState<string | null>(null);
   const [takenOverOverride, setTakenOverOverride] = useState<string | null>(null);
+  const [confirmRestart, setConfirmRestart] = useState(false);
 
   const counterManagerNames = useMemo(() => {
     const names = new Set<string>();
-    const counterUsers = (staffUsers || []).filter((u) => u.role === 'Counter');
-    // Prioritize counter managers assigned to the active counter first
-    const sorted = [...counterUsers].sort((a, b) => {
-      const aMatch = (a.counterId || 'counter-a') === activeCounterId ? 0 : 1;
-      const bMatch = (b.counterId || 'counter-a') === activeCounterId ? 0 : 1;
-      return aMatch - bMatch;
-    });
-    for (const u of sorted) {
+    const counterUsers = (staffUsers || []).filter(
+      (u) =>
+        u.role === 'Counter' &&
+        ((u.counterId || 'counter-a') === activeCounterId ||
+          (u.assignedCounterIds?.includes(activeCounterId) ?? false))
+    );
+    for (const u of counterUsers) {
       if (u.displayName?.trim()) {
         names.add(u.displayName.trim().toUpperCase());
       }
@@ -149,11 +149,36 @@ export const ShiftLoginModal: React.FC<ShiftLoginModalProps> = ({
   // Show immediately on Counter login, when shift is closed, or when opened by a different counter manager
   const isSameManagerShift =
     shift.isOpen && Boolean(shift.openedBy) && shift.openedBy === loggedInDisplayName;
+  const canContinueShift = isSameManagerShift || !hasMultipleCounterManagers;
   const needsHandover =
     role === 'Counter' &&
     (shiftCheckPending ||
       !shift.isOpen ||
-      (Boolean(shift.openedBy) && shift.openedBy !== loggedInDisplayName));
+      (hasMultipleCounterManagers && Boolean(shift.openedBy) && shift.openedBy !== loggedInDisplayName));
+
+  useEffect(() => {
+    if (!needsHandover || !shift.isOpen || !canContinueShift || confirmRestart) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key !== 'Enter') return;
+      const tag = (e.target as HTMLElement | null)?.tagName;
+      if (tag === 'TEXTAREA') return;
+      const form = (e.target as HTMLElement | null)?.closest('form');
+      if (form) return; // allow deposit form submit
+      e.preventDefault();
+      dismissShiftCheckOnLogin();
+      onShowToast(`Continuing shift as ${loggedInDisplayName}`);
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [
+    needsHandover,
+    shift.isOpen,
+    canContinueShift,
+    confirmRestart,
+    dismissShiftCheckOnLogin,
+    onShowToast,
+    loggedInDisplayName,
+  ]);
 
   if (!needsHandover) return null;
 
@@ -444,37 +469,84 @@ export const ShiftLoginModal: React.FC<ShiftLoginModalProps> = ({
 
               {renderKeypad(setCountedInput)}
 
-              <div className="row-actions" style={{ gap: 8, marginTop: 4 }}>
-                {isSameManagerShift && (
-                  <button
-                    type="button"
-                    className="btn btn-primary"
-                    style={{ flex: 1, justifyContent: 'center', height: 42 }}
-                    onClick={() => {
-                      dismissShiftCheckOnLogin();
-                      onShowToast(`Continuing shift as ${loggedInDisplayName}`);
-                    }}
-                  >
-                    <CheckCircle2 size={15} /> Continue Shift
-                  </button>
-                )}
-                <button
-                  type="button"
-                  className={`btn ${isSameManagerShift ? 'btn-secondary' : 'btn-primary'}`}
-                  style={{ flex: 1, justifyContent: 'center', height: 42 }}
-                  onClick={() => {
-                    const val = Math.max(0, parseFloat(countedInput) || 0);
-                    const outBy = hasMultipleCounterManagers ? handedOverBy || undefined : undefined;
-                    closeShift(val, outBy);
-                    setOpeningInput(String(val));
-                    onShowToast(
-                      `Previous shift closed (${outBy || loggedInDisplayName || 'Staff'}) with counted cash ${formatCurrency(val)}`
-                    );
+              {confirmRestart ? (
+                <div
+                  className="card stack-sm"
+                  style={{
+                    background: '#fef2f2',
+                    border: '1px solid #fecaca',
+                    padding: '10px 12px',
+                    marginTop: 4,
                   }}
                 >
-                  <CheckCircle2 size={15} /> {isSameManagerShift ? 'Close & Restart' : 'Close & Continue'}
-                </button>
-              </div>
+                  <div style={{ fontSize: 13, fontWeight: 700, color: '#991b1b' }}>
+                    Are you sure you want to close &amp; restart the shift?
+                  </div>
+                  <div className="row-actions" style={{ gap: 8 }}>
+                    <button
+                      type="button"
+                      className="btn btn-ghost"
+                      style={{ flex: 1, justifyContent: 'center', height: 38 }}
+                      onClick={() => setConfirmRestart(false)}
+                    >
+                      Cancel
+                    </button>
+                    <button
+                      type="button"
+                      className="btn btn-danger"
+                      style={{ flex: 1, justifyContent: 'center', height: 38 }}
+                      onClick={() => {
+                        const val = Math.max(0, parseFloat(countedInput) || 0);
+                        const outBy = hasMultipleCounterManagers ? handedOverBy || undefined : undefined;
+                        closeShift(val, outBy);
+                        setOpeningInput(String(val));
+                        setConfirmRestart(false);
+                        onShowToast(
+                          `Previous shift closed (${outBy || loggedInDisplayName || 'Staff'}) with counted cash ${formatCurrency(val)}`
+                        );
+                      }}
+                    >
+                      <CheckCircle2 size={15} /> Yes, Restart Shift
+                    </button>
+                  </div>
+                </div>
+              ) : (
+                <div className="row-actions" style={{ gap: 8, marginTop: 4 }}>
+                  {canContinueShift && (
+                    <button
+                      type="button"
+                      className="btn btn-primary"
+                      style={{ flex: 1, justifyContent: 'center', height: 42 }}
+                      onClick={() => {
+                        dismissShiftCheckOnLogin();
+                        onShowToast(`Continuing shift as ${loggedInDisplayName}`);
+                      }}
+                    >
+                      <CheckCircle2 size={15} /> Continue Shift (Enter)
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    className={`btn ${canContinueShift ? 'btn-secondary' : 'btn-primary'}`}
+                    style={{ flex: 1, justifyContent: 'center', height: 42 }}
+                    onClick={() => {
+                      if (canContinueShift) {
+                        setConfirmRestart(true);
+                      } else {
+                        const val = Math.max(0, parseFloat(countedInput) || 0);
+                        const outBy = hasMultipleCounterManagers ? handedOverBy || undefined : undefined;
+                        closeShift(val, outBy);
+                        setOpeningInput(String(val));
+                        onShowToast(
+                          `Previous shift closed (${outBy || loggedInDisplayName || 'Staff'}) with counted cash ${formatCurrency(val)}`
+                        );
+                      }
+                    }}
+                  >
+                    <CheckCircle2 size={15} /> {canContinueShift ? 'Close & Restart' : 'Close & Continue'}
+                  </button>
+                </div>
+              )}
             </div>
           ) : (
             <div className="stack-sm">

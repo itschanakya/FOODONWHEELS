@@ -6,6 +6,7 @@ import type {
   RecipeLine,
   Role,
   StockBatch,
+  Unit,
 } from '../types';
 
 export type ExpiryStatus = 'expired' | '1d' | '3d' | '7d' | 'ok';
@@ -221,6 +222,41 @@ export function computeDayEndRows(
       varianceValue,
     };
   });
+}
+
+export function getUnitFactor(unit: Unit | string): number {
+  if (unit === 'g' || unit === 'ml') return 1000;
+  return 1;
+}
+
+export function getDisplayUnit(unit: Unit | string): string {
+  if (unit === 'g') return 'Kg';
+  if (unit === 'ml') return 'L';
+  return unit;
+}
+
+export function toDisplayQty(baseQty: number, unit: Unit | string): number {
+  if (!Number.isFinite(baseQty)) return 0;
+  const factor = getUnitFactor(unit);
+  return Number((baseQty / factor).toFixed(3));
+}
+
+export function toBaseQty(displayQty: number, unit: Unit | string): number {
+  if (!Number.isFinite(displayQty)) return 0;
+  const factor = getUnitFactor(unit);
+  return Number((displayQty * factor).toFixed(3));
+}
+
+export function toDisplayRate(costPerBaseUnit: number, unit: Unit | string): number {
+  if (!Number.isFinite(costPerBaseUnit)) return 0;
+  const factor = getUnitFactor(unit);
+  return Number((costPerBaseUnit * factor).toFixed(2));
+}
+
+export function toBaseRate(costPerDisplayUnit: number, unit: Unit | string): number {
+  if (!Number.isFinite(costPerDisplayUnit)) return 0;
+  const factor = getUnitFactor(unit);
+  return Number((costPerDisplayUnit / factor).toFixed(6));
 }
 
 export function formatDoubleDigit(value: number): string {
