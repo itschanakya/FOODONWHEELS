@@ -1293,13 +1293,14 @@ export const DayEndReportScreen: React.FC<DayEndReportScreenProps> = ({ onShowTo
         <table className="data-table inv-colorful-table">
           <thead>
             <tr>
-              <th style={{ width: '20%' }}>Ingredient</th>
-              <th align="right" style={{ width: '10%' }}>Opening</th>
-              <th align="right" style={{ width: '10%' }}>Received</th>
-              {!isMainStoreSelected && <th align="right" style={{ width: '10%' }}>Sold</th>}
-              <th align="right" style={{ width: '10%' }}>Wastage</th>
+              <th style={{ width: '19%' }}>Ingredient</th>
+              <th align="right" style={{ width: '9%' }}>Opening</th>
+              <th align="right" style={{ width: '9%' }}>Received</th>
+              {!isMainStoreSelected && <th align="right" style={{ width: '9%' }}>Sold</th>}
+              <th align="right" style={{ width: '9%' }}>Wastage</th>
               <th align="right" style={{ width: '12%' }}>Expected Closing</th>
-              <th align="right" style={{ width: '16%' }}>Physical Count</th>
+              <th align="right" style={{ width: '12%' }}>Physical Count</th>
+              <th style={{ width: '9%', textAlign: 'center' }}>Stock OK</th>
               <th align="right" style={{ width: '12%' }}>Shrinkage / Var</th>
             </tr>
           </thead>
@@ -1347,18 +1348,7 @@ export const DayEndReportScreen: React.FC<DayEndReportScreenProps> = ({ onShowTo
                 </td>
                 <td align="right">
                   {isManager ? (
-                    <div className="row-actions" style={{ justifyContent: 'flex-end', gap: 6 }}>
-                      <strong style={numStyle}>{renderQty(toDisplayQty(r.physicalCount, u), du)}</strong>
-                      {isStockOkChecked && (
-                        <span
-                          className="pill pill-green"
-                          title="Counter verified stock is OK today"
-                          style={{ fontSize: 11, padding: '2px 7px' }}
-                        >
-                          <Check size={12} /> OK
-                        </span>
-                      )}
-                    </div>
+                    <strong style={numStyle}>{renderQty(toDisplayQty(r.physicalCount, u), du)}</strong>
                   ) : (
                     <div className="row-actions" style={{ justifyContent: 'flex-end', gap: 6, flexWrap: 'nowrap' }}>
                       <input
@@ -1386,47 +1376,63 @@ export const DayEndReportScreen: React.FC<DayEndReportScreenProps> = ({ onShowTo
                       >
                         {du}
                       </span>
-                      <button
-                        type="button"
-                        className="btn btn-sm"
-                        title={
-                          isStockOkChecked
-                            ? 'Stock verified OK today (click to undo)'
-                            : 'Tick to confirm stock is OK (matches Expected Closing)'
-                        }
-                        aria-label={
-                          isStockOkChecked
-                            ? `${r.ingredient.name} stock verified OK`
-                            : `Confirm ${r.ingredient.name} stock is OK`
-                        }
-                        style={{
-                          padding: '5px 8px',
-                          minWidth: 32,
-                          height: 32,
-                          borderRadius: 8,
-                          background: isStockOkChecked ? '#16a34a' : '#dcfce7',
-                          color: isStockOkChecked ? '#ffffff' : '#15803d',
-                          border: `1.5px solid ${isStockOkChecked ? '#15803d' : '#86efac'}`,
-                          boxShadow: isStockOkChecked ? '0 1px 4px rgba(22, 163, 74, 0.28)' : 'none',
-                        }}
-                        onClick={() => {
-                          if (isStockOkChecked) {
-                            setPhysicalCountCheck(r.ingredient.id, null);
-                            onShowToast(`${r.ingredient.name} check cleared`);
-                          } else {
-                            setPhysicalCount(
-                              r.ingredient.id,
-                              Math.max(0, r.expectedClosing)
-                            );
-                            setPhysicalCountCheck(r.ingredient.id, todayIsoDate);
-                            onShowToast(`${r.ingredient.name} stock verified OK`);
-                          }
-                        }}
-                      >
-                        <Check size={15} strokeWidth={2.75} />
-                        {isStockOkChecked && <span style={{ fontSize: 11, fontWeight: 700 }}>OK</span>}
-                      </button>
                     </div>
+                  )}
+                </td>
+                <td align="center">
+                  {isManager ? (
+                    isStockOkChecked ? (
+                      <span
+                        className="pill pill-green"
+                        title="Counter verified stock is OK today"
+                        style={{ fontSize: 11, padding: '2px 7px' }}
+                      >
+                        <Check size={12} /> OK
+                      </span>
+                    ) : (
+                      <span className="muted">—</span>
+                    )
+                  ) : (
+                    <button
+                      type="button"
+                      className="btn btn-sm"
+                      title={
+                        isStockOkChecked
+                          ? 'Stock verified OK today (click to undo)'
+                          : 'Tick to confirm stock is OK (matches Expected Closing)'
+                      }
+                      aria-label={
+                        isStockOkChecked
+                          ? `${r.ingredient.name} stock verified OK`
+                          : `Confirm ${r.ingredient.name} stock is OK`
+                      }
+                      style={{
+                        padding: '5px 8px',
+                        minWidth: 32,
+                        height: 32,
+                        borderRadius: 8,
+                        background: isStockOkChecked ? '#16a34a' : '#dcfce7',
+                        color: isStockOkChecked ? '#ffffff' : '#15803d',
+                        border: `1.5px solid ${isStockOkChecked ? '#15803d' : '#86efac'}`,
+                        boxShadow: isStockOkChecked ? '0 1px 4px rgba(22, 163, 74, 0.28)' : 'none',
+                      }}
+                      onClick={() => {
+                        if (isStockOkChecked) {
+                          setPhysicalCountCheck(r.ingredient.id, null);
+                          onShowToast(`${r.ingredient.name} check cleared`);
+                        } else {
+                          setPhysicalCount(
+                            r.ingredient.id,
+                            Math.max(0, r.expectedClosing)
+                          );
+                          setPhysicalCountCheck(r.ingredient.id, todayIsoDate);
+                          onShowToast(`${r.ingredient.name} stock verified OK`);
+                        }
+                      }}
+                    >
+                      <Check size={15} strokeWidth={2.75} />
+                      {isStockOkChecked && <span style={{ fontSize: 11, fontWeight: 700 }}>OK</span>}
+                    </button>
                   )}
                 </td>
                 <td align="right">
