@@ -977,6 +977,31 @@ function applyCloudAuth(remoteState) {
   }
 }
 
+let cloudSyncLastErrMsg = '';
+let cloudSyncLastErrAt = 0;
+let cloudSyncBackoffUntil = 0;
+
+function logCloudSyncError(kind, err) {
+  const msg = String(err?.message || err || 'unknown error');
+  const now = Date.now();
+  // Suppress repeated identical errors for 5 minutes so offline terminals stay clean
+  if (msg !== cloudSyncLastErrMsg || now - cloudSyncLastErrAt > 5 * 60 * 1000) {
+    console.error(`[CloudSync] ${kind} failed (offline/retrying quietly): ${msg}`);
+    cloudSyncLastErrMsg = msg;
+    cloudSyncLastErrAt = now;
+  }
+  cloudSyncBackoffUntil = now + 30_000;
+}
+
+function clearCloudSyncError() {
+  if (cloudSyncLastErrMsg) {
+    console.log('[CloudSync] reconnected to TiDB Cloud');
+    cloudSyncLastErrMsg = '';
+    cloudSyncLastErrAt = 0;
+    cloudSyncBackoffUntil = 0;
+  }
+}
+
 function scheduleCloudPush() {
   if (!isCloudConfigured()) return;
   cloudLocalDirty = true;
@@ -993,8 +1018,9 @@ function scheduleCloudPush() {
       await pushCloudState(readCloudPayload(), ts);
       lastCloudSyncAt = ts;
       cloudLocalDirty = false;
+      clearCloudSyncError();
     } catch (err) {
-      console.error('[CloudSync] push failed:', err?.message || err);
+      logCloudSyncError('push', err);
     } finally {
       cloudSyncInFlight = false;
     }
@@ -1003,6 +1029,7 @@ function scheduleCloudPush() {
 
 async function pullFromCloudOnce() {
   if (!isCloudConfigured() || cloudSyncInFlight) return;
+  if (Date.now() < cloudSyncBackoffUntil) return;
   cloudSyncInFlight = true;
   try {
     if (cloudLocalDirty) {
@@ -1010,9 +1037,11 @@ async function pullFromCloudOnce() {
       await pushCloudState(readCloudPayload(), ts);
       lastCloudSyncAt = ts;
       cloudLocalDirty = false;
+      clearCloudSyncError();
       return;
     }
     const remote = await pullCloudState();
+    clearCloudSyncError();
     // Re-check dirty flag after network await so a bill saved mid-pull is never overwritten by stale cloud state
     if (cloudLocalDirty) {
       return;
@@ -1030,7 +1059,7 @@ async function pullFromCloudOnce() {
       lastCloudSyncAt = remote.updatedAt;
     }
   } catch (err) {
-    console.error('[CloudSync] pull failed:', err?.message || err);
+    logCloudSyncError('pull', err);
   } finally {
     cloudSyncInFlight = false;
   }
