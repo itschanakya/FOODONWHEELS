@@ -1,5 +1,4 @@
-import React, { useEffect, useRef, useState } from 'react';
-import QRCode from 'qrcode';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Banknote,
   CheckCircle2,
@@ -12,6 +11,7 @@ import {
   X,
 } from 'lucide-react';
 import { usePos } from '../store/PosContext';
+import { DesignerQrCode } from './DesignerQrCode';
 import type { PaymentMode, PaymentSplit } from '../types';
 import type { CustomerDisplayItem } from './CustomerDisplayScreen';
 import { formatCurrency } from '../utils/inventory';
@@ -65,7 +65,6 @@ export const PaymentModal: React.FC<PaymentModalProps> = ({
       cashInputRef.current?.focus();
     }
   }, [mode]);
-  const [upiQrUrl, setUpiQrUrl] = useState('');
 
   // Split state
   const [splitCash, setSplitCash] = useState<string>(
@@ -183,19 +182,17 @@ export const PaymentModal: React.FC<PaymentModalProps> = ({
     appSettings.payeeName,
   ]);
 
-  useEffect(() => {
-    if (mode !== 'UPI') return;
-    const upiUri = `upi://pay?pa=${encodeURIComponent(
-      appSettings.upiId
-    )}&pn=${encodeURIComponent(
-      appSettings.payeeName
-    )}&am=${grandTotal.toFixed(2)}&cu=INR&tn=${encodeURIComponent(
-      'Food on Wheels POS'
-    )}`;
-    QRCode.toDataURL(upiUri, { width: 200, margin: 1 })
-      .then((url) => setUpiQrUrl(url))
-      .catch(() => setUpiQrUrl(''));
-  }, [mode, grandTotal, appSettings.upiId, appSettings.payeeName]);
+  const upiUri = useMemo(
+    () =>
+      `upi://pay?pa=${encodeURIComponent(
+        appSettings.upiId
+      )}&pn=${encodeURIComponent(
+        appSettings.payeeName
+      )}&am=${grandTotal.toFixed(2)}&cu=INR&tn=${encodeURIComponent(
+        'Food on Wheels POS'
+      )}`,
+    [grandTotal, appSettings.upiId, appSettings.payeeName]
+  );
 
   const canConfirm =
     (mode === 'Cash' && tenderedNum >= grandTotal - 0.01) ||
@@ -515,15 +512,22 @@ export const PaymentModal: React.FC<PaymentModalProps> = ({
           {mode === 'UPI' && (
             <div className="upi-box">
               <div className="qr-sim">
-                {upiQrUrl ? (
-                  <img
-                    src={upiQrUrl}
+                <div
+                  style={{
+                    padding: 6,
+                    background: 'linear-gradient(135deg, #10b981 0%, #2563eb 50%, #dc2626 100%)',
+                    borderRadius: 16,
+                    boxShadow: '0 8px 20px rgba(16, 185, 129, 0.22)',
+                    display: 'inline-block',
+                  }}
+                >
+                  <DesignerQrCode
+                    value={upiUri}
+                    variant="payment"
                     alt="Dynamic UPI QR"
-                    style={{ width: 165, height: 165, borderRadius: 8 }}
+                    sizeStyle={{ width: 165, height: 165 }}
                   />
-                ) : (
-                  <QrCode size={84} strokeWidth={1.5} />
-                )}
+                </div>
                 <div className="qr-amount">{formatCurrency(grandTotal)}</div>
                 <div className="muted">
                   UPI: <strong>{appSettings.upiId}</strong>

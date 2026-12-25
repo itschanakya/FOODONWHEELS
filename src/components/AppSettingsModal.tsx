@@ -1,5 +1,4 @@
 import React, { useEffect, useState } from 'react';
-import QRCode from 'qrcode';
 import {
   Activity,
   Building2,
@@ -31,6 +30,8 @@ import {
   X,
 } from 'lucide-react';
 import { usePos } from '../store/PosContext';
+import { DesignerQrCode } from './DesignerQrCode';
+import { generateColorfulUpiPosterPng } from '../utils/upiPosterPng';
 import { apiFetch } from '../utils/api';
 import type { AppSettings, Role, StaffUser, UserLoginLog, WastageLog } from '../types';
 import { formatCurrency, formatDate } from '../utils/inventory';
@@ -150,7 +151,7 @@ export const AppSettingsScreen: React.FC<AppSettingsScreenProps> = ({
   const [section, setSection] = useState<SettingsSection>('payment');
   const [form, setForm] = useState<AppSettings>({ ...appSettings });
   const [dirty, setDirty] = useState(false);
-  const [upiQrUrl, setUpiQrUrl] = useState('');
+  const [downloadingQr, setDownloadingQr] = useState(false);
 
   useEffect(() => {
     if (!dirty) {
@@ -179,15 +180,27 @@ export const AppSettingsScreen: React.FC<AppSettingsScreenProps> = ({
     form.upiId.trim() || 'foodonwheels@okicici'
   )}&pn=${encodeURIComponent(form.payeeName.trim() || 'Food on Wheels')}&cu=INR`;
 
-  useEffect(() => {
-    QRCode.toDataURL(upiUri, {
-      width: 240,
-      margin: 2,
-      color: { dark: '#0f172a', light: '#ffffff' },
-    })
-      .then((url) => setUpiQrUrl(url))
-      .catch(() => setUpiQrUrl(''));
-  }, [upiUri]);
+  const handleDownloadUpiPoster = async () => {
+    setDownloadingQr(true);
+    try {
+      const dataUrl = await generateColorfulUpiPosterPng({
+        upiUri,
+        upiId: form.upiId.trim() || 'foodonwheels@okicici',
+        cartName: form.cartName.trim() || 'Food on Wheels',
+        payeeName: form.payeeName.trim() || form.cartName.trim() || 'Food on Wheels',
+      });
+      const link = document.createElement('a');
+      link.href = dataUrl;
+      link.download = 'food-on-wheels-upi-qr-poster.png';
+      document.body.appendChild(link);
+      link.click();
+      document.body.removeChild(link);
+    } catch {
+      onShowToast('Could not generate UPI QR poster PNG.');
+    } finally {
+      setDownloadingQr(false);
+    }
+  };
 
   const handleSave = (e: React.FormEvent) => {
     e.preventDefault();
@@ -586,28 +599,31 @@ export const AppSettingsScreen: React.FC<AppSettingsScreenProps> = ({
               <div className="card pad-md qr-portal-box" style={{ justifyContent: 'center' }}>
                 <h3 style={{ margin: 0 }}>Merchant UPI QR Code</h3>
                 <div className="muted">Scan to pay {form.payeeName}</div>
-                {upiQrUrl && (
-                  <img
-                    src={upiQrUrl}
+                <div
+                  style={{
+                    padding: 8,
+                    background: 'linear-gradient(135deg, #10b981 0%, #2563eb 50%, #dc2626 100%)',
+                    borderRadius: 18,
+                    boxShadow: '0 10px 24px rgba(16, 185, 129, 0.22)',
+                  }}
+                >
+                  <DesignerQrCode
+                    value={upiUri}
+                    variant="payment"
                     alt="Merchant UPI Payment QR"
-                    style={{
-                      width: 210,
-                      height: 210,
-                      borderRadius: 10,
-                      border: '1px solid var(--border)',
-                    }}
+                    sizeStyle={{ width: 210, height: 210 }}
                   />
-                )}
+                </div>
                 <div style={{ fontWeight: 700, fontSize: 14 }}>{form.upiId}</div>
-                {upiQrUrl && (
-                  <a
-                    href={upiQrUrl}
-                    download="food-on-wheels-upi-qr.png"
-                    className="btn btn-primary btn-sm"
-                  >
-                    <Download size={14} /> Download UPI QR PNG
-                  </a>
-                )}
+                <button
+                  type="button"
+                  className="btn btn-primary btn-sm"
+                  disabled={downloadingQr}
+                  onClick={handleDownloadUpiPoster}
+                >
+                  <Download size={14} />{' '}
+                  {downloadingQr ? 'Generating Poster...' : 'Download UPI QR PNG'}
+                </button>
               </div>
             </div>
           )}
