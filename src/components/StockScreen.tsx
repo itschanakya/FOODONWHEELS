@@ -9,6 +9,7 @@ import {
 } from 'lucide-react';
 import { usePos } from '../store/PosContext';
 import type { Ingredient } from '../types';
+import { ReceiveStockView } from './ReceiveStockView';
 import {
   daysUntilExpiry,
   expandCartToRecipeTotals,
@@ -22,7 +23,6 @@ import {
   getExpiryStatus,
   getNetStockBalance,
   isDirectMenuIngredientId,
-  toBaseQty,
   toDisplayQty,
   toDisplayRate,
 } from '../utils/inventory';
@@ -58,7 +58,6 @@ export const StockScreen: React.FC<StockScreenProps> = ({ onShowToast }) => {
     menuItems = [],
     modifiers = [],
     appSettings,
-    receiveStockBatch,
     moveExpiredBatchToWastage,
   } = usePos();
 
@@ -92,16 +91,9 @@ export const StockScreen: React.FC<StockScreenProps> = ({ onShowToast }) => {
   const [statusFilter, setStatusFilter] = useState<'All' | 'Low' | 'Expiring' | 'Expired'>('All');
   const [showExpiryAlerts, setShowExpiryAlerts] = useState(false);
 
-  // Receive Stock Modal
-  const [showReceive, setShowReceive] = useState(false);
-  const [recIngId, setRecIngId] = useState(ingredients[0]?.id || '');
-  const [recBatchNo, setRecBatchNo] = useState('');
-  const [recQty, setRecQty] = useState('20');
-  const [recExpiry, setRecExpiry] = useState(() => {
-    const d = new Date();
-    d.setDate(d.getDate() + 14);
-    return d.toISOString().slice(0, 10);
-  });
+  // Receive Stock View (Demand-style UI)
+  const [viewMode, setViewMode] = useState<'stock' | 'receive'>('stock');
+  const [focusReceiveIngId, setFocusReceiveIngId] = useState<string | null>(null);
 
   const activeLocArg = canViewAllLocations
     ? locFilter === 'all'
@@ -175,29 +167,24 @@ export const StockScreen: React.FC<StockScreenProps> = ({ onShowToast }) => {
     });
   }, [ingredients, batches, ledger, catFilter, search, statusFilter, activeLocArg]);
 
-  const openReceiveFor = (ingredientId: string) => {
-    setRecIngId(ingredientId);
-    setRecBatchNo(`GRN-${Math.floor(100 + Math.random() * 900)}`);
-    setRecQty('20');
-    setShowReceive(true);
+  const openReceiveFor = (ingredientId?: string) => {
+    setFocusReceiveIngId(ingredientId || null);
+    setViewMode('receive');
   };
 
-  const handleReceive = () => {
-    const qty = parseFloat(recQty);
-    const recIng = ingredients.find((i) => i.id === recIngId);
-    if (!recIngId || !recBatchNo.trim() || !(qty > 0) || !recExpiry) return;
-    const baseQty = toBaseQty(qty, recIng?.unit || 'pcs');
-    receiveStockBatch(
-      recIngId,
-      recBatchNo.trim(),
-      baseQty,
-      recExpiry,
-      activeLocArg || activeCounterId
+  if (viewMode === 'receive') {
+    return (
+      <ReceiveStockView
+        initialLocationId={activeLocArg}
+        focusIngredientId={focusReceiveIngId}
+        onBack={() => {
+          setViewMode('stock');
+          setFocusReceiveIngId(null);
+        }}
+        onShowToast={onShowToast}
+      />
     );
-    onShowToast(`Received +${qty} ${getDisplayUnit(recIng?.unit || 'pcs')} (Batch ${recBatchNo})`);
-    setShowReceive(false);
-    setRecBatchNo('');
-  };
+  }
 
   return (
     <div className="page-container">
@@ -211,7 +198,7 @@ export const StockScreen: React.FC<StockScreenProps> = ({ onShowToast }) => {
         <div className="row-actions">
           <button
             className="btn btn-primary"
-            onClick={() => openReceiveFor(ingredients[0]?.id || '')}
+            onClick={() => openReceiveFor()}
           >
             <PackagePlus size={16} /> Receive Stock (GRN)
           </button>
@@ -593,77 +580,6 @@ export const StockScreen: React.FC<StockScreenProps> = ({ onShowToast }) => {
         </table>
       </div>
       </div>
-
-      {/* Receive Stock Modal */}
-      {showReceive && (
-        <div className="modal-backdrop" onClick={() => setShowReceive(false)}>
-          <div className="modal-card" onClick={(e) => e.stopPropagation()}>
-            <div className="modal-header">
-              <h3>Receive Stock Batch (GRN)</h3>
-            </div>
-            <div className="stack-md">
-              <label className="field">
-                <span>Ingredient</span>
-                <select
-                  className="input"
-                  value={recIngId}
-                  onChange={(e) => setRecIngId(e.target.value)}
-                >
-                  {ingredients.map((i) => (
-                    <option key={i.id} value={i.id}>
-                      {i.name} ({getDisplayUnit(i.unit)})
-                    </option>
-                  ))}
-                </select>
-              </label>
-              <div className="grid-2">
-                <label className="field">
-                  <span>Batch No</span>
-                  <input
-                    className="input"
-                    value={recBatchNo}
-                    onChange={(e) => setRecBatchNo(e.target.value)}
-                    placeholder="e.g. NG-405"
-                  />
-                </label>
-                <label className="field">
-                  <span>
-                    Quantity ({getDisplayUnit(ingredients.find((i) => i.id === recIngId)?.unit || 'pcs')})
-                  </span>
-                  <input
-                    type="number"
-                    step="any"
-                    min="0"
-                    className="input"
-                    value={recQty}
-                    onChange={(e) => setRecQty(e.target.value)}
-                  />
-                </label>
-              </div>
-              <label className="field">
-                <span>Expiry Date</span>
-                <input
-                  type="date"
-                  className="input"
-                  value={recExpiry}
-                  onChange={(e) => setRecExpiry(e.target.value)}
-                />
-              </label>
-            </div>
-            <div className="modal-actions">
-              <button
-                className="btn btn-ghost"
-                onClick={() => setShowReceive(false)}
-              >
-                Cancel
-              </button>
-              <button className="btn btn-primary" onClick={handleReceive}>
-                Add Batch to Ledger
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
     </div>
   );
 };
