@@ -217,6 +217,7 @@ function readFullState() {
     auditLogs,
     heldBills: kv.heldBills || [],
     physicalCounts: kv.physicalCounts || {},
+    physicalCountChecks: kv.physicalCountChecks || {},
     shift: kv.shift || { isOpen: true, openedAt: new Date().toISOString(), openingCash: 2000 },
     appSettings: kv.appSettings || null,
     locations: kv.locations || null,
@@ -860,6 +861,7 @@ function writeStateToSqlite(s, { replaceBills = true } = {}) {
     const insKv = db.prepare('INSERT OR REPLACE INTO app_kv (key, value_json) VALUES (?, ?)');
     insKv.run('heldBills', JSON.stringify(s.heldBills || []));
     insKv.run('physicalCounts', JSON.stringify(s.physicalCounts || {}));
+    if (s.physicalCountChecks) insKv.run('physicalCountChecks', JSON.stringify(s.physicalCountChecks));
     insKv.run('shift', JSON.stringify(s.shift || {}));
     if (s.appSettings) insKv.run('appSettings', JSON.stringify(s.appSettings));
     if (s.locations) insKv.run('locations', JSON.stringify(s.locations));

@@ -65,7 +65,9 @@ export const DayEndReportScreen: React.FC<DayEndReportScreenProps> = ({ onShowTo
     ledger,
     wastageLogs,
     physicalCounts,
+    physicalCountChecks = {},
     setPhysicalCount,
+    setPhysicalCountCheck,
     auditLogs,
     counterProperties = [],
     addCounterProperty,
@@ -1291,13 +1293,13 @@ export const DayEndReportScreen: React.FC<DayEndReportScreenProps> = ({ onShowTo
         <table className="data-table inv-colorful-table">
           <thead>
             <tr>
-              <th style={{ width: '22%' }}>Ingredient</th>
+              <th style={{ width: '20%' }}>Ingredient</th>
               <th align="right" style={{ width: '10%' }}>Opening</th>
-              <th align="right" style={{ width: '11%' }}>Received</th>
-              {!isMainStoreSelected && <th align="right" style={{ width: '11%' }}>Sold</th>}
+              <th align="right" style={{ width: '10%' }}>Received</th>
+              {!isMainStoreSelected && <th align="right" style={{ width: '10%' }}>Sold</th>}
               <th align="right" style={{ width: '10%' }}>Wastage</th>
               <th align="right" style={{ width: '12%' }}>Expected Closing</th>
-              <th align="right" style={{ width: '12%' }}>Physical Count</th>
+              <th align="right" style={{ width: '16%' }}>Physical Count</th>
               <th align="right" style={{ width: '12%' }}>Shrinkage / Var</th>
             </tr>
           </thead>
@@ -1307,6 +1309,9 @@ export const DayEndReportScreen: React.FC<DayEndReportScreenProps> = ({ onShowTo
               const du = getDisplayUnit(u);
               const dispClosing = toDisplayQty(r.expectedClosing, u);
               const dispVar = toDisplayQty(r.varianceQty, u);
+              const isStockOkChecked =
+                physicalCountChecks[r.ingredient.id] === todayIsoDate &&
+                r.varianceQty === 0;
               const numStyle: React.CSSProperties = {
                 fontSize: 14,
                 fontWeight: 700,
@@ -1342,9 +1347,20 @@ export const DayEndReportScreen: React.FC<DayEndReportScreenProps> = ({ onShowTo
                 </td>
                 <td align="right">
                   {isManager ? (
-                    <strong style={numStyle}>{renderQty(toDisplayQty(r.physicalCount, u), du)}</strong>
-                  ) : (
                     <div className="row-actions" style={{ justifyContent: 'flex-end', gap: 6 }}>
+                      <strong style={numStyle}>{renderQty(toDisplayQty(r.physicalCount, u), du)}</strong>
+                      {isStockOkChecked && (
+                        <span
+                          className="pill pill-green"
+                          title="Counter verified stock is OK today"
+                          style={{ fontSize: 11, padding: '2px 7px' }}
+                        >
+                          <Check size={12} /> OK
+                        </span>
+                      )}
+                    </div>
+                  ) : (
+                    <div className="row-actions" style={{ justifyContent: 'flex-end', gap: 6, flexWrap: 'nowrap' }}>
                       <input
                         type="number"
                         step="any"
@@ -1370,6 +1386,46 @@ export const DayEndReportScreen: React.FC<DayEndReportScreenProps> = ({ onShowTo
                       >
                         {du}
                       </span>
+                      <button
+                        type="button"
+                        className="btn btn-sm"
+                        title={
+                          isStockOkChecked
+                            ? 'Stock verified OK today (click to undo)'
+                            : 'Tick to confirm stock is OK (matches Expected Closing)'
+                        }
+                        aria-label={
+                          isStockOkChecked
+                            ? `${r.ingredient.name} stock verified OK`
+                            : `Confirm ${r.ingredient.name} stock is OK`
+                        }
+                        style={{
+                          padding: '5px 8px',
+                          minWidth: 32,
+                          height: 32,
+                          borderRadius: 8,
+                          background: isStockOkChecked ? '#16a34a' : '#dcfce7',
+                          color: isStockOkChecked ? '#ffffff' : '#15803d',
+                          border: `1.5px solid ${isStockOkChecked ? '#15803d' : '#86efac'}`,
+                          boxShadow: isStockOkChecked ? '0 1px 4px rgba(22, 163, 74, 0.28)' : 'none',
+                        }}
+                        onClick={() => {
+                          if (isStockOkChecked) {
+                            setPhysicalCountCheck(r.ingredient.id, null);
+                            onShowToast(`${r.ingredient.name} check cleared`);
+                          } else {
+                            setPhysicalCount(
+                              r.ingredient.id,
+                              Math.max(0, r.expectedClosing)
+                            );
+                            setPhysicalCountCheck(r.ingredient.id, todayIsoDate);
+                            onShowToast(`${r.ingredient.name} stock verified OK`);
+                          }
+                        }}
+                      >
+                        <Check size={15} strokeWidth={2.75} />
+                        {isStockOkChecked && <span style={{ fontSize: 11, fontWeight: 700 }}>OK</span>}
+                      </button>
                     </div>
                   )}
                 </td>

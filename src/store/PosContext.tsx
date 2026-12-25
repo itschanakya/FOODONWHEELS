@@ -108,6 +108,7 @@ interface PersistedState {
   customers: CustomerProfile[];
   onlineOrders: OnlineOrder[];
   physicalCounts: Record<string, number>;
+  physicalCountChecks?: Record<string, string>;
   shift: ShiftState;
   appSettings: AppSettings;
   locations: StoreLocation[];
@@ -269,6 +270,7 @@ function loadInitialState(): PersistedState {
     customers: SEED_CUSTOMERS,
     onlineOrders: SEED_ONLINE_ORDERS,
     physicalCounts: {},
+    physicalCountChecks: {},
     shift: SEED_SHIFT,
     appSettings: {
       cartName: CART_SETTINGS.cartName,
@@ -500,6 +502,7 @@ interface PosContextValue extends PersistedState {
   ) => void;
   moveExpiredBatchToWastage: (batchId: string) => void;
   setPhysicalCount: (ingredientId: string, count: number) => void;
+  setPhysicalCountCheck: (ingredientId: string, checkedDate: string | null) => void;
   closeShift: (countedCash: number, handedOverBy?: string) => void;
   reopenShift: (openingCash: number, handedOverBy?: string, takenOverBy?: string) => void;
   shiftCheckPending: boolean;
@@ -666,6 +669,7 @@ export const PosProvider: React.FC<{ children: React.ReactNode }> = ({ children 
             auditLogs: data.auditLogs ?? prev.auditLogs,
             heldBills: data.heldBills ?? prev.heldBills,
             physicalCounts: data.physicalCounts ?? prev.physicalCounts,
+            physicalCountChecks: data.physicalCountChecks ?? prev.physicalCountChecks ?? {},
             shift: data.shift ?? prev.shift,
             appSettings: data.appSettings
               ? { ...prev.appSettings, ...data.appSettings }
@@ -1769,13 +1773,33 @@ export const PosProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   };
 
   const setPhysicalCount = (ingredientId: string, count: number) => {
-    setState((prev) => ({
-      ...prev,
-      physicalCounts: {
-        ...prev.physicalCounts,
-        [ingredientId]: Math.max(0, count),
-      },
-    }));
+    setState((prev) => {
+      const nextChecks = { ...(prev.physicalCountChecks || {}) };
+      delete nextChecks[ingredientId];
+      return {
+        ...prev,
+        physicalCounts: {
+          ...prev.physicalCounts,
+          [ingredientId]: Math.max(0, count),
+        },
+        physicalCountChecks: nextChecks,
+      };
+    });
+  };
+
+  const setPhysicalCountCheck = (ingredientId: string, checkedDate: string | null) => {
+    setState((prev) => {
+      const nextChecks = { ...(prev.physicalCountChecks || {}) };
+      if (checkedDate) {
+        nextChecks[ingredientId] = checkedDate;
+      } else {
+        delete nextChecks[ingredientId];
+      }
+      return {
+        ...prev,
+        physicalCountChecks: nextChecks,
+      };
+    });
   };
 
   const createDemand = (
@@ -3568,6 +3592,7 @@ export const PosProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         logWastage,
         moveExpiredBatchToWastage,
         setPhysicalCount,
+        setPhysicalCountCheck,
         closeShift,
         reopenShift,
         addCashDeposit,
