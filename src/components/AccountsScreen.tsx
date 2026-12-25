@@ -99,8 +99,11 @@ export const AccountsScreen: React.FC<AccountsScreenProps> = ({ onShowToast }) =
     const modeMap: Record<string, number> = {};
 
     for (const b of validBills) {
+      const isNcvBill = Boolean(b.isNcv || b.payments.some((p) => p.mode === 'NCV'));
       grossSales += b.grandTotal;
-      taxableValue += b.subtotal - b.discountAmount;
+      if (!isNcvBill) {
+        taxableValue += b.subtotal - b.discountAmount;
+      }
       cgstTotal += b.cgstAmount;
       sgstTotal += b.sgstAmount;
       for (const p of b.payments) {
@@ -146,6 +149,7 @@ export const AccountsScreen: React.FC<AccountsScreenProps> = ({ onShowToast }) =
     >();
 
     for (const b of validBills) {
+      if (b.isNcv || b.payments.some((p) => p.mode === 'NCV')) continue;
       const factor = b.subtotal > 0 ? (b.subtotal - b.discountAmount) / b.subtotal : 1;
       for (const it of b.items) {
         const taxable = Number((it.lineTotal * factor).toFixed(2));

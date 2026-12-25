@@ -1,20 +1,8 @@
-import React, { useEffect, useRef, useState } from 'react';
-import { AccountsScreen } from './components/AccountsScreen';
-import { AppSettingsScreen } from './components/AppSettingsModal';
+import React, { Suspense, lazy, useEffect, useRef, useState } from 'react';
 import { BillingScreen } from './components/BillingScreen';
-import { BillsScreen } from './components/BillsScreen';
-import { CustomerMobilePortal } from './components/CustomerMobilePortal';
-import { CustomersScreen } from './components/CustomersScreen';
-import { CustomerDisplayScreen } from './components/CustomerDisplayScreen';
-import { DayEndReportScreen } from './components/DayEndReportScreen';
-import { DemandScreen } from './components/DemandScreen';
 import { LoginScreen } from './components/LoginScreen';
 import { PinSecurityPrompt } from './components/PinSecurityPrompt';
-import { OnlineOrdersScreen } from './components/OnlineOrdersScreen';
-import { OrdersScreen } from './components/OrdersScreen';
-import { RecipesScreen } from './components/RecipesScreen';
 import { ShiftLoginModal } from './components/ShiftLoginModal';
-import { StockScreen } from './components/StockScreen';
 import { BottomFooter, TopBar } from './components/TopBar';
 import { PosProvider, usePos } from './store/PosContext';
 import type { ScreenTab } from './types';
@@ -23,6 +11,57 @@ import {
   playDemandAcceptedSound,
   playOnlineOrderSound,
 } from './utils/notificationSound';
+
+const AccountsScreen = lazy(() =>
+  import('./components/AccountsScreen').then((m) => ({ default: m.AccountsScreen }))
+);
+const AppSettingsScreen = lazy(() =>
+  import('./components/AppSettingsModal').then((m) => ({ default: m.AppSettingsScreen }))
+);
+const BillsScreen = lazy(() =>
+  import('./components/BillsScreen').then((m) => ({ default: m.BillsScreen }))
+);
+const CustomerMobilePortal = lazy(() =>
+  import('./components/CustomerMobilePortal').then((m) => ({
+    default: m.CustomerMobilePortal,
+  }))
+);
+const CustomersScreen = lazy(() =>
+  import('./components/CustomersScreen').then((m) => ({ default: m.CustomersScreen }))
+);
+const CustomerDisplayScreen = lazy(() =>
+  import('./components/CustomerDisplayScreen').then((m) => ({
+    default: m.CustomerDisplayScreen,
+  }))
+);
+const DayEndReportScreen = lazy(() =>
+  import('./components/DayEndReportScreen').then((m) => ({
+    default: m.DayEndReportScreen,
+  }))
+);
+const DemandScreen = lazy(() =>
+  import('./components/DemandScreen').then((m) => ({ default: m.DemandScreen }))
+);
+const OnlineOrdersScreen = lazy(() =>
+  import('./components/OnlineOrdersScreen').then((m) => ({
+    default: m.OnlineOrdersScreen,
+  }))
+);
+const OrdersScreen = lazy(() =>
+  import('./components/OrdersScreen').then((m) => ({ default: m.OrdersScreen }))
+);
+const RecipesScreen = lazy(() =>
+  import('./components/RecipesScreen').then((m) => ({ default: m.RecipesScreen }))
+);
+const StockScreen = lazy(() =>
+  import('./components/StockScreen').then((m) => ({ default: m.StockScreen }))
+);
+
+const ScreenFallback = () => (
+  <div className="card pad-md muted" style={{ margin: 16, textAlign: 'center' }}>
+    Loading screen…
+  </div>
+);
 
 const PosShell: React.FC = () => {
   const {
@@ -242,14 +281,16 @@ const PosShell: React.FC = () => {
           onUpdateCart={updatePortalCart}
         />
         {showPortalFromLogin && (
-          <CustomerMobilePortal
-            initialCart={portalCart}
-            onClose={() => setShowPortalFromLogin(false)}
-            onOrderPlaced={() => {
-              setPortalCart({});
-              setShowPortalFromLogin(false);
-            }}
-          />
+          <Suspense fallback={<ScreenFallback />}>
+            <CustomerMobilePortal
+              initialCart={portalCart}
+              onClose={() => setShowPortalFromLogin(false)}
+              onOrderPlaced={() => {
+                setPortalCart({});
+                setShowPortalFromLogin(false);
+              }}
+            />
+          </Suspense>
         )}
       </>
     );
@@ -265,34 +306,36 @@ const PosShell: React.FC = () => {
       />
 
       <main className="main-content">
-        {activeTab === 'billing' && role !== 'Manager' && role !== 'Admin' && (
-          <BillingScreen onShowToast={showToast} />
-        )}
-        {activeTab === 'orders' && <OrdersScreen onShowToast={showToast} />}
-        {activeTab === 'online' && (
-          <OnlineOrdersScreen
-            onShowToast={showToast}
-            onOpenBilling={
-              role !== 'Manager' && role !== 'Admin'
-                ? () => setActiveTab('billing')
-                : undefined
-            }
-          />
-        )}
-        {activeTab === 'bills' && <BillsScreen onShowToast={showToast} />}
-        {activeTab === 'demand' && <DemandScreen onShowToast={showToast} />}
-        {activeTab === 'stock' && role !== 'Counter' && <StockScreen onShowToast={showToast} />}
-        {activeTab === 'reports' && (
-          <DayEndReportScreen onShowToast={showToast} />
-        )}
-        {activeTab === 'recipes' && <RecipesScreen onShowToast={showToast} />}
-        {activeTab === 'customers' && <CustomersScreen onShowToast={showToast} />}
-        {activeTab === 'accounts' && role === 'Admin' && (
-          <AccountsScreen onShowToast={showToast} />
-        )}
-        {activeTab === 'settings' && (role === 'Manager' || role === 'Admin') && (
-          <AppSettingsScreen onShowToast={showToast} />
-        )}
+        <Suspense fallback={<ScreenFallback />}>
+          {activeTab === 'billing' && role !== 'Manager' && role !== 'Admin' && (
+            <BillingScreen onShowToast={showToast} />
+          )}
+          {activeTab === 'orders' && <OrdersScreen onShowToast={showToast} />}
+          {activeTab === 'online' && (
+            <OnlineOrdersScreen
+              onShowToast={showToast}
+              onOpenBilling={
+                role !== 'Manager' && role !== 'Admin'
+                  ? () => setActiveTab('billing')
+                  : undefined
+              }
+            />
+          )}
+          {activeTab === 'bills' && <BillsScreen onShowToast={showToast} />}
+          {activeTab === 'demand' && <DemandScreen onShowToast={showToast} />}
+          {activeTab === 'stock' && role !== 'Counter' && <StockScreen onShowToast={showToast} />}
+          {activeTab === 'reports' && (
+            <DayEndReportScreen onShowToast={showToast} />
+          )}
+          {activeTab === 'recipes' && <RecipesScreen onShowToast={showToast} />}
+          {activeTab === 'customers' && <CustomersScreen onShowToast={showToast} />}
+          {activeTab === 'accounts' && role === 'Admin' && (
+            <AccountsScreen onShowToast={showToast} />
+          )}
+          {activeTab === 'settings' && (role === 'Manager' || role === 'Admin') && (
+            <AppSettingsScreen onShowToast={showToast} />
+          )}
+        </Suspense>
       </main>
 
       {toast && <div className="toast no-print">{toast}</div>}
@@ -309,7 +352,11 @@ export function App() {
       : null;
 
   if (params?.get('customer-display') === '1') {
-    return <CustomerDisplayScreen />;
+    return (
+      <Suspense fallback={<ScreenFallback />}>
+        <CustomerDisplayScreen />
+      </Suspense>
+    );
   }
 
   const isPortalOnly = params?.get('portal') === '1';
@@ -317,12 +364,14 @@ export function App() {
   return (
     <PosProvider>
       {isPortalOnly ? (
-        <CustomerMobilePortal
-          standalone
-          onOrderPlaced={() => {
-            // Standalone customer portal handles its own live tracker
-          }}
-        />
+        <Suspense fallback={<ScreenFallback />}>
+          <CustomerMobilePortal
+            standalone
+            onOrderPlaced={() => {
+              // Standalone customer portal handles its own live tracker
+            }}
+          />
+        </Suspense>
       ) : (
         <PosShell />
       )}

@@ -25,7 +25,7 @@ import {
 import { CART_SETTINGS } from '../data/seed';
 import { OfferHangingTag } from './OfferHangingTag';
 import { usePos } from '../store/PosContext';
-import type { Bill, MenuItem, PaymentSplit } from '../types';
+import type { Bill, MenuItem, NcvReason, PaymentSplit } from '../types';
 import { formatCurrency, getUsableStock } from '../utils/inventory';
 import { PaymentModal } from './PaymentModal';
 import { ReceiptModal } from './ReceiptModal';
@@ -63,6 +63,7 @@ export const BillingScreen: React.FC<BillingScreenProps> = ({ onShowToast }) => 
     role,
     activeCounterId,
     appSettings,
+    staffUsers = [],
     locations,
     menuItems,
     modifiers,
@@ -141,6 +142,68 @@ export const BillingScreen: React.FC<BillingScreenProps> = ({ onShowToast }) => 
   const [pendingDiscount, setPendingDiscount] = useState<number>(0);
   const [pinInput, setPinInput] = useState('');
   const [pinError, setPinError] = useState('');
+  const [showNcvModal, setShowNcvModal] = useState(false);
+  const [ncvReason, setNcvReason] = useState<NcvReason>('Staff Meal');
+  const [ncvNote, setNcvNote] = useState('');
+  const [ncvPin, setNcvPin] = useState('');
+  const [ncvError, setNcvError] = useState('');
+  const [ncvSelectedStaff, setNcvSelectedStaff] = useState<string[]>([]);
+  const [customNcvStaff, setCustomNcvStaff] = useState<string[]>(() => {
+    try {
+      const raw = localStorage.getItem('fow_ncv_custom_staff');
+      const arr = raw ? JSON.parse(raw) : [];
+      return Array.isArray(arr) ? arr.filter((x) => typeof x === 'string' && x.trim()) : [];
+    } catch {
+      return [];
+    }
+  });
+  const [newNcvStaffInput, setNewNcvStaffInput] = useState('');
+
+  const allNcvStaffOptions = useMemo(() => {
+    const seen = new Set<string>();
+    const list: string[] = [];
+    const addName = (name?: string) => {
+      const clean = (name || '').trim();
+      if (!clean) return;
+      const key = clean.toLowerCase();
+      if (seen.has(key)) return;
+      seen.add(key);
+      list.push(clean);
+    };
+    for (const u of staffUsers) {
+      addName(u.displayName);
+    }
+    for (const name of customNcvStaff) {
+      addName(name);
+    }
+    return list;
+  }, [staffUsers, customNcvStaff]);
+
+  const handleAddCustomNcvStaff = () => {
+    const clean = newNcvStaffInput.trim();
+    if (!clean) return;
+    const exists = allNcvStaffOptions.some(
+      (n) => n.toLowerCase() === clean.toLowerCase()
+    );
+    if (!exists) {
+      const next = [...customNcvStaff, clean];
+      setCustomNcvStaff(next);
+      try {
+        localStorage.setItem('fow_ncv_custom_staff', JSON.stringify(next));
+      } catch {
+        // ignore storage errors
+      }
+    }
+    const canonical =
+      allNcvStaffOptions.find((n) => n.toLowerCase() === clean.toLowerCase()) || clean;
+    setNcvSelectedStaff((prev) =>
+      prev.some((p) => p.toLowerCase() === canonical.toLowerCase())
+        ? prev
+        : [...prev, canonical]
+    );
+    setNewNcvStaffInput('');
+    setNcvError('');
+  };
   const [lastReceipt, setLastReceipt] = useState<{
     bill: Bill;
     shortfalls: { name: string; missingQty: number; unit: string }[];
@@ -391,9 +454,13 @@ export const BillingScreen: React.FC<BillingScreenProps> = ({ onShowToast }) => 
     }
   };
 
-  const handleConfirmPayment = (payments: PaymentSplit[]) => {
-    const result = confirmBill(payments);
+  const handleConfirmPayment = (
+    payments: PaymentSplit[],
+    ncvOptions?: { reason: string; note?: string; staffNames?: string[] }
+  ) => {
+    const result = confirmBill(payments, ncvOptions);
     setShowPayModal(false);
+    setShowNcvModal(false);
     setCustomizingLineId(null);
     const paidMsg = {
       type: 'paid' as const,
@@ -448,7 +515,9 @@ export const BillingScreen: React.FC<BillingScreenProps> = ({ onShowToast }) => 
     });
     setLastReceipt({ bill: result.bill, shortfalls: mappedShortfalls });
     onShowToast(
-      `Bill ${result.bill.billNo} confirmed — recipe ingredients deducted (FEFO)`
+      result.bill.isNcv
+        ? `NCV Bill ${result.bill.billNo} confirmed (₹0) — recipe ingredients deducted (FEFO)`
+        : `Bill ${result.bill.billNo} confirmed — recipe ingredients deducted (FEFO)`
     );
   };
 
@@ -456,7 +525,12 @@ export const BillingScreen: React.FC<BillingScreenProps> = ({ onShowToast }) => 
   useEffect(() => {
     const handler = (e: KeyboardEvent) => {
       const anyModalOpen =
-        showPayModal || showHoldDrawer || pinModalOpen || Boolean(lastReceipt) || Boolean(customizingLineId);
+        showPayModal ||
+        showNcvModal ||
+        showHoldDrawer ||
+        pinModalOpen ||
+        Boolean(lastReceipt) ||
+        Boolean(customizingLineId);
 
       if (e.altKey && (e.key === 'c' || e.key === 'C') && !anyModalOpen && cart.length > 0) {
         e.preventDefault();
@@ -1306,6 +1380,24 @@ export const BillingScreen: React.FC<BillingScreenProps> = ({ onShowToast }) => 
               <QrCode size={15} color="#059669" />
               <span>Split / QR [F10]</span>
             </button>
+            <button
+              type="button"
+              className="zoho-pay-secondary"
+              disabled={cart.length === 0}
+              onClick={() => {
+                setNcvReason('Staff Meal');
+                setNcvNote('');
+                setNcvPin('');
+                setNcvError('');
+                setNcvSelectedStaff([]);
+                setNewNcvStaffInput('');
+                setShowNcvModal(true);
+              }}
+              title="No Cost Value (₹0 bill, still deducts stock)"
+              style={{ borderColor: '#f59e0b', color: '#b45309' }}
+            >
+              <span style={{ fontWeight: 800, fontSize: 12 }}>NCV</span>
+            </button>
           </div>
         </div>
       </aside>
@@ -1578,6 +1670,509 @@ export const BillingScreen: React.FC<BillingScreenProps> = ({ onShowToast }) => 
           shortfalls={lastReceipt.shortfalls}
           onClose={() => setLastReceipt(null)}
         />
+      )}
+
+      {/* NCV (No Cost Value) Confirmation Modal */}
+      {showNcvModal && (
+        <div className="modal-backdrop" onClick={() => setShowNcvModal(false)}>
+          <div
+            className="modal-card"
+            onClick={(e) => e.stopPropagation()}
+            style={{
+              width: ncvReason === 'Staff Meal' ? 'min(920px, 95vw)' : 'min(620px, 95vw)',
+              maxWidth: '95vw',
+              padding: 0,
+              overflow: 'hidden',
+              borderRadius: 18,
+              border: '2px solid #f59e0b',
+              boxShadow: '0 24px 60px rgba(15, 23, 42, 0.35)',
+            }}
+          >
+            {/* Colorful POS Header */}
+            <div
+              style={{
+                background: 'linear-gradient(135deg, #f59e0b 0%, #ea580c 55%, #dc2626 100%)',
+                color: '#fff',
+                padding: '16px 22px',
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'space-between',
+                gap: 12,
+              }}
+            >
+              <div>
+                <div style={{ fontSize: 20, fontWeight: 800, letterSpacing: '0.02em' }}>
+                  NCV — No Cost Value
+                </div>
+                <div style={{ fontSize: 13, opacity: 0.95, marginTop: 2 }}>
+                  Menu Value: <strong>{formatCurrency(totals.grandTotal)}</strong> →{' '}
+                  <span
+                    style={{
+                      background: 'rgba(255,255,255,0.22)',
+                      padding: '2px 8px',
+                      borderRadius: 999,
+                      fontWeight: 800,
+                    }}
+                  >
+                    ₹0.00 (Stock Deducted FEFO)
+                  </span>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setShowNcvModal(false)}
+                aria-label="Close"
+                style={{
+                  background: 'rgba(255,255,255,0.2)',
+                  color: '#fff',
+                  border: '1px solid rgba(255,255,255,0.35)',
+                  borderRadius: 10,
+                  width: 38,
+                  height: 38,
+                  display: 'inline-flex',
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                  cursor: 'pointer',
+                }}
+              >
+                <X size={20} />
+              </button>
+            </div>
+
+            {/* Body */}
+            <div
+              style={{
+                padding: 20,
+                display: 'grid',
+                gridTemplateColumns:
+                  ncvReason === 'Staff Meal' ? 'repeat(auto-fit, minmax(290px, 1fr))' : '1fr',
+                gap: 20,
+                background: '#f8fafc',
+                maxHeight: '76vh',
+                overflowY: 'auto',
+              }}
+            >
+              {/* Left Side: Colorful Reasons + Note + PIN */}
+              <div className="stack-md">
+                <div>
+                  <div
+                    style={{
+                      fontSize: 12,
+                      fontWeight: 800,
+                      textTransform: 'uppercase',
+                      letterSpacing: '0.06em',
+                      color: '#475569',
+                      marginBottom: 10,
+                    }}
+                  >
+                    Select NCV Reason
+                  </div>
+                  <div
+                    style={{
+                      display: 'grid',
+                      gridTemplateColumns: 'repeat(2, minmax(0, 1fr))',
+                      gap: 10,
+                    }}
+                  >
+                    {(
+                      [
+                        {
+                          reason: 'Staff Meal',
+                          label: 'Staff Meal',
+                          bg: '#fff7ed',
+                          activeBg: 'linear-gradient(135deg, #f97316, #ea580c)',
+                          border: '#fdba74',
+                          text: '#9a3412',
+                        },
+                        {
+                          reason: 'Complimentary / VIP',
+                          label: 'Complimentary / VIP',
+                          bg: '#f5f3ff',
+                          activeBg: 'linear-gradient(135deg, #8b5cf6, #6d28d9)',
+                          border: '#c4b5fd',
+                          text: '#5b21b6',
+                        },
+                        {
+                          reason: 'Promo / Tasting',
+                          label: 'Promo / Tasting',
+                          bg: '#ecfdf5',
+                          activeBg: 'linear-gradient(135deg, #10b981, #059669)',
+                          border: '#6ee7b7',
+                          text: '#065f46',
+                        },
+                        {
+                          reason: 'Replacement',
+                          label: 'Replacement',
+                          bg: '#fff1f2',
+                          activeBg: 'linear-gradient(135deg, #f43f5e, #e11d48)',
+                          border: '#fda4af',
+                          text: '#9f1239',
+                        },
+                        {
+                          reason: 'Owner / Management',
+                          label: 'Owner / Mgmt',
+                          bg: '#eff6ff',
+                          activeBg: 'linear-gradient(135deg, #3b82f6, #1d4ed8)',
+                          border: '#93c5fd',
+                          text: '#1e40af',
+                        },
+                        {
+                          reason: 'Other',
+                          label: 'Other',
+                          bg: '#f1f5f9',
+                          activeBg: 'linear-gradient(135deg, #64748b, #334155)',
+                          border: '#cbd5e1',
+                          text: '#334155',
+                        },
+                      ] as const
+                    ).map((opt) => {
+                      const active = ncvReason === opt.reason;
+                      return (
+                        <button
+                          key={opt.reason}
+                          type="button"
+                          onClick={() => {
+                            setNcvReason(opt.reason);
+                            setNcvError('');
+                          }}
+                          style={{
+                            padding: '13px 12px',
+                            borderRadius: 12,
+                            border: `2px solid ${active ? 'transparent' : opt.border}`,
+                            background: active ? opt.activeBg : opt.bg,
+                            color: active ? '#fff' : opt.text,
+                            fontWeight: 800,
+                            fontSize: 13.5,
+                            cursor: 'pointer',
+                            textAlign: 'left',
+                            display: 'flex',
+                            alignItems: 'center',
+                            justifyContent: 'space-between',
+                            boxShadow: active
+                              ? '0 8px 18px rgba(15, 23, 42, 0.18)'
+                              : '0 1px 2px rgba(15, 23, 42, 0.05)',
+                            transition: 'all 0.15s ease',
+                          }}
+                        >
+                          <span>{opt.label}</span>
+                          {active && <Check size={16} strokeWidth={3} />}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+
+                <label className="field">
+                  <span style={{ fontWeight: 700, color: '#334155' }}>Note (Optional)</span>
+                  <input
+                    type="text"
+                    className="input"
+                    style={{ padding: '11px 12px', fontSize: 14, borderRadius: 10 }}
+                    placeholder="e.g. Evening staff dinner, customer replacement..."
+                    value={ncvNote}
+                    onChange={(e) => setNcvNote(e.target.value)}
+                  />
+                </label>
+
+                {role === 'Counter' && appSettings?.requirePinForNcv !== false && (
+                  <label className="field">
+                    <span style={{ fontWeight: 700, color: '#b91c1c' }}>
+                      Manager PIN Required
+                    </span>
+                    <input
+                      type="password"
+                      className="input"
+                      style={{
+                        padding: '11px 12px',
+                        fontSize: 15,
+                        borderRadius: 10,
+                        borderColor: '#fca5a5',
+                      }}
+                      placeholder="Enter Manager PIN"
+                      value={ncvPin}
+                      onChange={(e) => {
+                        setNcvPin(e.target.value);
+                        setNcvError('');
+                      }}
+                    />
+                  </label>
+                )}
+
+                {ncvError && (
+                  <div
+                    className="error-text"
+                    style={{
+                      background: '#fef2f2',
+                      border: '1px solid #fecaca',
+                      padding: '8px 12px',
+                      borderRadius: 10,
+                      fontWeight: 600,
+                    }}
+                  >
+                    <AlertCircle size={15} /> {ncvError}
+                  </div>
+                )}
+              </div>
+
+              {/* Right Side: Staff Multi-Select + Add Staff (shown when Staff Meal is selected) */}
+              {ncvReason === 'Staff Meal' && (
+                <div
+                  style={{
+                    background: '#ffffff',
+                    borderRadius: 14,
+                    border: '1.5px solid #fed7aa',
+                    padding: 16,
+                    display: 'flex',
+                    flexDirection: 'column',
+                    gap: 12,
+                  }}
+                >
+                  <div
+                    style={{
+                      display: 'flex',
+                      alignItems: 'center',
+                      justifyContent: 'space-between',
+                      gap: 8,
+                    }}
+                  >
+                    <div>
+                      <div style={{ fontSize: 14, fontWeight: 800, color: '#9a3412' }}>
+                        Select Staff Members
+                      </div>
+                      <div style={{ fontSize: 12, color: '#64748b' }}>
+                        Tap one or multiple staff names
+                      </div>
+                    </div>
+                    <span
+                      style={{
+                        background: ncvSelectedStaff.length > 0 ? '#16a34a' : '#e2e8f0',
+                        color: ncvSelectedStaff.length > 0 ? '#fff' : '#475569',
+                        padding: '4px 10px',
+                        borderRadius: 999,
+                        fontSize: 12,
+                        fontWeight: 800,
+                      }}
+                    >
+                      {ncvSelectedStaff.length} Selected
+                    </span>
+                  </div>
+
+                  {/* Multi-select Staff Grid */}
+                  <div
+                    style={{
+                      display: 'grid',
+                      gridTemplateColumns: 'repeat(auto-fill, minmax(135px, 1fr))',
+                      gap: 8,
+                      maxHeight: 230,
+                      overflowY: 'auto',
+                      paddingRight: 2,
+                    }}
+                  >
+                    {allNcvStaffOptions.length === 0 ? (
+                      <div
+                        className="muted"
+                        style={{
+                          gridColumn: '1 / -1',
+                          padding: 16,
+                          textAlign: 'center',
+                          background: '#f8fafc',
+                          borderRadius: 10,
+                          border: '1px dashed #cbd5e1',
+                        }}
+                      >
+                        No staff names found. Add a staff name below.
+                      </div>
+                    ) : (
+                      allNcvStaffOptions.map((staffName, idx) => {
+                        const isSelected = ncvSelectedStaff.some(
+                          (s) => s.toLowerCase() === staffName.toLowerCase()
+                        );
+                        const palette = [
+                          '#0ea5e9',
+                          '#8b5cf6',
+                          '#10b981',
+                          '#f59e0b',
+                          '#ec4899',
+                          '#6366f1',
+                        ][idx % 6];
+                        return (
+                          <button
+                            key={staffName}
+                            type="button"
+                            onClick={() => {
+                              setNcvSelectedStaff((prev) =>
+                                isSelected
+                                  ? prev.filter(
+                                      (s) => s.toLowerCase() !== staffName.toLowerCase()
+                                    )
+                                  : [...prev, staffName]
+                              );
+                              setNcvError('');
+                            }}
+                            style={{
+                              padding: '10px 10px',
+                              borderRadius: 11,
+                              border: `2px solid ${isSelected ? palette : '#e2e8f0'}`,
+                              background: isSelected ? `${palette}18` : '#f8fafc',
+                              color: '#0f172a',
+                              fontWeight: 700,
+                              fontSize: 13,
+                              cursor: 'pointer',
+                              display: 'flex',
+                              alignItems: 'center',
+                              gap: 8,
+                              textAlign: 'left',
+                            }}
+                          >
+                            <span
+                              style={{
+                                width: 26,
+                                height: 26,
+                                borderRadius: '50%',
+                                background: isSelected ? palette : '#cbd5e1',
+                                color: '#fff',
+                                display: 'inline-flex',
+                                alignItems: 'center',
+                                justifyContent: 'center',
+                                fontSize: 12,
+                                fontWeight: 800,
+                                flexShrink: 0,
+                              }}
+                            >
+                              {isSelected ? (
+                                <Check size={14} strokeWidth={3} />
+                              ) : (
+                                staffName.charAt(0).toUpperCase()
+                              )}
+                            </span>
+                            <span
+                              style={{
+                                overflow: 'hidden',
+                                textOverflow: 'ellipsis',
+                                whiteSpace: 'nowrap',
+                              }}
+                            >
+                              {staffName}
+                            </span>
+                          </button>
+                        );
+                      })
+                    )}
+                  </div>
+
+                  {/* Add New Staff Name */}
+                  <div
+                    style={{
+                      borderTop: '1px solid #f1f5f9',
+                      paddingTop: 10,
+                      display: 'flex',
+                      gap: 8,
+                    }}
+                  >
+                    <input
+                      type="text"
+                      className="input"
+                      style={{ flex: 1, padding: '9px 11px', fontSize: 13.5, borderRadius: 10 }}
+                      placeholder="Add staff name (e.g. Piyush, Rahul)..."
+                      value={newNcvStaffInput}
+                      onChange={(e) => setNewNcvStaffInput(e.target.value)}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter') {
+                          e.preventDefault();
+                          handleAddCustomNcvStaff();
+                        }
+                      }}
+                    />
+                    <button
+                      type="button"
+                      className="btn btn-secondary"
+                      onClick={handleAddCustomNcvStaff}
+                      style={{
+                        whiteSpace: 'nowrap',
+                        borderRadius: 10,
+                        fontWeight: 700,
+                        background: '#fff7ed',
+                        borderColor: '#fdba74',
+                        color: '#c2410c',
+                      }}
+                    >
+                      <Plus size={15} /> Add
+                    </button>
+                  </div>
+                </div>
+              )}
+            </div>
+
+            {/* Footer */}
+            <div
+              style={{
+                padding: '14px 20px',
+                background: '#ffffff',
+                borderTop: '1px solid #e2e8f0',
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'space-between',
+                gap: 12,
+                flexWrap: 'wrap',
+              }}
+            >
+              <div style={{ fontSize: 13, color: '#475569', fontWeight: 600 }}>
+                {ncvReason === 'Staff Meal' && ncvSelectedStaff.length > 0 ? (
+                  <span>
+                    Staff: <strong style={{ color: '#0f172a' }}>{ncvSelectedStaff.join(', ')}</strong>
+                  </span>
+                ) : (
+                  <span>Reason: <strong style={{ color: '#0f172a' }}>{ncvReason}</strong></span>
+                )}
+              </div>
+              <div style={{ display: 'flex', gap: 10 }}>
+                <button
+                  type="button"
+                  className="btn btn-ghost"
+                  onClick={() => setShowNcvModal(false)}
+                  style={{ padding: '10px 18px', fontSize: 14, borderRadius: 10 }}
+                >
+                  Cancel
+                </button>
+                <button
+                  type="button"
+                  className="btn btn-primary"
+                  style={{
+                    padding: '10px 22px',
+                    fontSize: 15,
+                    fontWeight: 800,
+                    borderRadius: 10,
+                    background: 'linear-gradient(135deg, #ea580c, #dc2626)',
+                    border: 'none',
+                  }}
+                  onClick={async () => {
+                    if (ncvReason === 'Staff Meal' && ncvSelectedStaff.length === 0) {
+                      setNcvError('Please select at least one staff member (or add a name on the right).');
+                      return;
+                    }
+                    if (role === 'Counter' && appSettings?.requirePinForNcv !== false) {
+                      if (!ncvPin.trim() || !(await verifyManagerPin(ncvPin))) {
+                        setNcvError('Invalid Manager PIN.');
+                        return;
+                      }
+                    }
+                    handleConfirmPayment(
+                      [{ mode: 'NCV', amount: 0, reference: ncvReason }],
+                      {
+                        reason: ncvReason,
+                        note: ncvNote,
+                        staffNames:
+                          ncvReason === 'Staff Meal' ? ncvSelectedStaff : undefined,
+                      }
+                    );
+                  }}
+                >
+                  Confirm NCV (₹0)
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
       )}
 
       {/* Manager PIN Modal for Discount > 10% */}

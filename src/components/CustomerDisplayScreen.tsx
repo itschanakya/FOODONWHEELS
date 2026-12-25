@@ -123,6 +123,44 @@ export const CustomerDisplayScreen: React.FC = () => {
     }
     return '';
   });
+  const [banners, setBanners] = useState<string[]>(() => {
+    try {
+      const raw = localStorage.getItem('frostbyte_pos_state_v2');
+      if (raw) {
+        const parsed = JSON.parse(raw) as { appSettings?: { customerDisplayBanners?: string[] } };
+        return Array.isArray(parsed?.appSettings?.customerDisplayBanners)
+          ? parsed.appSettings.customerDisplayBanners
+          : [];
+      }
+    } catch {
+      // ignore
+    }
+    return [];
+  });
+  const [bannerIntervalSec, setBannerIntervalSec] = useState<number>(() => {
+    try {
+      const raw = localStorage.getItem('frostbyte_pos_state_v2');
+      if (raw) {
+        const parsed = JSON.parse(raw) as {
+          appSettings?: { customerDisplayBannerIntervalSec?: number };
+        };
+        return Number(parsed?.appSettings?.customerDisplayBannerIntervalSec) || 4;
+      }
+    } catch {
+      // ignore
+    }
+    return 4;
+  });
+  const [bannerIdx, setBannerIdx] = useState(0);
+
+  useEffect(() => {
+    if (banners.length <= 1) return;
+    const ms = Math.max(1500, (bannerIntervalSec || 4) * 1000);
+    const id = setInterval(() => {
+      setBannerIdx((prev) => (prev + 1) % banners.length);
+    }, ms);
+    return () => clearInterval(id);
+  }, [banners.length, bannerIntervalSec]);
 
   const urlCartId =
     typeof window !== 'undefined'
@@ -179,8 +217,22 @@ export const CustomerDisplayScreen: React.FC = () => {
       }
       if (e.key === 'frostbyte_pos_state_v2' && e.newValue) {
         try {
-          const parsed = JSON.parse(e.newValue) as { appSettings?: { customerDisplayBanner?: string } };
+          const parsed = JSON.parse(e.newValue) as {
+            appSettings?: {
+              customerDisplayBanner?: string;
+              customerDisplayBanners?: string[];
+              customerDisplayBannerIntervalSec?: number;
+            };
+          };
           setBannerUrl(parsed?.appSettings?.customerDisplayBanner || '');
+          setBanners(
+            Array.isArray(parsed?.appSettings?.customerDisplayBanners)
+              ? parsed.appSettings.customerDisplayBanners
+              : []
+          );
+          setBannerIntervalSec(
+            Number(parsed?.appSettings?.customerDisplayBannerIntervalSec) || 4
+          );
         } catch {
           // ignore
         }
@@ -211,6 +263,12 @@ export const CustomerDisplayScreen: React.FC = () => {
         .then((data) => {
           if (data?.appSettings && 'customerDisplayBanner' in data.appSettings) {
             setBannerUrl(data.appSettings.customerDisplayBanner || '');
+          }
+          if (data?.appSettings && Array.isArray(data.appSettings.customerDisplayBanners)) {
+            setBanners(data.appSettings.customerDisplayBanners);
+          }
+          if (data?.appSettings && data.appSettings.customerDisplayBannerIntervalSec) {
+            setBannerIntervalSec(Number(data.appSettings.customerDisplayBannerIntervalSec) || 4);
           }
           if (Array.isArray(data?.menuItems) && data.menuItems.length > 0) {
             setIdleMenu(
@@ -1559,10 +1617,11 @@ export const CustomerDisplayScreen: React.FC = () => {
                 )}
               </div>
 
-              {/* Center: Offer Poster (hidden when banner is removed so menu expands to full view) */}
-              {bannerUrl !== 'none' && (
+              {/* Center: Offer Poster / Carousel (hidden when banner is removed so menu expands to full view) */}
+              {(banners.length > 0 || bannerUrl !== 'none') && (
                 <div
                   style={{
+                    position: 'relative',
                     height: isFullScreen ? '100%' : 'auto',
                     width: isFullScreen ? 'min(82vh, 38vw)' : '100%',
                     maxWidth: isFullScreen ? '38vw' : 275,
@@ -1580,15 +1639,50 @@ export const CustomerDisplayScreen: React.FC = () => {
                   }}
                 >
                   <img
-                    src={bannerUrl || '/inaugural-offer.jpg'}
+                    src={
+                      banners.length > 0
+                        ? banners[bannerIdx % banners.length]
+                        : bannerUrl || '/inaugural-offer.jpg'
+                    }
                     alt="Customer Display Offer Banner"
                     style={{
                       width: '100%',
                       height: '100%',
                       objectFit: 'contain',
                       display: 'block',
+                      transition: 'opacity 0.35s ease',
                     }}
                   />
+                  {banners.length > 1 && (
+                    <div
+                      style={{
+                        position: 'absolute',
+                        bottom: 8,
+                        left: '50%',
+                        transform: 'translateX(-50%)',
+                        display: 'flex',
+                        gap: 6,
+                        background: 'rgba(15, 23, 42, 0.65)',
+                        padding: '4px 8px',
+                        borderRadius: 999,
+                      }}
+                    >
+                      {banners.map((_, i) => (
+                        <span
+                          key={i}
+                          style={{
+                            width: 7,
+                            height: 7,
+                            borderRadius: '50%',
+                            background:
+                              i === bannerIdx % banners.length
+                                ? '#fbbf24'
+                                : 'rgba(255,255,255,0.45)',
+                          }}
+                        />
+                      ))}
+                    </div>
+                  )}
                 </div>
               )}
 

@@ -4563,6 +4563,18 @@ input[type='number'] {
   border-radius: 14px;
 }
 
+@media (min-width: 821px) {
+  .settings-sidebar {
+    position: sticky;
+    top: 12px;
+  }
+}
+
+.settings-content {
+  min-width: 0;
+  width: 100%;
+}
+
 .settings-sidebar-head {
   padding: 16px 16px;
   background: linear-gradient(135deg, #0f172a 0%, #1e3a8a 52%, #2563eb 100%);

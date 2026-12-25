@@ -3,6 +3,7 @@ import QRCode from 'qrcode';
 import {
   Activity,
   Building2,
+  Check,
   CreditCard,
   Database,
   Download,
@@ -27,6 +28,7 @@ import {
   Upload,
   UserCheck,
   Users,
+  X,
 } from 'lucide-react';
 import { usePos } from '../store/PosContext';
 import { apiFetch } from '../utils/api';
@@ -228,34 +230,75 @@ export const AppSettingsScreen: React.FC<AppSettingsScreenProps> = ({
     onShowToast(`Saved settings (UPI: ${form.upiId})`);
   };
 
-  const handleBannerUpload = (file: File | undefined) => {
-    if (!file) return;
-    if (!file.type.startsWith('image/')) {
-      onShowToast('Please select an image file (JPG, PNG, or WebP).');
+  const handleBannerUpload = (files: FileList | null) => {
+    if (!files || files.length === 0) return;
+    const fileArr = Array.from(files).filter((f) => f.type.startsWith('image/'));
+    if (fileArr.length === 0) {
+      onShowToast('Please select image files (JPG, PNG, or WebP).');
       return;
     }
-    const reader = new FileReader();
-    reader.onload = () => {
-      const img = new Image();
-      img.onload = () => {
-        const maxSide = 1200;
-        const scale = Math.min(1, maxSide / Math.max(img.width, img.height));
-        const w = Math.max(1, Math.round(img.width * scale));
-        const h = Math.max(1, Math.round(img.height * scale));
-        const canvas = document.createElement('canvas');
-        canvas.width = w;
-        canvas.height = h;
-        const ctx = canvas.getContext('2d');
-        if (ctx) {
-          ctx.drawImage(img, 0, 0, w, h);
-          const dataUrl = canvas.toDataURL('image/jpeg', 0.86);
-          updateField('customerDisplayBanner', dataUrl);
-          onShowToast('Offer photo loaded — click Save Settings to update Second Screen.');
-        }
+
+    const existingList =
+      Array.isArray(form.customerDisplayBanners) && form.customerDisplayBanners.length > 0
+        ? form.customerDisplayBanners
+        : form.customerDisplayBanner === 'none'
+          ? []
+          : [form.customerDisplayBanner || '/inaugural-offer.jpg'];
+
+    Promise.all(
+      fileArr.map(
+        (file) =>
+          new Promise<string>((resolve) => {
+            const reader = new FileReader();
+            reader.onload = () => {
+              const img = new Image();
+              img.onload = () => {
+                const maxSide = 1200;
+                const scale = Math.min(1, maxSide / Math.max(img.width, img.height));
+                const w = Math.max(1, Math.round(img.width * scale));
+                const h = Math.max(1, Math.round(img.height * scale));
+                const canvas = document.createElement('canvas');
+                canvas.width = w;
+                canvas.height = h;
+                const ctx = canvas.getContext('2d');
+                if (ctx) {
+                  ctx.drawImage(img, 0, 0, w, h);
+                  resolve(canvas.toDataURL('image/jpeg', 0.86));
+                } else {
+                  resolve('');
+                }
+              };
+              img.onerror = () => resolve('');
+              img.src = String(reader.result || '');
+            };
+            reader.onerror = () => resolve('');
+            reader.readAsDataURL(file);
+          })
+      )
+    ).then((urls) => {
+      const valid = urls.filter(Boolean);
+      if (valid.length === 0) return;
+      const merged = [...existingList, ...valid];
+      const nextSettings: AppSettings = {
+        ...appSettings,
+        ...form,
+        customerDisplayBanners: merged,
+        customerDisplayBanner: merged[0],
       };
-      img.src = String(reader.result || '');
-    };
-    reader.readAsDataURL(file);
+      setForm(nextSettings);
+      updateAppSettings(nextSettings);
+      setDirty(false);
+      try {
+        const ch = new BroadcastChannel('fow_customer_display');
+        ch.postMessage({ type: 'banner_update', bannerUrl: merged[0] });
+        ch.close();
+      } catch {
+        // ignore
+      }
+      onShowToast(
+        `Saved ${valid.length} offer photo(s) (${merged.length} total) to Second Screen.`
+      );
+    });
   };
 
   const navItems: {
@@ -621,56 +664,85 @@ export const AppSettingsScreen: React.FC<AppSettingsScreenProps> = ({
             </div>
           )}
 
-          {section === 'advertisement' && (
-            <div className="card pad-md stack-md">
-              <div
-                style={{
-                  display: 'flex',
-                  flexWrap: 'wrap',
-                  gap: 16,
-                  alignItems: 'center',
-                  justifyContent: 'space-between',
-                }}
-              >
-                <div style={{ flex: '1 1 260px' }}>
-                  <h3 style={{ margin: 0 }}>
-                    Advertisement — Second Screen Offer Banner
-                  </h3>
-                  <p className="muted" style={{ margin: '4px 0 12px', fontSize: 12.5 }}>
-                    Upload any offer or promo photo to display on the Customer Display Screen (auto-fits inside the banner frame), or remove it for Full Menu View. Click <strong>Save Settings</strong> to apply.
-                  </p>
+          {section === 'advertisement' && (() => {
+            const banners =
+              Array.isArray(form.customerDisplayBanners) && form.customerDisplayBanners.length > 0
+                ? form.customerDisplayBanners
+                : form.customerDisplayBanner === 'none'
+                  ? []
+                  : [form.customerDisplayBanner || '/inaugural-offer.jpg'];
+            const intervalSec = form.customerDisplayBannerIntervalSec || 4;
+            const isHidden = banners.length === 0;
+
+            return (
+              <div className="card pad-md stack-md">
+                <div
+                  style={{
+                    display: 'flex',
+                    flexWrap: 'wrap',
+                    gap: 14,
+                    alignItems: 'center',
+                    justifyContent: 'space-between',
+                  }}
+                >
+                  <div>
+                    <h3 style={{ margin: 0 }}>
+                      Advertisement — Second Screen Offer Carousel
+                    </h3>
+                    <p className="muted" style={{ margin: '4px 0 0', fontSize: 12.5 }}>
+                      Upload 1 or multiple offer photos. When multiple photos are added, the Customer Display automatically scrolls through them on a timer.
+                    </p>
+                  </div>
+
                   <div className="row-actions" style={{ flexWrap: 'wrap', gap: 8 }}>
                     <label className="btn btn-primary btn-sm" style={{ cursor: 'pointer' }}>
-                      <Upload size={14} /> Upload Offer Photo
+                      <Upload size={14} /> Add Offer Photo(s)
                       <input
                         type="file"
                         accept="image/*"
+                        multiple
                         style={{ display: 'none' }}
                         onChange={(e) => {
-                          handleBannerUpload(e.target.files?.[0]);
+                          handleBannerUpload(e.target.files);
                           e.target.value = '';
                         }}
                       />
                     </label>
-                    {form.customerDisplayBanner !== 'none' && (
+                    {!isHidden && (
                       <button
                         type="button"
                         className="btn btn-secondary btn-sm"
                         onClick={() => {
-                          updateField('customerDisplayBanner', 'none');
-                          onShowToast('Banner removed (Full Menu View) — click Save Settings to apply.');
+                          const nextSettings: AppSettings = {
+                            ...appSettings,
+                            ...form,
+                            customerDisplayBanner: 'none',
+                            customerDisplayBanners: [],
+                          };
+                          setForm(nextSettings);
+                          updateAppSettings(nextSettings);
+                          setDirty(false);
+                          onShowToast('All banners removed & saved (Full Menu View).');
                         }}
                       >
-                        Remove Banner (Full View)
+                        Remove All (Full View)
                       </button>
                     )}
-                    {form.customerDisplayBanner && (
+                    {(banners.length > 0 || form.customerDisplayBanner === 'none') && (
                       <button
                         type="button"
                         className="btn btn-ghost btn-sm"
                         onClick={() => {
-                          updateField('customerDisplayBanner', '');
-                          onShowToast('Restored default offer photo — click Save Settings to apply.');
+                          const nextSettings: AppSettings = {
+                            ...appSettings,
+                            ...form,
+                            customerDisplayBanner: '',
+                            customerDisplayBanners: [],
+                          };
+                          setForm(nextSettings);
+                          updateAppSettings(nextSettings);
+                          setDirty(false);
+                          onShowToast('Restored & saved default offer photo.');
                         }}
                       >
                         Use Default Offer
@@ -678,94 +750,314 @@ export const AppSettingsScreen: React.FC<AppSettingsScreenProps> = ({
                     )}
                   </div>
                 </div>
+
+                {/* Slide Timing Control */}
                 <div
                   style={{
-                    width: 140,
-                    height: 140,
-                    borderRadius: 12,
-                    border: '2px solid #f59e0b',
-                    background: '#0f172a',
-                    overflow: 'hidden',
                     display: 'flex',
                     alignItems: 'center',
-                    justifyContent: 'center',
-                    flexShrink: 0,
-                    color: '#cbd5e1',
-                    fontSize: 11.5,
-                    fontWeight: 700,
-                    textAlign: 'center',
-                    padding: 8,
+                    justifyContent: 'space-between',
+                    flexWrap: 'wrap',
+                    gap: 10,
+                    padding: '10px 14px',
+                    background: '#f8fafc',
+                    border: '1px solid #e2e8f0',
+                    borderRadius: 10,
                   }}
                 >
-                  {form.customerDisplayBanner === 'none' ? (
-                    <span>No Banner<br />(Full Menu View)</span>
-                  ) : (
-                    <img
-                      src={form.customerDisplayBanner || '/inaugural-offer.jpg'}
-                      alt="Second Screen Offer Preview"
-                      style={{ width: '100%', height: '100%', objectFit: 'contain', display: 'block' }}
-                    />
-                  )}
+                  <div>
+                    <strong style={{ fontSize: 13 }}>Auto-Scroll Slide Timing</strong>
+                    <div className="muted" style={{ fontSize: 11.5 }}>
+                      How long each offer photo stays on screen before scrolling to the next
+                    </div>
+                  </div>
+                  <div className="category-pills" style={{ margin: 0 }}>
+                    {[2, 3, 4, 5, 8, 10].map((sec) => (
+                      <button
+                        key={sec}
+                        type="button"
+                        className={`cat-pill ${intervalSec === sec ? 'active' : ''}`}
+                        onClick={() => {
+                          const nextSettings: AppSettings = {
+                            ...appSettings,
+                            ...form,
+                            customerDisplayBannerIntervalSec: sec,
+                          };
+                          setForm(nextSettings);
+                          updateAppSettings(nextSettings);
+                          setDirty(false);
+                          onShowToast(`Saved slide timing: ${sec}s`);
+                        }}
+                      >
+                        {sec}s
+                      </button>
+                    ))}
+                  </div>
                 </div>
+
+                {/* Uploaded Carousel Slides */}
+                {isHidden ? (
+                  <div
+                    className="muted"
+                    style={{
+                      padding: 24,
+                      textAlign: 'center',
+                      border: '1.5px dashed #cbd5e1',
+                      borderRadius: 12,
+                      background: '#f8fafc',
+                    }}
+                  >
+                    <strong>No Banner Active</strong> — Second Screen is showing Full Menu View.
+                  </div>
+                ) : (
+                  <div
+                    style={{
+                      display: 'grid',
+                      gridTemplateColumns: 'repeat(auto-fill, minmax(260px, 1fr))',
+                      gap: 16,
+                    }}
+                  >
+                    {banners.map((src, idx) => (
+                      <div
+                        key={`${idx}-${src.slice(0, 24)}`}
+                        style={{
+                          position: 'relative',
+                          borderRadius: 12,
+                          border: '2px solid #f59e0b',
+                          background: '#0f172a',
+                          overflow: 'hidden',
+                          aspectRatio: '1 / 1',
+                        }}
+                      >
+                        <img
+                          src={src}
+                          alt={`Slide ${idx + 1}`}
+                          style={{
+                            width: '100%',
+                            height: '100%',
+                            objectFit: 'contain',
+                            display: 'block',
+                          }}
+                        />
+                        <span
+                          style={{
+                            position: 'absolute',
+                            top: 8,
+                            left: 8,
+                            background: 'rgba(15, 23, 42, 0.85)',
+                            color: '#fbbf24',
+                            fontSize: 11,
+                            fontWeight: 800,
+                            padding: '2px 8px',
+                            borderRadius: 999,
+                          }}
+                        >
+                          Slide #{idx + 1}
+                        </span>
+                        <button
+                          type="button"
+                          title="Remove slide"
+                          onClick={() => {
+                            const next = banners.filter((_, i) => i !== idx);
+                            const nextSettings: AppSettings = {
+                              ...appSettings,
+                              ...form,
+                              customerDisplayBanners: next,
+                              customerDisplayBanner: next.length > 0 ? next[0] : 'none',
+                            };
+                            setForm(nextSettings);
+                            updateAppSettings(nextSettings);
+                            setDirty(false);
+                            onShowToast(
+                              next.length > 0
+                                ? `Slide removed & saved (${next.length} remaining).`
+                                : 'All slides removed & saved (Full Menu View).'
+                            );
+                          }}
+                          style={{
+                            position: 'absolute',
+                            top: 8,
+                            right: 8,
+                            width: 26,
+                            height: 26,
+                            borderRadius: '50%',
+                            border: 'none',
+                            background: '#dc2626',
+                            color: '#fff',
+                            display: 'inline-flex',
+                            alignItems: 'center',
+                            justifyContent: 'center',
+                            cursor: 'pointer',
+                          }}
+                        >
+                          <X size={14} />
+                        </button>
+                      </div>
+                    ))}
+                  </div>
+                )}
               </div>
-            </div>
-          )}
+            );
+          })()}
 
           {section === 'salesType' && role === 'Admin' && (
             <div className="card pad-md stack-md">
               <div>
                 <h3 style={{ margin: 0 }}>Sales Type &amp; Inventory Mode</h3>
                 <p className="muted" style={{ margin: '4px 0 0' }}>
-                  Switch between <strong>Direct Menu Items</strong> (raw ingredients inactive/hidden, stock &amp; demand directly on menu items in pcs) and <strong>Recipe / Ingredient BOM</strong>. Your saved chef recipes are never deleted.
+                  Activate one mode below—activating one automatically sets the other Inactive. Your saved chef recipes are never deleted.
                 </p>
               </div>
 
               {(() => {
                 const currentMode = appSettings.inventoryMode || 'recipe';
                 const isDirect = currentMode === 'direct_menu';
+                const selectMode = (nextMode: 'recipe' | 'direct_menu') => {
+                  if (currentMode === nextMode) return;
+                  updateAppSettings({ ...appSettings, inventoryMode: nextMode });
+                  updateField('inventoryMode', nextMode);
+                  onShowToast(
+                    nextMode === 'direct_menu'
+                      ? 'Direct Menu Items ACTIVE — Raw Ingredients Inactive'
+                      : 'Recipe / Ingredient BOM ACTIVE — Direct Menu Mode Inactive'
+                  );
+                };
+
                 return (
-                  <div className="stack-md">
-                    <div
-                      className="card pad-md"
+                  <div
+                    style={{
+                      display: 'grid',
+                      gridTemplateColumns: 'repeat(auto-fit, minmax(260px, 1fr))',
+                      gap: 14,
+                    }}
+                  >
+                    {/* Card 1: Recipe / Ingredient BOM */}
+                    <button
+                      type="button"
+                      onClick={() => selectMode('recipe')}
                       style={{
-                        background: isDirect ? '#ecfdf5' : '#eff6ff',
-                        border: `1.5px solid ${isDirect ? '#10b981' : '#3b82f6'}`,
+                        textAlign: 'left',
+                        padding: 18,
+                        borderRadius: 14,
+                        cursor: 'pointer',
+                        border: !isDirect ? '2px solid #2563eb' : '1.5px solid #e2e8f0',
+                        background: !isDirect
+                          ? 'linear-gradient(135deg, #eff6ff 0%, #dbeafe 100%)'
+                          : '#f8fafc',
+                        boxShadow: !isDirect
+                          ? '0 10px 24px -10px rgba(37, 99, 235, 0.35)'
+                          : 'none',
+                        transition: 'all 0.18s ease',
                         display: 'flex',
+                        flexDirection: 'column',
                         justifyContent: 'space-between',
-                        alignItems: 'center',
-                        flexWrap: 'wrap',
                         gap: 12,
                       }}
                     >
                       <div>
-                        <div style={{ fontWeight: 700, fontSize: 15 }}>
-                          Current Mode:{' '}
-                          {isDirect ? 'Direct Menu Items (Ingredients Inactive)' : 'Recipe / Ingredient BOM (Active)'}
+                        <div
+                          style={{
+                            display: 'flex',
+                            alignItems: 'center',
+                            justifyContent: 'space-between',
+                            gap: 8,
+                            marginBottom: 8,
+                          }}
+                        >
+                          <strong style={{ fontSize: 15.5, color: '#0f172a' }}>
+                            Recipe / Ingredient BOM
+                          </strong>
+                          <span
+                            className={`pill ${!isDirect ? 'pill-green' : 'pill-slate'}`}
+                            style={{ fontWeight: 800, fontSize: 11 }}
+                          >
+                            {!isDirect ? (
+                              <>
+                                <Check size={11} className="inline-icon" /> ACTIVE
+                              </>
+                            ) : (
+                              'INACTIVE'
+                            )}
+                          </span>
                         </div>
-                        <div className="muted" style={{ fontSize: 12.5, marginTop: 2 }}>
-                          {isDirect
-                            ? 'Stock, Demand, Billing, and Day-End track your Active Menu Items directly in pcs. Raw ingredients are safely paused.'
-                            : 'Stock, Demand, Billing, and Day-End track raw ingredients using each menu item’s Recipe BOM.'}
-                        </div>
+                        <p className="muted" style={{ margin: 0, fontSize: 12.5, lineHeight: 1.45 }}>
+                          Tracks raw ingredients (buns, patties, sauces, packaging) using each dish’s recipe BOM with FEFO batch &amp; expiry deduction.
+                        </p>
                       </div>
-                      <button
-                        type="button"
-                        className={`btn ${isDirect ? 'btn-secondary' : 'btn-primary'}`}
-                        onClick={() => {
-                          const nextMode = isDirect ? 'recipe' : 'direct_menu';
-                          updateAppSettings({ ...appSettings, inventoryMode: nextMode });
-                          updateField('inventoryMode', nextMode);
-                          onShowToast(
-                            nextMode === 'direct_menu'
-                              ? 'Switched to Direct Menu Items mode (Raw ingredients paused)'
-                              : 'Switched to Recipe / Ingredient BOM mode'
-                          );
+                      <div
+                        style={{
+                          fontSize: 12,
+                          fontWeight: 700,
+                          color: !isDirect ? '#1d4ed8' : '#64748b',
                         }}
                       >
-                        <RefreshCw size={15} />{' '}
-                        {isDirect ? 'Switch to Recipe / Ingredients' : 'Inactivate Ingredients & Use Menu Items'}
-                      </button>
-                    </div>
+                        {!isDirect ? 'Currently Active Mode' : 'Click to Activate Recipe BOM'}
+                      </div>
+                    </button>
+
+                    {/* Card 2: Direct Menu Items */}
+                    <button
+                      type="button"
+                      onClick={() => selectMode('direct_menu')}
+                      style={{
+                        textAlign: 'left',
+                        padding: 18,
+                        borderRadius: 14,
+                        cursor: 'pointer',
+                        border: isDirect ? '2px solid #059669' : '1.5px solid #e2e8f0',
+                        background: isDirect
+                          ? 'linear-gradient(135deg, #ecfdf5 0%, #d1fae5 100%)'
+                          : '#f8fafc',
+                        boxShadow: isDirect
+                          ? '0 10px 24px -10px rgba(5, 150, 105, 0.35)'
+                          : 'none',
+                        transition: 'all 0.18s ease',
+                        display: 'flex',
+                        flexDirection: 'column',
+                        justifyContent: 'space-between',
+                        gap: 12,
+                      }}
+                    >
+                      <div>
+                        <div
+                          style={{
+                            display: 'flex',
+                            alignItems: 'center',
+                            justifyContent: 'space-between',
+                            gap: 8,
+                            marginBottom: 8,
+                          }}
+                        >
+                          <strong style={{ fontSize: 15.5, color: '#0f172a' }}>
+                            Direct Menu Items
+                          </strong>
+                          <span
+                            className={`pill ${isDirect ? 'pill-green' : 'pill-slate'}`}
+                            style={{ fontWeight: 800, fontSize: 11 }}
+                          >
+                            {isDirect ? (
+                              <>
+                                <Check size={11} className="inline-icon" /> ACTIVE
+                              </>
+                            ) : (
+                              'INACTIVE'
+                            )}
+                          </span>
+                        </div>
+                        <p className="muted" style={{ margin: 0, fontSize: 12.5, lineHeight: 1.45 }}>
+                          Tracks stock, demand, billing, and Day-End directly on Active Menu Items in <strong>pcs</strong>. Raw ingredients are safely paused.
+                        </p>
+                      </div>
+                      <div
+                        style={{
+                          fontSize: 12,
+                          fontWeight: 700,
+                          color: isDirect ? '#047857' : '#64748b',
+                        }}
+                      >
+                        {isDirect ? 'Currently Active Mode' : 'Click to Activate Direct Menu Mode'}
+                      </div>
+                    </button>
                   </div>
                 );
               })()}
@@ -2094,24 +2386,265 @@ export const AppSettingsScreen: React.FC<AppSettingsScreenProps> = ({
                   }
                 />
               </label>
+              <label
+                style={{
+                  display: 'flex',
+                  alignItems: 'center',
+                  gap: 10,
+                  cursor: 'pointer',
+                  fontSize: 13,
+                  fontWeight: 600,
+                }}
+              >
+                <input
+                  type="checkbox"
+                  checked={form.requirePinForNcv !== false}
+                  onChange={(e) => updateField('requirePinForNcv', e.target.checked)}
+                />
+                <span>Require Manager PIN for NCV (No Cost Value) bills on Counter</span>
+              </label>
+
+              <div
+                style={{
+                  borderRadius: 14,
+                  border: form.enableKot ? '2px solid #f59e0b' : '1.5px solid #cbd5e1',
+                  background: form.enableKot
+                    ? 'linear-gradient(135deg, #fffbeb 0%, #fff7ed 100%)'
+                    : '#f8fafc',
+                  padding: 16,
+                  marginTop: 6,
+                  display: 'grid',
+                  gridTemplateColumns: 'repeat(auto-fit, minmax(240px, 1fr))',
+                  gap: 16,
+                  alignItems: 'center',
+                }}
+              >
+                <div className="stack-sm">
+                  <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
+                    <strong style={{ fontSize: 15, color: '#0f172a' }}>
+                      KOT (Kitchen Order Ticket) &amp; Token #
+                    </strong>
+                    <span
+                      className={`pill ${form.enableKot ? 'pill-green' : 'pill-slate'}`}
+                      style={{ fontSize: 11, fontWeight: 800 }}
+                    >
+                      {form.enableKot ? 'ACTIVE' : 'INACTIVE'}
+                    </span>
+                  </div>
+                  <p className="muted" style={{ margin: 0, fontSize: 12.5, lineHeight: 1.45 }}>
+                    {form.enableKot
+                      ? 'Kitchen mode is ACTIVE. Every bill generates a daily Token (#01, #02…) and enables price-free 80mm KOT slip printing.'
+                      : 'Inactive by default for 10×10 ft carts without a separate kitchen. Turn Active when you want Token # and kitchen slips.'}
+                  </p>
+
+                  {/* Sleek Pill Toggle Switch */}
+                  <div style={{ display: 'flex', alignItems: 'center', gap: 12, marginTop: 4 }}>
+                    <button
+                      type="button"
+                      role="switch"
+                      aria-checked={Boolean(form.enableKot)}
+                      onClick={() => {
+                        const next = !form.enableKot;
+                        updateField('enableKot', next);
+                        updateAppSettings({ ...appSettings, enableKot: next });
+                        onShowToast(
+                          next
+                            ? 'KOT & Daily Token # is now ACTIVE'
+                            : 'KOT & Daily Token # set to INACTIVE'
+                        );
+                      }}
+                      style={{
+                        width: 58,
+                        height: 30,
+                        borderRadius: 999,
+                        border: 'none',
+                        padding: 3,
+                        cursor: 'pointer',
+                        background: form.enableKot
+                          ? 'linear-gradient(135deg, #16a34a, #059669)'
+                          : '#94a3b8',
+                        display: 'flex',
+                        alignItems: 'center',
+                        justifyContent: form.enableKot ? 'flex-end' : 'flex-start',
+                        transition: 'all 0.2s ease',
+                        boxShadow: 'inset 0 1px 3px rgba(0,0,0,0.2)',
+                      }}
+                    >
+                      <span
+                        style={{
+                          width: 24,
+                          height: 24,
+                          borderRadius: '50%',
+                          background: '#ffffff',
+                          boxShadow: '0 2px 4px rgba(0,0,0,0.2)',
+                        }}
+                      />
+                    </button>
+                    <span style={{ fontSize: 13, fontWeight: 700, color: form.enableKot ? '#15803d' : '#475569' }}>
+                      {form.enableKot ? 'KOT Running (Click to Turn Off)' : 'KOT Off (Click to Activate)'}
+                    </span>
+                  </div>
+                </div>
+
+                {/* Mini Live KOT Slip Preview */}
+                <div
+                  style={{
+                    background: '#ffffff',
+                    border: '1px dashed #94a3b8',
+                    borderRadius: 10,
+                    padding: '10px 14px',
+                    fontFamily: 'ui-monospace, SFMono-Regular, Menlo, monospace',
+                    fontSize: 11.5,
+                    color: '#0f172a',
+                    opacity: form.enableKot ? 1 : 0.55,
+                  }}
+                >
+                  <div style={{ textAlign: 'center', fontWeight: 800 }}>
+                    *** KOT SLIP PREVIEW ***
+                  </div>
+                  <div style={{ textAlign: 'center', fontWeight: 900, fontSize: 15, margin: '2px 0' }}>
+                    TOKEN #01
+                  </div>
+                  <div style={{ borderTop: '1px dashed #cbd5e1', margin: '6px 0' }} />
+                  <div style={{ display: 'flex', justifyContent: 'space-between', fontWeight: 700 }}>
+                    <span>1. Classic Veg Burger</span>
+                    <span>x2</span>
+                  </div>
+                  <div style={{ color: '#475569', paddingLeft: 10 }}>+ Extra Cheese</div>
+                  <div style={{ color: '#b45309', paddingLeft: 10, fontWeight: 700 }}>
+                    NOTE: Less spicy
+                  </div>
+                </div>
+              </div>
             </div>
           )}
 
           {section === 'printer' && (
             <div className="card pad-md stack-md">
-              <h3 style={{ margin: 0 }}>80mm Thermal Printer</h3>
-              <p className="muted">
-                Configured for 80mm thermal paper (e.g., ZKP8008) with automatic CGST/SGST slab breakdown, serial numbers, and receipt-only print CSS.
-              </p>
+              <div
+                style={{
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'space-between',
+                  flexWrap: 'wrap',
+                  gap: 12,
+                }}
+              >
+                <div>
+                  <h3 style={{ margin: 0 }}>80mm Thermal Printer</h3>
+                  <p className="muted" style={{ margin: '4px 0 0' }}>
+                    Production ESC/POS receipt &amp; KOT formatting for 80mm thermal printers (e.g., ZKP8008).
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  className="btn btn-primary btn-sm"
+                  onClick={() => {
+                    const win = window.open('', 'fow_test_print', 'width=380,height=520');
+                    if (!win) {
+                      onShowToast('Allow popups to open the 80mm test slip.');
+                      return;
+                    }
+                    win.document.write(`
+                      <html><head><title>80mm Test Slip</title>
+                      <style>body{font-family:monospace;width:72mm;margin:8px auto;font-size:12px}h2,p{margin:4px 0;text-align:center}hr{border:none;border-top:1px dashed #000;margin:8px 0}</style>
+                      </head><body>
+                      <h2>${form.cartName || 'Food on Wheels'}</h2>
+                      <p>80mm THERMAL PRINTER TEST</p>
+                      <hr/>
+                      <p>Status: READY • Width: 80mm</p>
+                      <p>GSTIN: ${form.gstin || '—'}</p>
+                      <p>KOT Mode: ${form.enableKot ? 'ACTIVE' : 'INACTIVE'}</p>
+                      <hr/>
+                      <p>Print alignment OK!</p>
+                      <script>window.onload=function(){window.print();}</script>
+                      </body></html>
+                    `);
+                    win.document.close();
+                  }}
+                >
+                  <Printer size={14} /> Print Test Slip
+                </button>
+              </div>
+
+              <div
+                style={{
+                  display: 'grid',
+                  gridTemplateColumns: 'repeat(auto-fit, minmax(190px, 1fr))',
+                  gap: 12,
+                }}
+              >
+                {[
+                  { label: 'Paper Width', value: '80mm Thermal', badge: 'READY' },
+                  { label: 'Tax Breakdown', value: 'Auto CGST / SGST Slabs', badge: 'ACTIVE' },
+                  { label: 'KOT Kitchen Slip', value: form.enableKot ? 'Price-free + Token #' : 'Disabled (10x10 Cart)', badge: form.enableKot ? 'ACTIVE' : 'INACTIVE' },
+                  { label: 'Print Isolation', value: 'Receipt-Only Print CSS', badge: 'ACTIVE' },
+                ].map((item) => (
+                  <div
+                    key={item.label}
+                    style={{
+                      padding: 12,
+                      borderRadius: 10,
+                      border: '1px solid #e2e8f0',
+                      background: '#f8fafc',
+                    }}
+                  >
+                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 6 }}>
+                      <span className="muted" style={{ fontSize: 11.5 }}>{item.label}</span>
+                      <span className={`pill ${item.badge === 'INACTIVE' ? 'pill-slate' : 'pill-green'}`} style={{ fontSize: 10 }}>
+                        {item.badge}
+                      </span>
+                    </div>
+                    <strong style={{ display: 'block', marginTop: 4, fontSize: 13.5 }}>{item.value}</strong>
+                  </div>
+                ))}
+              </div>
             </div>
           )}
 
           {section === 'integrations' && (
             <div className="card pad-md stack-md">
-              <h3 style={{ margin: 0 }}>Online Channels &amp; WhatsApp</h3>
-              <p className="muted">
-                Customer Mobile Portal (`/?portal=1`) is active on your Wi-Fi network. Swiggy/Zomato partner APIs and Razorpay live webhooks can be connected here in production.
-              </p>
+              <div>
+                <h3 style={{ margin: 0 }}>Online Channels &amp; WhatsApp</h3>
+                <p className="muted" style={{ margin: '4px 0 0' }}>
+                  Live customer ordering, digital WhatsApp receipts, and aggregator channel status.
+                </p>
+              </div>
+              <div
+                style={{
+                  display: 'grid',
+                  gridTemplateColumns: 'repeat(auto-fit, minmax(210px, 1fr))',
+                  gap: 12,
+                }}
+              >
+                <div style={{ padding: 14, borderRadius: 12, border: '1px solid #bae6fd', background: '#f0f9ff' }}>
+                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                    <strong style={{ fontSize: 13.5 }}>Customer Mobile Portal</strong>
+                    <span className="pill pill-green" style={{ fontSize: 10 }}>LIVE</span>
+                  </div>
+                  <p className="muted" style={{ margin: '6px 0 0', fontSize: 12 }}>
+                    Active on your Wi-Fi network at <code>/?portal=1</code> with live order tracking &amp; ratings.
+                  </p>
+                </div>
+                <div style={{ padding: 14, borderRadius: 12, border: '1px solid #bbf7d0', background: '#f0fdf4' }}>
+                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                    <strong style={{ fontSize: 13.5 }}>WhatsApp Digital Bill</strong>
+                    <span className="pill pill-green" style={{ fontSize: 10 }}>ZERO COST</span>
+                  </div>
+                  <p className="muted" style={{ margin: '6px 0 0', fontSize: 12 }}>
+                    1-click itemized bill sharing via <code>wa.me</code> directly from the Receipt screen.
+                  </p>
+                </div>
+                <div style={{ padding: 14, borderRadius: 12, border: '1px solid #e2e8f0', background: '#f8fafc' }}>
+                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                    <strong style={{ fontSize: 13.5 }}>Swiggy / Zomato / Razorpay</strong>
+                    <span className="pill pill-blue" style={{ fontSize: 10 }}>READY</span>
+                  </div>
+                  <p className="muted" style={{ margin: '6px 0 0', fontSize: 12 }}>
+                    Partner order intake &amp; payment mode tracking enabled in Online Orders and Bills.
+                  </p>
+                </div>
+              </div>
             </div>
           )}
 
@@ -2133,9 +2666,17 @@ export const AppSettingsScreen: React.FC<AppSettingsScreenProps> = ({
                   <RefreshCw size={14} /> {logsLoading ? 'Refreshing...' : 'Refresh'}
                 </button>
               </div>
-              <div style={{ overflowX: 'auto' }}>
-                <table className="data-table">
-                  <thead>
+              <div
+                style={{
+                  overflow: 'auto',
+                  maxHeight: 'calc(100vh - 122px)',
+                  width: '100%',
+                  borderRadius: 10,
+                  border: '1px solid #e2e8f0',
+                }}
+              >
+                <table className="data-table" style={{ minWidth: 860 }}>
+                  <thead style={{ position: 'sticky', top: 0, background: '#f8fafc', zIndex: 2 }}>
                     <tr>
                       <th>User</th>
                       <th>Role</th>

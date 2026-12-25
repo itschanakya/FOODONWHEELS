@@ -374,8 +374,12 @@ interface PosContextValue extends PersistedState {
   holdCurrentBill: (label?: string) => void;
   recallHeldBill: (heldId: string) => void;
   deleteHeldBill: (heldId: string) => void;
-  confirmBill: (payments: PaymentSplit[]) => ConfirmBillResult;
+  confirmBill: (
+    payments: PaymentSplit[],
+    ncvOptions?: { reason: string; note?: string; staffNames?: string[] }
+  ) => ConfirmBillResult;
   voidBill: (billId: string, reason: string) => void;
+  deleteBill: (billId: string) => { ok: boolean; error?: string };
   proposeOrAddMenuItem: (item: Omit<MenuItem, 'id' | 'status' | 'proposedBy'>) => void;
   approveMenuItem: (menuItemId: string) => void;
   toggleMenuItemActive: (menuItemId: string) => void;
@@ -709,6 +713,15 @@ export const PosProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     // Only poll periodically when signed in (or on the customer portal); login screen fetches once.
     const shouldPoll = Boolean(getAuthToken()) || isPortal;
     const timer = shouldPoll ? setInterval(pullState, 3000) : null;
+    const eventSource =
+      shouldPoll && typeof EventSource !== 'undefined'
+        ? new EventSource('/api/events')
+        : null;
+    if (eventSource) {
+      eventSource.onmessage = () => {
+        if (active) pullState();
+      };
+    }
     const onVis = () => {
       if (shouldPoll && !document.hidden) pullState();
     };
@@ -725,6 +738,7 @@ export const PosProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     return () => {
       active = false;
       if (timer) clearInterval(timer);
+      if (eventSource) eventSource.close();
       if (syncChannel) syncChannel.close();
       document.removeEventListener('visibilitychange', onVis);
     };
@@ -1164,10 +1178,23 @@ export const PosProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     }));
   };
 
-  const confirmBill = (payments: PaymentSplit[]): ConfirmBillResult => {
+  const confirmBill = (
+    payments: PaymentSplit[],
+    ncvOptions?: { reason: string; note?: string; staffNames?: string[] }
+  ): ConfirmBillResult => {
     const linkedOrderId = activeOnlineOrderId;
     const nextNum = 1001 + state.bills.length;
     const billNo = `INV-${nextNum}`;
+    const isNcv = Boolean(ncvOptions);
+    const ncvStaffNames =
+      ncvOptions?.staffNames && ncvOptions.staffNames.length > 0
+        ? ncvOptions.staffNames
+        : undefined;
+    const ncvReasonText = ncvOptions
+      ? ncvOptions.note?.trim()
+        ? `${ncvOptions.reason} — ${ncvOptions.note.trim()}`
+        : ncvOptions.reason
+      : undefined;
 
     let subtotal = 0;
     const billItems = cart.map((c) => {
@@ -1217,16 +1244,38 @@ export const PosProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       const discountedLine = bi.lineTotal * discountFactor;
       totalGst += (discountedLine * bi.gstRate) / 100;
     }
-    const cgstAmount = Number((totalGst / 2).toFixed(2));
-    const sgstAmount = Number((totalGst / 2).toFixed(2));
-    const pointsApplied = Math.max(0, Math.min(redeemPoints, Math.floor(subtotal - discountAmount + cgstAmount + sgstAmount)));
-    const grandTotal = Math.round(
-      Math.max(0, subtotal - discountAmount + cgstAmount + sgstAmount - pointsApplied)
+    const rawCgstAmount = Number((totalGst / 2).toFixed(2));
+    const rawSgstAmount = Number((totalGst / 2).toFixed(2));
+    const rawPointsApplied = isNcv
+      ? 0
+      : Math.max(0, Math.min(redeemPoints, Math.floor(subtotal - discountAmount + rawCgstAmount + rawSgstAmount)));
+    const rawGrandTotal = Math.round(
+      Math.max(0, subtotal - discountAmount + rawCgstAmount + rawSgstAmount - rawPointsApplied)
     );
+    const cgstAmount = isNcv ? 0 : rawCgstAmount;
+    const sgstAmount = isNcv ? 0 : rawSgstAmount;
+    const pointsApplied = isNcv ? 0 : rawPointsApplied;
+    const grandTotal = isNcv ? 0 : rawGrandTotal;
+    const finalPayments: PaymentSplit[] = isNcv
+      ? [{ mode: 'NCV', amount: 0, reference: ncvReasonText }]
+      : payments;
+
     const cleanPhone = customerPhone.replace(/\D/g, '');
     const hasCustomerDetails =
       Boolean(customerName.trim()) || cleanPhone.length >= 10;
-    const pointsEarned = hasCustomerDetails ? Math.floor(grandTotal / 100) : 0;
+    const pointsEarned = !isNcv && hasCustomerDetails ? Math.floor(grandTotal / 100) : 0;
+
+    let tokenNo: number | undefined;
+    if (state.appSettings?.enableKot) {
+      const todayKey = new Date().toLocaleDateString('en-CA');
+      const maxTodayToken = state.bills.reduce((max, b) => {
+        if ((b.counterId || 'counter-a') !== state.activeCounterId) return max;
+        const bDay = new Date(b.createdAt).toLocaleDateString('en-CA');
+        if (bDay !== todayKey) return max;
+        return Math.max(max, b.tokenNo ?? 0);
+      }, 0);
+      tokenNo = maxTodayToken + 1;
+    }
 
     const bill: Bill = {
       id: `bill-${Date.now()}`,
@@ -1242,12 +1291,17 @@ export const PosProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       cgstAmount,
       sgstAmount,
       grandTotal,
-      payments,
+      payments: finalPayments,
       customerName: customerName.trim() || 'Guest',
       customerPhone: cleanPhone.length >= 10 ? customerPhone : undefined,
       pointsEarned,
       pointsRedeemed: pointsApplied,
       status: 'Paid',
+      tokenNo,
+      isNcv: isNcv || undefined,
+      ncvReason: ncvReasonText,
+      ncvStaffNames,
+      ncvOriginalTotal: isNcv ? rawGrandTotal : undefined,
       fulfillmentStatus: 'Preparing',
       synced: !state.isOffline,
     };
@@ -1305,7 +1359,9 @@ export const PosProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         }
       }
 
-      const paidSignalFromBill = `Paid (${payments.map((p) => p.mode).join(' + ')})`;
+      const paidSignalFromBill = isNcv
+        ? `NCV (${ncvReasonText || 'No Cost Value'})`
+        : `Paid (${finalPayments.map((p) => p.mode).join(' + ')})`;
       const updatedOnlineOrders = linkedOrderId
         ? prev.onlineOrders.map((o) => {
             if (o.id !== linkedOrderId) return o;
@@ -1337,16 +1393,24 @@ export const PosProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         customers: updatedCustomers,
         auditLogs: appendAudit(
           prev,
-          'Bill Confirmed',
-          `${billNo} for ₹${grandTotal} (${payments.map((p) => p.mode).join('+')})${
-            prev.isOffline ? ' [OFFLINE]' : ''
-          }`
+          isNcv ? 'NCV Bill Confirmed' : 'Bill Confirmed',
+          isNcv
+            ? `${billNo} [NCV: ${ncvReasonText}${
+                ncvStaffNames ? ` | Staff: ${ncvStaffNames.join(', ')}` : ''
+              }] — Menu value ₹${rawGrandTotal}${
+                prev.isOffline ? ' [OFFLINE]' : ''
+              }`
+            : `${billNo} for ₹${grandTotal} (${finalPayments.map((p) => p.mode).join('+')})${
+                prev.isOffline ? ' [OFFLINE]' : ''
+              }`
         ),
       };
     });
 
     if (linkedOrderId) {
-      const paidSignalFromBill = `Paid (${payments.map((p) => p.mode).join(' + ')})`;
+      const paidSignalFromBill = isNcv
+        ? `NCV (${ncvReasonText || 'No Cost Value'})`
+        : `Paid (${finalPayments.map((p) => p.mode).join(' + ')})`;
       apiFetch(`/api/online-orders/${encodeURIComponent(linkedOrderId)}`, {
         method: 'PATCH',
         headers: { 'Content-Type': 'application/json' },
@@ -1464,6 +1528,66 @@ export const PosProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         `${target.billNo} voided (Reason: ${reason}). Stock restored.`
       ),
     }));
+  };
+
+  const deleteBill = (billId: string): { ok: boolean; error?: string } => {
+    if (state.role !== 'Admin') {
+      return { ok: false, error: 'Only Admin can delete bills.' };
+    }
+    const target = state.bills.find((b) => b.id === billId);
+    if (!target) {
+      return { ok: false, error: 'Bill not found.' };
+    }
+
+    const now = new Date().toISOString();
+    const updatedBatches = state.batches.map((b) => ({ ...b }));
+    const reversalEntries: LedgerEntry[] = [];
+
+    if (target.status !== 'Voided') {
+      const billLedger = state.ledger.filter(
+        (l) => l.reference === target.billNo && l.type === 'sold'
+      );
+      for (const entry of billLedger) {
+        const restoreQty = Math.abs(entry.qtyDelta);
+        if (entry.batchId) {
+          const batch = updatedBatches.find((b) => b.id === entry.batchId);
+          if (batch) {
+            batch.qtyRemaining = Number((batch.qtyRemaining + restoreQty).toFixed(3));
+          }
+        }
+        reversalEntries.push({
+          id: `led-del-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+          timestamp: now,
+          type: 'void_reversal',
+          ingredientId: entry.ingredientId,
+          batchId: entry.batchId,
+          batchNo: entry.batchNo,
+          qtyDelta: restoreQty,
+          reference: target.billNo,
+          note: 'Deleted by Admin',
+          actorRole: state.role,
+        });
+      }
+    }
+
+    lastLocalMutationAt.current = Date.now();
+    setState((prev) => ({
+      ...prev,
+      bills: prev.bills.filter((b) => b.id !== billId),
+      batches: updatedBatches,
+      ledger: [...reversalEntries, ...prev.ledger],
+      auditLogs: appendAudit(
+        prev,
+        'Bill Deleted (Admin)',
+        `${target.billNo}${target.isNcv ? ' [NCV]' : ''} permanently deleted by Admin`
+      ),
+    }));
+
+    apiFetch(`/api/bills/${encodeURIComponent(billId)}`, {
+      method: 'DELETE',
+    }).catch(() => {});
+
+    return { ok: true };
   };
 
   const getActorLabel = (currentRole: Role) => {
@@ -3555,6 +3679,7 @@ export const PosProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         confirmBill,
         advanceCounterOrderStatus,
         voidBill,
+        deleteBill,
         proposeOrAddMenuItem,
         approveMenuItem,
         toggleMenuItemActive,

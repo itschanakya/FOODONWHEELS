@@ -17,6 +17,7 @@ import {
   Search,
   ShieldAlert,
   Store,
+  Trash2,
   X,
 } from 'lucide-react';
 import { usePos } from '../store/PosContext';
@@ -55,6 +56,7 @@ export const BillsScreen: React.FC<BillsScreenProps> = ({ onShowToast }) => {
     menuItems,
     ingredients,
     voidBill,
+    deleteBill,
     verifyManagerPin,
   } = usePos();
   const isCounterRole = role === 'Counter';
@@ -86,6 +88,7 @@ export const BillsScreen: React.FC<BillsScreenProps> = ({ onShowToast }) => {
 
   const [reprintBill, setReprintBill] = useState<Bill | null>(null);
   const [voidTarget, setVoidTarget] = useState<Bill | null>(null);
+  const [deleteTarget, setDeleteTarget] = useState<Bill | null>(null);
   const [voidReason, setVoidReason] = useState('');
   const [pin, setPin] = useState('');
   const [error, setError] = useState('');
@@ -237,12 +240,40 @@ export const BillsScreen: React.FC<BillsScreenProps> = ({ onShowToast }) => {
       Website: 0,
       Swiggy: 0,
       Zomato: 0,
+      NCV: 0,
     };
+    let ncvCount = 0;
+    let ncvOriginalValue = 0;
+    const ncvByStaffMap = new Map<string, { name: string; count: number; value: number }>();
+    const ncvByReasonMap = new Map<string, { reason: string; count: number; value: number }>();
 
     const itemQtyMap = new Map<string, number>();
 
     for (const b of paid) {
-      if (isOnlineBill(b)) {
+      const isNcvBill = Boolean(b.isNcv || b.payments.some((p) => p.mode === 'NCV'));
+      if (isNcvBill) {
+        const val = b.ncvOriginalTotal ?? b.subtotal;
+        ncvCount += 1;
+        ncvOriginalValue += val;
+        const reasonKey = (b.ncvReason || 'No Cost Value').split(' — ')[0];
+        const rEntry = ncvByReasonMap.get(reasonKey) || { reason: reasonKey, count: 0, value: 0 };
+        rEntry.count += 1;
+        rEntry.value += val;
+        ncvByReasonMap.set(reasonKey, rEntry);
+
+        if (Array.isArray(b.ncvStaffNames) && b.ncvStaffNames.length > 0) {
+          const shareVal = val / b.ncvStaffNames.length;
+          for (const rawName of b.ncvStaffNames) {
+            const clean = rawName.trim();
+            if (!clean) continue;
+            const key = clean.toLowerCase();
+            const existing = ncvByStaffMap.get(key) || { name: clean, count: 0, value: 0 };
+            existing.count += 1;
+            existing.value += shareVal;
+            ncvByStaffMap.set(key, existing);
+          }
+        }
+      } else if (isOnlineBill(b)) {
         onlineSales += b.grandTotal;
         onlineCount += 1;
       } else {
@@ -261,6 +292,9 @@ export const BillsScreen: React.FC<BillsScreenProps> = ({ onShowToast }) => {
       .sort((a, b) => b[1] - a[1])
       .slice(0, 5);
 
+    const ncvByStaff = Array.from(ncvByStaffMap.values()).sort((a, b) => b.count - a.count || b.value - a.value);
+    const ncvByReason = Array.from(ncvByReasonMap.values()).sort((a, b) => b.count - a.count);
+
     return {
       paidCount: paid.length,
       voidedCount,
@@ -271,6 +305,10 @@ export const BillsScreen: React.FC<BillsScreenProps> = ({ onShowToast }) => {
       onlineSales,
       onlineCount,
       byMode,
+      ncvCount,
+      ncvOriginalValue,
+      ncvByStaff,
+      ncvByReason,
       topItems,
     };
   }, [filteredBills]);
@@ -1427,7 +1465,7 @@ export const BillsScreen: React.FC<BillsScreenProps> = ({ onShowToast }) => {
             </div>
 
             <div className="category-pills" style={{ flexWrap: 'wrap' }}>
-              {(['Cash', 'UPI', 'Card', 'Website', 'Swiggy', 'Zomato'] as PaymentMode[]).map(
+              {(['Cash', 'UPI', 'Card', 'Website', 'Swiggy', 'Zomato', 'NCV'] as PaymentMode[]).map(
                 (m) => (
                   <button
                     key={m}
@@ -1435,7 +1473,16 @@ export const BillsScreen: React.FC<BillsScreenProps> = ({ onShowToast }) => {
                     onClick={() => setModeFilter(modeFilter === m ? 'All' : m)}
                     title={`Filter by ${m}`}
                   >
-                    {m}: <strong>{formatCurrency(stats.byMode[m])}</strong>
+                    {m === 'NCV' ? (
+                      <>
+                        NCV ({stats.ncvCount}):{' '}
+                        <strong>{formatCurrency(stats.ncvOriginalValue)}</strong>
+                      </>
+                    ) : (
+                      <>
+                        {m}: <strong>{formatCurrency(stats.byMode[m])}</strong>
+                      </>
+                    )}
                   </button>
                 )
               )}
@@ -1471,6 +1518,90 @@ export const BillsScreen: React.FC<BillsScreenProps> = ({ onShowToast }) => {
               </div>
             </div>
           </div>
+
+          {/* NCV Bill Summary (Staff & Reason Breakdown) */}
+          {stats.ncvCount > 0 && (
+            <div
+              className="card pad-md"
+              style={{
+                border: '1.5px solid #fdba74',
+                background: 'linear-gradient(135deg, #fffbeb 0%, #fff7ed 100%)',
+                marginBottom: 14,
+              }}
+            >
+              <div
+                style={{
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'space-between',
+                  flexWrap: 'wrap',
+                  gap: 10,
+                  marginBottom: 10,
+                }}
+              >
+                <div>
+                  <strong style={{ fontSize: 15, color: '#9a3412' }}>
+                    NCV Bill Summary (No Cost Value)
+                  </strong>
+                  <div className="muted" style={{ fontSize: 12 }}>
+                    {stats.ncvCount} NCV bill(s) • Menu value{' '}
+                    <strong>{formatCurrency(stats.ncvOriginalValue)}</strong> billed at ₹0.00
+                  </div>
+                </div>
+                <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+                  {stats.ncvByReason.map((r) => (
+                    <span
+                      key={r.reason}
+                      className="pill pill-amber"
+                      style={{ fontWeight: 700 }}
+                    >
+                      {r.reason}: {r.count} ({formatCurrency(r.value)})
+                    </span>
+                  ))}
+                </div>
+              </div>
+
+              {stats.ncvByStaff.length > 0 && (
+                <div>
+                  <div
+                    style={{
+                      fontSize: 11,
+                      fontWeight: 800,
+                      textTransform: 'uppercase',
+                      letterSpacing: '0.05em',
+                      color: '#9a3412',
+                      marginBottom: 6,
+                    }}
+                  >
+                    Staff-wise NCV Record
+                  </div>
+                  <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+                    {stats.ncvByStaff.map((st) => (
+                      <div
+                        key={st.name}
+                        style={{
+                          background: '#ffffff',
+                          border: '1px solid #fed7aa',
+                          borderRadius: 10,
+                          padding: '6px 12px',
+                          display: 'flex',
+                          alignItems: 'center',
+                          gap: 8,
+                          fontSize: 12.5,
+                        }}
+                      >
+                        <strong style={{ color: '#0f172a' }}>{st.name}</strong>
+                        <span className="pill pill-slate">{st.count} bill(s)</span>
+                        <span className="muted">
+                          Share: {formatCurrency(Math.round(st.value))}
+                        </span>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              )}
+            </div>
+          )}
 
           {/* Main Sales Summary Table */}
           <div className="card table-card">
@@ -1513,6 +1644,19 @@ export const BillsScreen: React.FC<BillsScreenProps> = ({ onShowToast }) => {
                     >
                       <td>
                         <strong>{b.billNo}</strong>
+                        {b.tokenNo != null && (
+                          <span className="pill pill-blue ml-xs" title="KOT Token Number">
+                            #{String(b.tokenNo).padStart(2, '0')}
+                          </span>
+                        )}
+                        {b.isNcv && (
+                          <span
+                            className="pill pill-amber ml-xs"
+                            title={b.ncvReason || 'No Cost Value'}
+                          >
+                            NCV
+                          </span>
+                        )}
                         {!b.synced && (
                           <span className="pill pill-amber ml-xs">Offline</span>
                         )}
@@ -1567,9 +1711,19 @@ export const BillsScreen: React.FC<BillsScreenProps> = ({ onShowToast }) => {
                               : p.mode
                           )
                           .join(' + ')}
+                        {b.isNcv && b.ncvStaffNames && b.ncvStaffNames.length > 0 && (
+                          <div className="muted" style={{ fontSize: 11 }}>
+                            Staff: {b.ncvStaffNames.join(', ')}
+                          </div>
+                        )}
                       </td>
                       <td align="right" style={{ whiteSpace: 'nowrap' }}>
                         <strong>{formatCurrency(b.grandTotal)}</strong>
+                        {b.isNcv && (b.ncvOriginalTotal ?? 0) > 0 && (
+                          <div className="muted" style={{ fontSize: 11 }}>
+                            Menu: {formatCurrency(b.ncvOriginalTotal ?? 0)}
+                          </div>
+                        )}
                       </td>
                       <td>
                         <span
@@ -1597,6 +1751,15 @@ export const BillsScreen: React.FC<BillsScreenProps> = ({ onShowToast }) => {
                               }}
                             >
                               <RotateCcw size={14} /> Void
+                            </button>
+                          )}
+                          {isAdmin && (
+                            <button
+                              className="btn btn-danger-outline btn-sm"
+                              title="Delete bill permanently (Admin only)"
+                              onClick={() => setDeleteTarget(b)}
+                            >
+                              <Trash2 size={14} /> Delete
                             </button>
                           )}
                         </div>
@@ -2477,6 +2640,56 @@ export const BillsScreen: React.FC<BillsScreenProps> = ({ onShowToast }) => {
           </div>
         </aside>
       </div>
+
+      {deleteTarget && isAdmin && (
+        <div className="modal-backdrop" onClick={() => setDeleteTarget(null)}>
+          <div className="modal-card pin-modal" onClick={(e) => e.stopPropagation()}>
+            <div className="modal-header">
+              <h3>Delete Bill {deleteTarget.billNo}?</h3>
+              <button
+                type="button"
+                className="icon-btn"
+                onClick={() => setDeleteTarget(null)}
+                aria-label="Close"
+              >
+                <X size={16} />
+              </button>
+            </div>
+            <p className="muted" style={{ marginTop: 0 }}>
+              This will permanently remove{' '}
+              <strong>
+                {deleteTarget.billNo}
+                {deleteTarget.isNcv ? ' (NCV)' : ''}
+              </strong>{' '}
+              from the database{deleteTarget.status !== 'Voided' ? ' and restore deducted stock' : ''}.
+            </p>
+            <div className="modal-actions">
+              <button
+                type="button"
+                className="btn btn-ghost"
+                onClick={() => setDeleteTarget(null)}
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                className="btn btn-danger"
+                onClick={() => {
+                  const res = deleteBill(deleteTarget.id);
+                  if (res.ok) {
+                    onShowToast(`${deleteTarget.billNo} deleted by Admin`);
+                    setDeleteTarget(null);
+                  } else if (res.error) {
+                    onShowToast(res.error);
+                  }
+                }}
+              >
+                <Trash2 size={14} /> Delete Permanently
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
 
       {reprintBill && (
         <ReceiptModal bill={reprintBill} onClose={() => setReprintBill(null)} />

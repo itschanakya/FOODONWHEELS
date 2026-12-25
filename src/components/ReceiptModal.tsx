@@ -18,12 +18,71 @@ export const ReceiptModal: React.FC<ReceiptModalProps> = ({
 }) => {
   const { appSettings } = usePos();
   const [whatsappSent, setWhatsappSent] = useState(false);
+  const [slipMode, setSlipMode] = useState<'receipt' | 'kot'>('receipt');
+  const kotEnabled = Boolean(appSettings?.enableKot);
+  const tokenLabel =
+    bill.tokenNo != null ? `#${String(bill.tokenNo).padStart(2, '0')}` : null;
 
   const handlePrint = () => {
-    window.print();
+    setSlipMode('receipt');
+    setTimeout(() => window.print(), 40);
+  };
+
+  const handlePrintKot = () => {
+    setSlipMode('kot');
+    setTimeout(() => window.print(), 40);
   };
 
   const handleSendWhatsApp = () => {
+    const lines: string[] = [
+      `*${appSettings.cartName}*`,
+      `Bill: *${bill.billNo}*${tokenLabel ? ` | Token: *${tokenLabel}*` : ''}`,
+      `Date: ${formatDateTime(bill.createdAt)}`,
+      ...(bill.customerName && bill.customerName !== 'Guest'
+        ? [`Customer: ${bill.customerName}`]
+        : []),
+      '--------------------------------',
+      ...bill.items.map(
+        (it) =>
+          `• ${it.name} x${it.qty} — ${formatCurrency(it.lineTotal)}${
+            it.modifiers.length > 0
+              ? ` (${it.modifiers.map((m) => m.name).join(', ')})`
+              : ''
+          }`
+      ),
+      '--------------------------------',
+    ];
+    if (bill.isNcv) {
+      lines.push(`*NCV — NO COST VALUE* (${bill.ncvReason || 'Complimentary'})`);
+      if (bill.ncvStaffNames && bill.ncvStaffNames.length > 0) {
+        lines.push(`Staff: ${bill.ncvStaffNames.join(', ')}`);
+      }
+      lines.push(`*Total Payable: ${formatCurrency(0)}*`);
+    } else {
+      if (bill.discountAmount > 0) {
+        lines.push(`Discount (${bill.discountPct}%): -${formatCurrency(bill.discountAmount)}`);
+      }
+      const totalTax = bill.cgstAmount + bill.sgstAmount;
+      if (totalTax > 0) {
+        lines.push(`GST (CGST+SGST): ${formatCurrency(totalTax)}`);
+      }
+      lines.push(`*Grand Total: ${formatCurrency(bill.grandTotal)}*`);
+      lines.push(`Payment: ${bill.payments.map((p) => p.mode).join(' + ')}`);
+    }
+    if ((bill.pointsEarned ?? 0) > 0) {
+      lines.push(`Loyalty Points Earned: +${bill.pointsEarned} pts`);
+    }
+    lines.push('', `Thank you for visiting ${appSettings.cartName}!`);
+
+    const rawDigits = (bill.customerPhone || '').replace(/\D/g, '');
+    const waPhone =
+      rawDigits.length === 10
+        ? `91${rawDigits}`
+        : rawDigits.length > 10
+          ? rawDigits
+          : '';
+    const url = `https://wa.me/${waPhone}?text=${encodeURIComponent(lines.join('\n'))}`;
+    window.open(url, '_blank', 'noopener,noreferrer');
     setWhatsappSent(true);
   };
 
@@ -57,10 +116,34 @@ export const ReceiptModal: React.FC<ReceiptModalProps> = ({
         onClick={(e) => e.stopPropagation()}
       >
         <div className="modal-header no-print">
-          <h3>80mm Thermal Receipt — {bill.billNo}</h3>
-          <button className="icon-btn" onClick={onClose}>
-            <X size={18} />
-          </button>
+          <h3>
+            {slipMode === 'kot'
+              ? `80mm KOT Slip — ${bill.billNo}${tokenLabel ? ` (Token ${tokenLabel})` : ''}`
+              : `80mm Thermal Receipt — ${bill.billNo}`}
+          </h3>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+            {kotEnabled && (
+              <div className="category-pills" style={{ margin: 0 }}>
+                <button
+                  type="button"
+                  className={`cat-pill ${slipMode === 'receipt' ? 'active' : ''}`}
+                  onClick={() => setSlipMode('receipt')}
+                >
+                  Receipt
+                </button>
+                <button
+                  type="button"
+                  className={`cat-pill ${slipMode === 'kot' ? 'active' : ''}`}
+                  onClick={() => setSlipMode('kot')}
+                >
+                  KOT
+                </button>
+              </div>
+            )}
+            <button className="icon-btn" onClick={onClose}>
+              <X size={18} />
+            </button>
+          </div>
         </div>
 
         {shortfalls.length > 0 && (
@@ -74,13 +157,111 @@ export const ReceiptModal: React.FC<ReceiptModalProps> = ({
         )}
 
         <div className="thermal-paper" id="thermal-receipt">
-          <div className="receipt-center">
-            <div className="receipt-title">{appSettings.cartName}</div>
-            <div>{appSettings.address}</div>
-            <div>
-              GSTIN: {appSettings.gstin} • FSSAI: {appSettings.fssai}
-            </div>
-          </div>
+          {slipMode === 'kot' ? (
+            <>
+              <div className="receipt-center">
+                <div className="receipt-title">{appSettings.cartName}</div>
+                <div style={{ fontWeight: 800, fontSize: 14, marginTop: 2 }}>
+                  *** KITCHEN ORDER TICKET (KOT) ***
+                </div>
+                {tokenLabel && (
+                  <div
+                    style={{
+                      fontSize: 22,
+                      fontWeight: 900,
+                      marginTop: 4,
+                      letterSpacing: '0.04em',
+                    }}
+                  >
+                    TOKEN {tokenLabel}
+                  </div>
+                )}
+              </div>
+
+              <div className="receipt-divider" />
+
+              <div className="receipt-meta">
+                <div style={{ display: 'flex', justifyContent: 'space-between', gap: 8 }}>
+                  <span>Bill: {bill.billNo}</span>
+                  <span>{formatDateTime(bill.createdAt)}</span>
+                </div>
+                <div style={{ display: 'flex', justifyContent: 'space-between', gap: 8 }}>
+                  <span>Cashier: {bill.cashierName || bill.cashierRole}</span>
+                  <span>Customer: {bill.customerName?.trim() || 'Guest'}</span>
+                </div>
+                {bill.isNcv && (
+                  <div style={{ fontWeight: 800 }}>
+                    NCV: {bill.ncvReason || 'No Cost Value'}
+                  </div>
+                )}
+              </div>
+
+              <div className="receipt-divider" />
+
+              <table className="receipt-table">
+                <thead>
+                  <tr>
+                    <th align="left">#</th>
+                    <th align="left">Item</th>
+                    <th align="right">Qty</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {bill.items.map((item, idx) => (
+                    <React.Fragment key={idx}>
+                      <tr style={{ fontWeight: 800, fontSize: 13 }}>
+                        <td>{idx + 1}</td>
+                        <td>{item.name}</td>
+                        <td align="right">x{item.qty}</td>
+                      </tr>
+                      {item.modifiers.map((m) => (
+                        <tr key={m.id} className="receipt-mod-row">
+                          <td></td>
+                          <td colSpan={2}>+ {m.name}</td>
+                        </tr>
+                      ))}
+                      {item.note && (
+                        <tr className="receipt-mod-row">
+                          <td></td>
+                          <td colSpan={2} style={{ fontWeight: 700 }}>
+                            NOTE: {item.note}
+                          </td>
+                        </tr>
+                      )}
+                    </React.Fragment>
+                  ))}
+                </tbody>
+              </table>
+
+              <div className="receipt-divider" />
+              <div className="receipt-center" style={{ fontWeight: 700 }}>
+                Total Items: {bill.items.length} (Qty:{' '}
+                {bill.items.reduce((s, i) => s + i.qty, 0)})
+              </div>
+            </>
+          ) : (
+            <>
+              <div className="receipt-center">
+                <div className="receipt-title">{appSettings.cartName}</div>
+                <div>{appSettings.address}</div>
+                <div>
+                  GSTIN: {appSettings.gstin} • FSSAI: {appSettings.fssai}
+                </div>
+                {tokenLabel && (
+                  <div
+                    style={{
+                      fontSize: 17,
+                      fontWeight: 900,
+                      marginTop: 4,
+                      border: '1px dashed #334155',
+                      display: 'inline-block',
+                      padding: '2px 10px',
+                    }}
+                  >
+                    TOKEN {tokenLabel}
+                  </div>
+                )}
+              </div>
 
           <div className="receipt-divider" />
 
@@ -99,6 +280,16 @@ export const ReceiptModal: React.FC<ReceiptModalProps> = ({
             {!bill.synced && <div>Status: OFFLINE QUEUED</div>}
             {bill.status === 'Voided' && (
               <div className="receipt-void">** VOIDED: {bill.voidReason} **</div>
+            )}
+            {bill.isNcv && (
+              <div className="receipt-void" style={{ color: '#b45309', borderColor: '#f59e0b' }}>
+                ** NCV — NO COST VALUE ({bill.ncvReason || 'Complimentary'}) **
+                {bill.ncvStaffNames && bill.ncvStaffNames.length > 0 && (
+                  <div style={{ fontSize: 11, marginTop: 2 }}>
+                    Staff: {bill.ncvStaffNames.join(', ')}
+                  </div>
+                )}
+              </div>
             )}
           </div>
 
@@ -180,7 +371,7 @@ export const ReceiptModal: React.FC<ReceiptModalProps> = ({
                 <span>-{(bill.pointsRedeemed ?? 0).toFixed(2)}</span>
               </div>
             )}
-            {gstSlabs.map((slab) => (
+            {!bill.isNcv && gstSlabs.map((slab) => (
               <React.Fragment key={slab.halfRate}>
                 <div>
                   <span>CGST @ {slab.halfRate}% (on ₹{slab.taxable.toFixed(2)})</span>
@@ -203,7 +394,11 @@ export const ReceiptModal: React.FC<ReceiptModalProps> = ({
           <div className="receipt-payments">
             {bill.payments.map((p, i) => (
               <div key={i}>
-                <span>Paid ({p.mode})</span>
+                <span>
+                  {p.mode === 'NCV'
+                    ? `NCV (${p.reference || 'No Cost Value'})`
+                    : `Paid (${p.mode})`}
+                </span>
                 <span>{formatCurrency(p.amount)}</span>
               </div>
             ))}
@@ -218,12 +413,23 @@ export const ReceiptModal: React.FC<ReceiptModalProps> = ({
             <div>Electronically generated bill. Stamp not required.</div>
             <div>Recipe stock auto-deducted (FEFO)</div>
           </div>
+            </>
+          )}
         </div>
 
         <div className="modal-actions no-print">
           <button className="btn btn-primary" onClick={handlePrint}>
             <Printer size={16} /> Print 80mm Receipt
           </button>
+          {kotEnabled && (
+            <button
+              className="btn btn-secondary"
+              onClick={handlePrintKot}
+              style={{ borderColor: '#f59e0b', color: '#b45309', fontWeight: 700 }}
+            >
+              <Printer size={16} /> Print KOT
+            </button>
+          )}
           <button
             className={`btn ${whatsappSent ? 'btn-success' : 'btn-secondary'}`}
             onClick={handleSendWhatsApp}

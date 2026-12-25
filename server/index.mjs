@@ -138,6 +138,11 @@ function readFullState() {
     pointsEarned: b.points_earned ?? 0,
     pointsRedeemed: b.points_redeemed ?? 0,
     status: b.status,
+    tokenNo: b.token_no != null ? Number(b.token_no) : undefined,
+    isNcv: Boolean(b.is_ncv) || undefined,
+    ncvReason: b.ncv_reason || undefined,
+    ncvStaffNames: b.ncv_staff_json ? JSON.parse(b.ncv_staff_json) : undefined,
+    ncvOriginalTotal: b.ncv_original_total != null ? Number(b.ncv_original_total) : undefined,
     fulfillmentStatus: b.fulfillment_status || undefined,
     servedAt: b.served_at || undefined,
     voidReason: b.void_reason || undefined,
@@ -322,9 +327,39 @@ app.get('/api/network-info', (_req, res) => {
 
 // Full state for signed-in staff; public subset (menu, locations, basic settings) for everyone else.
 let stateVersion = Date.now();
+const sseClients = new Set();
 function bumpStateVersion() {
   stateVersion += 1;
+  const payload = `data: ${stateVersion}\n\n`;
+  for (const client of sseClients) {
+    try {
+      client.write(payload);
+    } catch {
+      sseClients.delete(client);
+    }
+  }
 }
+
+app.get('/api/events', (req, res) => {
+  res.setHeader('Content-Type', 'text/event-stream');
+  res.setHeader('Cache-Control', 'no-cache');
+  res.setHeader('Connection', 'keep-alive');
+  res.flushHeaders?.();
+  res.write(`data: ${stateVersion}\n\n`);
+  sseClients.add(res);
+  const keepAlive = setInterval(() => {
+    try {
+      res.write(': ping\n\n');
+    } catch {
+      clearInterval(keepAlive);
+      sseClients.delete(res);
+    }
+  }, 25000);
+  req.on('close', () => {
+    clearInterval(keepAlive);
+    sseClients.delete(res);
+  });
+});
 
 function sendJsonCompressed(req, res, data) {
   const json = JSON.stringify(data);
@@ -786,7 +821,7 @@ app.post('/api/bills', requireAuth(), (req, res) => {
   }
   try {
     db.prepare(
-      'INSERT OR REPLACE INTO bills (id, bill_no, counter_id, created_at, cashier_role, items_json, subtotal, discount_pct, discount_amount, cgst_amount, sgst_amount, grand_total, payments_json, customer_name, customer_phone, points_earned, points_redeemed, status, fulfillment_status, served_at, void_reason, synced) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)'
+      'INSERT OR REPLACE INTO bills (id, bill_no, counter_id, created_at, cashier_role, items_json, subtotal, discount_pct, discount_amount, cgst_amount, sgst_amount, grand_total, payments_json, customer_name, customer_phone, points_earned, points_redeemed, status, token_no, is_ncv, ncv_reason, ncv_staff_json, ncv_original_total, fulfillment_status, served_at, void_reason, synced) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)'
     ).run(
       b.id,
       b.billNo,
@@ -806,6 +841,11 @@ app.post('/api/bills', requireAuth(), (req, res) => {
       b.pointsEarned ?? 0,
       b.pointsRedeemed ?? 0,
       b.status || 'Paid',
+      b.tokenNo ?? null,
+      b.isNcv ? 1 : 0,
+      b.ncvReason || null,
+      Array.isArray(b.ncvStaffNames) && b.ncvStaffNames.length > 0 ? JSON.stringify(b.ncvStaffNames) : null,
+      b.ncvOriginalTotal ?? null,
       b.fulfillmentStatus || null,
       b.servedAt || null,
       b.voidReason || null,
@@ -814,6 +854,19 @@ app.post('/api/bills', requireAuth(), (req, res) => {
     bumpStateVersion();
     scheduleCloudPush();
     res.json({ ok: true, id: b.id });
+  } catch (err) {
+    res.status(500).json({ error: String(err) });
+  }
+});
+
+app.delete('/api/bills/:id', requireAuth(['Admin']), (req, res) => {
+  const id = String(req.params.id || '').trim();
+  if (!id) return res.status(400).json({ error: 'Missing bill id' });
+  try {
+    const info = db.prepare('DELETE FROM bills WHERE id = ?').run(id);
+    bumpStateVersion();
+    scheduleCloudPush();
+    res.json({ ok: true, id, deleted: info.changes > 0 });
   } catch (err) {
     res.status(500).json({ error: String(err) });
   }
@@ -840,8 +893,8 @@ function writeStateToSqlite(s, { replaceBills = true } = {}) {
     const insMenu = db.prepare('INSERT INTO menu_items (id, name, category, price, gst_rate, hsn_code, status, proposed_by, is_veg, image, tag, offer_text, discount_value, discount_prefix, recipe_json, modifiers_json, is_active, last_active_by, last_active_at, last_inactive_by, last_inactive_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)');
     for (const m of s.menuItems || []) insMenu.run(m.id, m.name, m.category, m.price, m.gstRate, m.hsnCode, m.status, m.proposedBy || null, m.isVeg ? 1 : 0, m.image || null, m.tag || null, m.offerText || null, m.discountValue || 0, m.discountPrefix || '%', JSON.stringify(m.recipe || []), JSON.stringify(m.availableModifiers || []), m.isActive === false ? 0 : 1, m.lastActiveBy || null, m.lastActiveAt || null, m.lastInactiveBy || null, m.lastInactiveAt || null);
 
-    const insBill = db.prepare('INSERT OR REPLACE INTO bills (id, bill_no, counter_id, created_at, cashier_role, items_json, subtotal, discount_pct, discount_amount, cgst_amount, sgst_amount, grand_total, payments_json, customer_name, customer_phone, points_earned, points_redeemed, status, fulfillment_status, served_at, void_reason, synced) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)');
-    for (const b of s.bills || []) insBill.run(b.id, b.billNo, b.counterId || 'counter-a', b.createdAt, b.cashierRole, JSON.stringify(b.items), b.subtotal, b.discountPct, b.discountAmount, b.cgstAmount, b.sgstAmount, b.grandTotal, JSON.stringify(b.payments), b.customerName || null, b.customerPhone || null, b.pointsEarned ?? 0, b.pointsRedeemed ?? 0, b.status, b.fulfillmentStatus || null, b.servedAt || null, b.voidReason || null, b.synced ? 1 : 0);
+    const insBill = db.prepare('INSERT OR REPLACE INTO bills (id, bill_no, counter_id, created_at, cashier_role, items_json, subtotal, discount_pct, discount_amount, cgst_amount, sgst_amount, grand_total, payments_json, customer_name, customer_phone, points_earned, points_redeemed, status, token_no, is_ncv, ncv_reason, ncv_staff_json, ncv_original_total, fulfillment_status, served_at, void_reason, synced) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)');
+    for (const b of s.bills || []) insBill.run(b.id, b.billNo, b.counterId || 'counter-a', b.createdAt, b.cashierRole, JSON.stringify(b.items), b.subtotal, b.discountPct, b.discountAmount, b.cgstAmount, b.sgstAmount, b.grandTotal, JSON.stringify(b.payments), b.customerName || null, b.customerPhone || null, b.pointsEarned ?? 0, b.pointsRedeemed ?? 0, b.status, b.tokenNo ?? null, b.isNcv ? 1 : 0, b.ncvReason || null, Array.isArray(b.ncvStaffNames) && b.ncvStaffNames.length > 0 ? JSON.stringify(b.ncvStaffNames) : null, b.ncvOriginalTotal ?? null, b.fulfillmentStatus || null, b.servedAt || null, b.voidReason || null, b.synced ? 1 : 0);
 
     const insDem = db.prepare('INSERT INTO demands (id, demand_no, from_location_id, supply_source_id, created_at, created_by, status, lines_json, manager_note, reject_reason) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)');
     for (const d of s.demands || []) insDem.run(d.id, d.demandNo, d.fromLocationId || 'counter-a', d.supplySourceId || 'main-store', d.createdAt, d.createdBy, d.status, JSON.stringify(d.lines), d.managerNote || null, d.rejectReason || null);

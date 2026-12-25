@@ -23,7 +23,7 @@ type RecipeCategoryFilter =
   | 'Offers'
   | MenuItem['category'];
 
-type ActiveStatusFilter = 'all' | 'active' | 'inactive';
+type ActiveStatusFilter = 'all' | 'active' | 'inactive' | 'low_margin';
 
 const RECIPE_CATEGORIES: { label: RecipeCategoryFilter; tint: string }[] = [
   { label: 'All', tint: '#e0f2fe' },
@@ -459,6 +459,44 @@ export const RecipesScreen: React.FC<RecipesScreenProps> = ({ onShowToast }) => 
   );
   const inactiveCount = categoryFilteredItems.length - activeCount;
 
+  const getItemCostMetrics = (item: MenuItem) => {
+    const bomCost = item.recipe.reduce((sum, line) => {
+      const ing = ingredients.find((i) => i.id === line.ingredientId);
+      return sum + (ing ? ing.costPerUnit * line.qty : 0);
+    }, 0);
+    const discVal = item.discountValue || 0;
+    const discPref = item.discountPrefix === '₹' ? '₹' : '%';
+    const effectivePrice =
+      discVal > 0
+        ? discPref === '₹'
+          ? Math.max(0, item.price - discVal)
+          : Math.max(0, item.price * (1 - discVal / 100))
+        : item.price;
+    const foodCostPct =
+      effectivePrice > 0 ? Math.round((bomCost / effectivePrice) * 100) : 0;
+    const marginPct =
+      effectivePrice > 0
+        ? Math.round(((effectivePrice - bomCost) / effectivePrice) * 100)
+        : 0;
+    return { bomCost, effectivePrice, foodCostPct, marginPct };
+  };
+
+  const lowMarginCount = useMemo(
+    () =>
+      categoryFilteredItems.filter((item) => getItemCostMetrics(item).foodCostPct > 40)
+        .length,
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [categoryFilteredItems, ingredients]
+  );
+
+  const avgFoodCostPct = useMemo(() => {
+    const active = categoryFilteredItems.filter((item) => item.isActive !== false);
+    if (active.length === 0) return 0;
+    const total = active.reduce((s, item) => s + getItemCostMetrics(item).foodCostPct, 0);
+    return Math.round(total / active.length);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [categoryFilteredItems, ingredients]);
+
   const displayedItems = useMemo(() => {
     if (statusFilter === 'active') {
       return categoryFilteredItems.filter((item) => item.isActive !== false);
@@ -466,8 +504,14 @@ export const RecipesScreen: React.FC<RecipesScreenProps> = ({ onShowToast }) => 
     if (statusFilter === 'inactive') {
       return categoryFilteredItems.filter((item) => item.isActive === false);
     }
+    if (statusFilter === 'low_margin') {
+      return categoryFilteredItems.filter(
+        (item) => getItemCostMetrics(item).foodCostPct > 40
+      );
+    }
     return categoryFilteredItems;
-  }, [categoryFilteredItems, statusFilter]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [categoryFilteredItems, statusFilter, ingredients]);
 
   return (
     <div className="page-container">
@@ -569,6 +613,37 @@ export const RecipesScreen: React.FC<RecipesScreenProps> = ({ onShowToast }) => 
             {inactiveCount}
           </span>
         </button>
+        <button
+          type="button"
+          className={`recipes-summary-card ${
+            statusFilter === 'low_margin' ? 'active' : ''
+          }`}
+          onClick={() =>
+            setStatusFilter((prev) =>
+              prev === 'low_margin' ? 'all' : 'low_margin'
+            )
+          }
+          title="Items with Food Cost > 40% (Margin < 60%)"
+        >
+          <div>
+            <div className="recipes-summary-label">
+              <span
+                className="status-dot"
+                style={{ background: lowMarginCount > 0 ? '#f59e0b' : '#16a34a' }}
+              />
+              Low Margin Alerts (FC &gt; 40%)
+            </div>
+            <div className="muted" style={{ fontSize: 11, marginTop: 2 }}>
+              Avg Food Cost: <strong>{avgFoodCostPct}%</strong>
+            </div>
+          </div>
+          <span
+            className="recipes-summary-count"
+            style={{ color: lowMarginCount > 0 ? '#d97706' : '#16a34a' }}
+          >
+            {lowMarginCount}
+          </span>
+        </button>
       </div>
 
       {/* Left Category Sidebar + Right Menu Table */}
@@ -626,22 +701,9 @@ export const RecipesScreen: React.FC<RecipesScreenProps> = ({ onShowToast }) => 
                 displayedItems.map((item) => {
               const isExpanded = expandedId === item.id;
               const isActive = item.isActive !== false;
-              const bomCost = item.recipe.reduce((sum, line) => {
-                const ing = ingredients.find((i) => i.id === line.ingredientId);
-                return sum + (ing ? ing.costPerUnit * line.qty : 0);
-              }, 0);
+              const { bomCost, effectivePrice, foodCostPct, marginPct } = getItemCostMetrics(item);
               const discVal = item.discountValue || 0;
               const discPref = item.discountPrefix === '₹' ? '₹' : '%';
-              const effectivePrice =
-                discVal > 0
-                  ? discPref === '₹'
-                    ? Math.max(0, item.price - discVal)
-                    : Math.max(0, item.price * (1 - discVal / 100))
-                  : item.price;
-              const marginPct =
-                effectivePrice > 0
-                  ? Math.round(((effectivePrice - bomCost) / effectivePrice) * 100)
-                  : 0;
               const shortageIngredients = item.recipe
                 .map((line) => {
                   const ing = ingredients.find((i) => i.id === line.ingredientId);
@@ -727,7 +789,29 @@ export const RecipesScreen: React.FC<RecipesScreenProps> = ({ onShowToast }) => 
                     </td>
                     <td align="right">{formatCurrency(bomCost)}</td>
                     <td align="right">
-                      <span className="text-green font-bold">{marginPct}%</span>
+                      <span
+                        className="font-bold"
+                        style={{
+                          color:
+                            foodCostPct > 40
+                              ? '#dc2626'
+                              : foodCostPct > 30
+                                ? '#d97706'
+                                : '#16a34a',
+                        }}
+                      >
+                        {marginPct}%
+                      </span>
+                      <div
+                        className="muted"
+                        style={{
+                          fontSize: 10.5,
+                          color: foodCostPct > 40 ? '#dc2626' : undefined,
+                          fontWeight: foodCostPct > 40 ? 700 : undefined,
+                        }}
+                      >
+                        FC: {foodCostPct}%
+                      </div>
                     </td>
                     <td className="muted">
                       {item.gstRate}% • {item.hsnCode}

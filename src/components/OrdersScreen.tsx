@@ -668,7 +668,14 @@ export const OrdersScreen: React.FC<OrdersScreenProps> = ({ onShowToast }) => {
                           </button>
                         </td>
                         <td>
-                          <div style={{ fontWeight: 700 }}>{b.billNo}</div>
+                          <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
+                            <span style={{ fontWeight: 700 }}>{b.billNo}</span>
+                            {b.tokenNo != null && (
+                              <span className="pill pill-amber" style={{ fontSize: 11, fontWeight: 800 }}>
+                                Token #{String(b.tokenNo).padStart(2, '0')}
+                              </span>
+                            )}
+                          </div>
                           <div className="muted" style={{ fontSize: 11.5 }}>
                             <Clock size={11} style={{ verticalAlign: 'middle', marginRight: 3 }} />
                             {formatDateTime(b.createdAt)}

@@ -18,7 +18,15 @@ export type ScreenTab = 'billing' | 'orders' | 'online' | 'bills' | 'demand' | '
 
 export type Unit = 'pcs' | 'g' | 'ml';
 
-export type PaymentMode = 'Cash' | 'UPI' | 'Card' | 'Swiggy' | 'Zomato' | 'Website';
+export type PaymentMode = 'Cash' | 'UPI' | 'Card' | 'Swiggy' | 'Zomato' | 'Website' | 'NCV';
+
+export type NcvReason =
+  | 'Staff Meal'
+  | 'Complimentary / VIP'
+  | 'Promo / Tasting'
+  | 'Replacement'
+  | 'Owner / Management'
+  | 'Other';
 
 export interface PaymentSplit {
   mode: PaymentMode;
@@ -159,6 +167,11 @@ export interface Bill {
   pointsEarned?: number;
   pointsRedeemed?: number;
   status: 'Paid' | 'Voided';
+  tokenNo?: number;
+  isNcv?: boolean;
+  ncvReason?: string;
+  ncvStaffNames?: string[];
+  ncvOriginalTotal?: number;
   fulfillmentStatus?: 'Preparing' | 'Served';
   servedAt?: string;
   voidReason?: string;
@@ -326,8 +339,12 @@ export interface AppSettings {
   autoReportTime?: string; // e.g. '08:00'
   autoReportEnabled?: boolean;
   customerDisplayBanner?: string;
+  customerDisplayBanners?: string[];
+  customerDisplayBannerIntervalSec?: number;
   enablePortalOnlineUpi?: boolean;
   inventoryMode?: 'recipe' | 'direct_menu';
+  requirePinForNcv?: boolean;
+  enableKot?: boolean;
 }
 
 export interface InterTransferRequest {
