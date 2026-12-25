@@ -7,7 +7,13 @@ import {
   formatCurrency,
   formatDate,
   formatDateTime,
-  getUsableStock,
+  formatDoubleDigit,
+  getActiveInventoryList,
+  getDisplayUnit,
+  getEffectiveLedger,
+  getNetStockBalance,
+  toBaseQty,
+  toDisplayQty,
   toLocalDateKey,
 } from '../utils/inventory';
 
@@ -50,7 +56,9 @@ export const DayEndReportScreen: React.FC<DayEndReportScreenProps> = ({ onShowTo
   const {
     role,
     bills,
-    ingredients,
+    ingredients: rawIngredients,
+    menuItems = [],
+    appSettings,
     batches,
     locations,
     activeCounterId,
@@ -70,6 +78,9 @@ export const DayEndReportScreen: React.FC<DayEndReportScreenProps> = ({ onShowTo
   const [period, setPeriod] = useState<ConsumptionPeriod>('day');
   const [showAuditLog, setShowAuditLog] = useState(false);
   const [showProperty, setShowProperty] = useState(false);
+  const [invTableTab, setInvTableTab] = useState<'consumption' | 'shrinkage' | 'all'>(() =>
+    role === 'Counter' ? 'consumption' : 'all'
+  );
   const [propLocationFilter, setPropLocationFilter] = useState<string>('All');
   const [propName, setPropName] = useState('');
   const [propQty, setPropQty] = useState('1');
@@ -93,11 +104,23 @@ export const DayEndReportScreen: React.FC<DayEndReportScreenProps> = ({ onShowTo
     toLocalDateKey(new Date())
   );
 
+  const ingredients = useMemo(
+    () => getActiveInventoryList(appSettings?.inventoryMode, rawIngredients, menuItems),
+    [appSettings?.inventoryMode, rawIngredients, menuItems]
+  );
+
   // Counter users can ONLY see their own counter's inventory
   const effectiveLocationFilter = isManager ? selectedStoreId : activeCounterId;
   const isMainStoreSelected =
     effectiveLocationFilter === 'main-store' ||
     locations.find((l) => l.id === effectiveLocationFilter)?.type === 'MainStore';
+
+  const renderQty = (val: number, du: string, prefix = '') => (
+    <span style={{ display: 'inline-flex', alignItems: 'baseline', justifyContent: 'flex-end', gap: 4 }}>
+      <span>{prefix}{formatDoubleDigit(val)}</span>
+      <span style={{ minWidth: 26, textAlign: 'left', display: 'inline-block' }}>{du}</span>
+    </span>
+  );
 
   const visibleLocations = useMemo(
     () =>
@@ -107,12 +130,17 @@ export const DayEndReportScreen: React.FC<DayEndReportScreenProps> = ({ onShowTo
     [isManager, locations, activeCounterId]
   );
 
+  const effectiveLedger = useMemo(
+    () => getEffectiveLedger(appSettings?.inventoryMode, ledger, bills),
+    [appSettings?.inventoryMode, ledger, bills]
+  );
+
   const scopedLedger = useMemo(() => {
-    if (effectiveLocationFilter === 'All') return ledger;
-    return ledger.filter(
+    if (effectiveLocationFilter === 'All') return effectiveLedger;
+    return effectiveLedger.filter(
       (l) => (l.locationId || 'counter-a') === effectiveLocationFilter
     );
-  }, [ledger, effectiveLocationFilter]);
+  }, [effectiveLedger, effectiveLocationFilter]);
 
   const dayEndRows = useMemo(
     () => computeDayEndRows(ingredients, scopedLedger, physicalCounts),
@@ -205,7 +233,7 @@ export const DayEndReportScreen: React.FC<DayEndReportScreenProps> = ({ onShowTo
       : ingredients.reduce(
           (s, ing) =>
             s +
-            getUsableStock(batches, ing.id, effectiveLocationFilter) *
+            getNetStockBalance(batches, effectiveLedger, ing.id, effectiveLocationFilter) *
               ing.costPerUnit,
           0
         );
@@ -213,7 +241,7 @@ export const DayEndReportScreen: React.FC<DayEndReportScreenProps> = ({ onShowTo
   const stockValueByLocation = useMemo(() => {
     return visibleLocations.map((loc) => {
       const value = ingredients.reduce((sum, ing) => {
-        const qty = getUsableStock(batches, ing.id, loc.id);
+        const qty = getNetStockBalance(batches, effectiveLedger, ing.id, loc.id);
         return sum + qty * ing.costPerUnit;
       }, 0);
       const todaySale = bills
@@ -226,7 +254,7 @@ export const DayEndReportScreen: React.FC<DayEndReportScreenProps> = ({ onShowTo
         .reduce((s, b) => s + b.grandTotal, 0);
       return { location: loc, value, todaySale };
     });
-  }, [visibleLocations, ingredients, batches, bills, reportDate]);
+  }, [visibleLocations, ingredients, batches, effectiveLedger, bills, reportDate]);
 
   const totalTodaySale = stockValueByLocation.reduce(
     (s, item) => s + item.todaySale,
@@ -921,6 +949,131 @@ export const DayEndReportScreen: React.FC<DayEndReportScreenProps> = ({ onShowTo
       {/* Inventory KPI Cards (hidden when viewing Property at Counter) */}
       {!showProperty && (
         <>
+          {/* 01-31 Calendar Day Strip */}
+          {(() => {
+            const baseYm = (reportDate || todayIsoDate).slice(0, 7);
+            const [yrStr, moStr] = baseYm.split('-');
+            const yr = Number(yrStr) || new Date().getFullYear();
+            const mo = Number(moStr) || new Date().getMonth() + 1;
+            const daysInMonth = new Date(yr, mo, 0).getDate();
+            const weekdays = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
+            const activeDays = new Set(
+              scopedLedger.map((l) => toLocalDateKey(l.timestamp))
+            );
+
+            return (
+              <div className="card pad-sm no-print" style={{ overflowX: 'auto' }}>
+                <div
+                  style={{
+                    display: 'grid',
+                    gridTemplateColumns: `repeat(${daysInMonth}, minmax(34px, 1fr))`,
+                    gap: 5,
+                    width: '100%',
+                  }}
+                >
+                  {Array.from({ length: daysInMonth }, (_, i) => {
+                    const dayNum = i + 1;
+                    const dd = String(dayNum).padStart(2, '0');
+                    const dateStr = `${baseYm}-${dd}`;
+                    const dow = new Date(yr, mo - 1, dayNum).getDay();
+                    const dayLabel = weekdays[dow];
+                    const isSat = dow === 6;
+                    const isSun = dow === 0;
+                    const isSelected = reportDate === dateStr;
+                    const hasActivity = activeDays.has(dateStr);
+
+                    const bg = isSelected
+                      ? isSun
+                        ? 'linear-gradient(135deg, #f43f5e, #e11d48)'
+                        : isSat
+                          ? 'linear-gradient(135deg, #3b82f6, #1d4ed8)'
+                          : 'linear-gradient(135deg, #10b981, #047857)'
+                      : isSun
+                        ? 'linear-gradient(180deg, #fff1f2, #ffe4e6)'
+                        : isSat
+                          ? 'linear-gradient(180deg, #eff6ff, #dbeafe)'
+                          : hasActivity
+                            ? 'linear-gradient(180deg, #f0fdf4, #dcfce7)'
+                            : 'linear-gradient(180deg, #ffffff, #f8fafc)';
+                    const fg = isSelected
+                      ? '#ffffff'
+                      : isSun
+                        ? '#be123c'
+                        : isSat
+                          ? '#1d4ed8'
+                          : hasActivity
+                            ? '#15803d'
+                            : '#334155';
+                    const borderColor = isSelected
+                      ? 'transparent'
+                      : isSun
+                        ? '#fda4af'
+                        : isSat
+                          ? '#93c5fd'
+                          : hasActivity
+                            ? '#86efac'
+                            : '#cbd5e1';
+
+                    return (
+                      <button
+                        key={dateStr}
+                        type="button"
+                        onClick={() => setReportDate(dateStr)}
+                        title={`${dateStr} (${dayLabel})${hasActivity ? ' • Has Activity' : ''}`}
+                        style={{
+                          display: 'flex',
+                          flexDirection: 'column',
+                          alignItems: 'center',
+                          justifyContent: 'center',
+                          padding: '7px 2px',
+                          borderRadius: 10,
+                          border: `1.5px solid ${borderColor}`,
+                          background: bg,
+                          color: fg,
+                          cursor: 'pointer',
+                          lineHeight: 1.15,
+                          fontWeight: 700,
+                          boxShadow: isSelected
+                            ? '0 4px 12px rgba(15, 23, 42, 0.22)'
+                            : '0 1px 2px rgba(15, 23, 42, 0.04)',
+                          transform: isSelected ? 'translateY(-1px)' : 'none',
+                          transition: 'transform 120ms ease, box-shadow 120ms ease',
+                          position: 'relative',
+                          minWidth: 0,
+                        }}
+                      >
+                        <span style={{ fontSize: 13 }}>{dd}</span>
+                        <span
+                          style={{
+                            fontSize: 9.5,
+                            fontWeight: 800,
+                            letterSpacing: '0.02em',
+                            opacity: isSelected ? 0.95 : 0.85,
+                          }}
+                        >
+                          {dayLabel}
+                        </span>
+                        {hasActivity && !isSelected && (
+                          <span
+                            style={{
+                              position: 'absolute',
+                              top: 4,
+                              right: 4,
+                              width: 5,
+                              height: 5,
+                              borderRadius: '50%',
+                              background: '#16a34a',
+                            }}
+                          />
+                        )}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+            );
+          })()}
+
           <div className="kpi-grid">
         <div className="card kpi-card">
           <div className="muted">Opening &rarr; Closing Stock Value</div>
@@ -1000,66 +1153,133 @@ export const DayEndReportScreen: React.FC<DayEndReportScreenProps> = ({ onShowTo
         </div>
       )}
 
+      {/* Inventory Tables Section (with Left Sidebar aligned to table top for Counter Manager) */}
+      <div
+        style={
+          !isManager
+            ? {
+                display: 'grid',
+                gridTemplateColumns: '210px minmax(0, 1fr)',
+                gap: 16,
+                alignItems: 'start',
+              }
+            : undefined
+        }
+      >
+        {!isManager && (
+          <aside className="pos-cat-rail demand-cat-rail no-print" aria-label="Inventory sections">
+            {(
+              [
+                { id: 'consumption', label: 'Daily Consumption', tint: '#e0f2fe' },
+                { id: 'shrinkage', label: 'Check & Shrinkage', tint: '#dcfce7' },
+                { id: 'all', label: 'Both Views', tint: '#ede9fe' },
+              ] as const
+            ).map((t) => (
+              <button
+                key={t.id}
+                type="button"
+                className={`cat-rail-card ${invTableTab === t.id ? 'active' : ''}`}
+                style={{ '--cat-tint': t.tint } as React.CSSProperties}
+                onClick={() => setInvTableTab(t.id)}
+              >
+                <span className="cat-rail-label">{t.label}</span>
+              </button>
+            ))}
+          </aside>
+        )}
+        <div className="stack-lg" style={{ minWidth: 0 }}>
       {/* Consumption Breakdown (Daily / Weekly / Monthly / Annual for Manager; Daily for Counter) */}
-      <div className="card table-card">
-          <div className="card-subhead">
+      {(invTableTab === 'consumption' || invTableTab === 'all') && (
+      <div className="card table-card inv-colorful-card">
+          <div className="card-subhead inv-colorful-subhead">
             <h3>
               {periodLabel} Consumption — {selectedLocationName}
             </h3>
-            <span className="muted">
-              Total Consumed: <strong>{formatCurrency(totalConsumptionCost)}</strong>
+            <span className="pill pill-amber" style={{ fontSize: 13.5, fontWeight: 700 }}>
+              Total Consumed: {formatCurrency(totalConsumptionCost)}
             </span>
           </div>
-          <table className="data-table compact">
+          <div style={{ overflowX: 'auto' }}>
+          <table className="data-table compact inv-colorful-table">
             <thead>
               <tr>
-                <th>Ingredient</th>
-                <th align="right">Received</th>
-                {!isMainStoreSelected && <th align="right">Sold (Recipe)</th>}
-                <th align="right">Wastage</th>
-                <th align="right">Total Consumed</th>
-                <th align="right">Consumption Cost</th>
+                <th style={{ width: '25%' }}>Ingredient</th>
+                <th align="right" style={{ width: '12%' }}>Received</th>
+                {!isMainStoreSelected && <th align="right" style={{ width: '12%' }}>Sold</th>}
+                <th align="right" style={{ width: '11%' }}>Wastage</th>
+                <th align="right" style={{ width: '13%' }}>Total Consumed</th>
+                <th align="right" style={{ width: '14%' }}>Stock Balance</th>
+                <th align="right" style={{ width: '13%' }}>Consumption Cost</th>
               </tr>
             </thead>
             <tbody>
               {consumptionRows.length === 0 ? (
                 <tr>
-                  <td colSpan={isMainStoreSelected ? 5 : 6} className="muted" style={{ textAlign: 'center', padding: 18 }}>
+                  <td colSpan={isMainStoreSelected ? 6 : 7} className="muted" style={{ textAlign: 'center', padding: 18 }}>
                     No consumption recorded in this {periodLabel.toLowerCase()} period.
                   </td>
                 </tr>
               ) : (
-                consumptionRows.map((r) => (
-                  <tr key={r.ingredient.id}>
-                    <td>
-                      <strong>{r.ingredient.name}</strong>{' '}
-                      <span className="muted">({r.ingredient.unit})</span>
-                    </td>
-                    <td align="right">{r.received} {r.ingredient.unit}</td>
-                    {!isMainStoreSelected && (
-                      <td align="right">{r.sold} {r.ingredient.unit}</td>
-                    )}
-                    <td align="right" className={r.wastage > 0 ? 'text-red' : ''}>
-                      {r.wastage} {r.ingredient.unit}
-                    </td>
-                    <td align="right">
-                      <strong>
-                        {r.totalConsumed} {r.ingredient.unit}
-                      </strong>
-                    </td>
-                    <td align="right">
-                      <strong>{formatCurrency(r.consumptionCost)}</strong>
-                    </td>
-                  </tr>
-                ))
+                consumptionRows.map((r) => {
+                  const u = r.ingredient.unit;
+                  const du = getDisplayUnit(u);
+                  const netBal = getNetStockBalance(
+                    batches,
+                    effectiveLedger,
+                    r.ingredient.id,
+                    effectiveLocationFilter === 'All' ? undefined : effectiveLocationFilter
+                  );
+                  const dispBal = toDisplayQty(netBal, u);
+                  const numStyle: React.CSSProperties = {
+                    fontSize: 14,
+                    fontWeight: 700,
+                    fontVariantNumeric: 'tabular-nums',
+                  };
+                  return (
+                    <tr key={r.ingredient.id}>
+                      <td>
+                        <strong style={{ fontSize: 14 }}>{r.ingredient.name}</strong>{' '}
+                        <span className="muted" style={{ fontSize: 12.5, fontWeight: 600 }}>({du})</span>
+                      </td>
+                      <td align="right" style={{ ...numStyle, color: r.received > 0 ? '#0284c7' : '#64748b' }}>
+                        {renderQty(toDisplayQty(r.received, u), du)}
+                      </td>
+                      {!isMainStoreSelected && (
+                        <td align="right" style={{ ...numStyle, color: r.sold > 0 ? '#d97706' : '#64748b' }}>
+                          {renderQty(toDisplayQty(r.sold, u), du)}
+                        </td>
+                      )}
+                      <td align="right" style={{ ...numStyle, color: r.wastage > 0 ? '#dc2626' : '#64748b' }}>
+                        {renderQty(toDisplayQty(r.wastage, u), du)}
+                      </td>
+                      <td align="right" style={{ ...numStyle, color: r.totalConsumed > 0 ? '#0f172a' : '#64748b' }}>
+                        {renderQty(toDisplayQty(r.totalConsumed, u), du)}
+                      </td>
+                      <td align="right">
+                        <span
+                          className={`pill ${dispBal < 0 ? 'pill-red' : dispBal === 0 ? 'pill-slate' : 'pill-green'}`}
+                          style={{ fontSize: 14, fontWeight: 700, fontVariantNumeric: 'tabular-nums' }}
+                        >
+                          {renderQty(dispBal, du)}
+                        </span>
+                      </td>
+                      <td align="right" style={{ ...numStyle, color: r.consumptionCost > 0 ? '#059669' : '#64748b' }}>
+                        {formatCurrency(r.consumptionCost)}
+                      </td>
+                    </tr>
+                  );
+                })
               )}
             </tbody>
           </table>
+          </div>
       </div>
+      )}
 
       {/* Day-End Stock & Shrinkage Table */}
-      <div className="card table-card">
-        <div className="card-subhead">
+      {(invTableTab === 'shrinkage' || invTableTab === 'all') && (
+      <div className="card table-card inv-colorful-card">
+        <div className="card-subhead inv-colorful-subhead">
           <h3>Daily Inventory Check &amp; Shrinkage</h3>
           {isManager ? (
             <span className="pill pill-slate">Read-Only (Counter Physical Count)</span>
@@ -1067,52 +1287,89 @@ export const DayEndReportScreen: React.FC<DayEndReportScreenProps> = ({ onShowTo
             <span className="muted">Edit Physical Count to calculate shrinkage</span>
           )}
         </div>
-        <table className="data-table">
+        <div style={{ overflowX: 'auto' }}>
+        <table className="data-table inv-colorful-table">
           <thead>
             <tr>
-              <th>Ingredient</th>
-              <th align="right">Opening</th>
-              <th align="right">Received</th>
-              {!isMainStoreSelected && <th align="right">Sold (Recipe)</th>}
-              <th align="right">Wastage</th>
-              <th align="right">Expected Closing</th>
-              <th align="right">Physical Count</th>
-              <th align="right">Shrinkage / Var</th>
+              <th style={{ width: '22%' }}>Ingredient</th>
+              <th align="right" style={{ width: '10%' }}>Opening</th>
+              <th align="right" style={{ width: '11%' }}>Received</th>
+              {!isMainStoreSelected && <th align="right" style={{ width: '11%' }}>Sold</th>}
+              <th align="right" style={{ width: '10%' }}>Wastage</th>
+              <th align="right" style={{ width: '12%' }}>Expected Closing</th>
+              <th align="right" style={{ width: '12%' }}>Physical Count</th>
+              <th align="right" style={{ width: '12%' }}>Shrinkage / Var</th>
             </tr>
           </thead>
           <tbody>
-            {dayEndRows.map((r) => (
+            {dayEndRows.map((r) => {
+              const u = r.ingredient.unit;
+              const du = getDisplayUnit(u);
+              const dispClosing = toDisplayQty(r.expectedClosing, u);
+              const dispVar = toDisplayQty(r.varianceQty, u);
+              const numStyle: React.CSSProperties = {
+                fontSize: 14,
+                fontWeight: 700,
+                fontVariantNumeric: 'tabular-nums',
+              };
+              return (
               <tr key={r.ingredient.id}>
                 <td>
-                  <strong>{r.ingredient.name}</strong>{' '}
-                  <span className="muted">({r.ingredient.unit})</span>
+                  <strong style={{ fontSize: 14 }}>{r.ingredient.name}</strong>{' '}
+                  <span className="muted" style={{ fontSize: 12.5, fontWeight: 600 }}>({du})</span>
                 </td>
-                <td align="right">{r.opening} {r.ingredient.unit}</td>
-                <td align="right">{r.received} {r.ingredient.unit}</td>
+                <td align="right" style={{ ...numStyle, color: '#475569' }}>
+                  {renderQty(toDisplayQty(r.opening, u), du)}
+                </td>
+                <td align="right" style={{ ...numStyle, color: r.received > 0 ? '#0284c7' : '#64748b' }}>
+                  {renderQty(toDisplayQty(r.received, u), du)}
+                </td>
                 {!isMainStoreSelected && (
-                  <td align="right">{r.sold} {r.ingredient.unit}</td>
+                  <td align="right" style={{ ...numStyle, color: r.sold > 0 ? '#d97706' : '#64748b' }}>
+                    {renderQty(toDisplayQty(r.sold, u), du)}
+                  </td>
                 )}
-                <td align="right">{r.wastage} {r.ingredient.unit}</td>
+                <td align="right" style={{ ...numStyle, color: r.wastage > 0 ? '#dc2626' : '#64748b' }}>
+                  {renderQty(toDisplayQty(r.wastage, u), du)}
+                </td>
                 <td align="right">
-                  <strong>{r.expectedClosing} {r.ingredient.unit}</strong>
+                  <span
+                    className={`pill ${dispClosing < 0 ? 'pill-red' : dispClosing === 0 ? 'pill-slate' : 'pill-green'}`}
+                    style={{ fontSize: 14, fontWeight: 700, fontVariantNumeric: 'tabular-nums' }}
+                  >
+                    {renderQty(dispClosing, du)}
+                  </span>
                 </td>
                 <td align="right">
                   {isManager ? (
-                    <strong>{r.physicalCount} {r.ingredient.unit}</strong>
+                    <strong style={numStyle}>{renderQty(toDisplayQty(r.physicalCount, u), du)}</strong>
                   ) : (
-                    <div className="row-actions" style={{ justifyContent: 'flex-end', gap: 4 }}>
+                    <div className="row-actions" style={{ justifyContent: 'flex-end', gap: 6 }}>
                       <input
                         type="number"
+                        step="any"
                         className="input input-sm phys-input"
-                        value={r.physicalCount}
+                        style={numStyle}
+                        value={toDisplayQty(r.physicalCount, u)}
                         onChange={(e) =>
                           setPhysicalCount(
                             r.ingredient.id,
-                            parseFloat(e.target.value) || 0
+                            toBaseQty(parseFloat(e.target.value) || 0, u)
                           )
                         }
                       />
-                      <span className="muted" style={{ fontSize: 12 }}>{r.ingredient.unit}</span>
+                      <span
+                        className="muted"
+                        style={{
+                          fontSize: 14,
+                          fontWeight: 700,
+                          minWidth: 28,
+                          textAlign: 'left',
+                          display: 'inline-block',
+                        }}
+                      >
+                        {du}
+                      </span>
                     </div>
                   )}
                 </td>
@@ -1125,16 +1382,20 @@ export const DayEndReportScreen: React.FC<DayEndReportScreenProps> = ({ onShowTo
                         ? 'text-green font-bold'
                         : 'muted'
                     }
+                    style={{ fontSize: 14, fontWeight: 700, fontVariantNumeric: 'tabular-nums' }}
                   >
-                    {r.varianceQty > 0 ? `+${r.varianceQty}` : r.varianceQty}{' '}
-                    {r.ingredient.unit} ({formatCurrency(r.varianceValue)})
+                    {dispVar > 0 ? `+${formatDoubleDigit(dispVar)}` : formatDoubleDigit(dispVar)}{' '}
+                    {du} ({formatCurrency(r.varianceValue)})
                   </span>
                 </td>
               </tr>
-            ))}
+              );
+            })}
           </tbody>
         </table>
+        </div>
       </div>
+      )}
 
       {/* Inline Audit Log (toggled by Log button) */}
       {showAuditLog && (
@@ -1175,6 +1436,8 @@ export const DayEndReportScreen: React.FC<DayEndReportScreenProps> = ({ onShowTo
           </table>
         </div>
       )}
+        </div>
+      </div>
         </>
       )}
     </>
@@ -1184,6 +1447,30 @@ export const DayEndReportScreen: React.FC<DayEndReportScreenProps> = ({ onShowTo
     return (
       <div className="demand-layout">
         <aside className="demand-sidebar card no-print">
+          {!showProperty && (
+            <div style={{ padding: '10px 10px 6px', borderBottom: '1px solid var(--border)', display: 'flex', flexDirection: 'column', gap: 6 }}>
+              <div className="muted" style={{ fontSize: 11, fontWeight: 700, textTransform: 'uppercase' }}>
+                Inventory View
+              </div>
+              {(
+                [
+                  { id: 'consumption', label: 'Daily Consumption', tint: '#e0f2fe' },
+                  { id: 'shrinkage', label: 'Check & Shrinkage', tint: '#dcfce7' },
+                  { id: 'all', label: 'Both Views', tint: '#ede9fe' },
+                ] as const
+              ).map((t) => (
+                <button
+                  key={t.id}
+                  type="button"
+                  className={`cat-rail-card ${invTableTab === t.id ? 'active' : ''}`}
+                  style={{ '--cat-tint': t.tint, minHeight: 40, padding: '8px 12px' } as React.CSSProperties}
+                  onClick={() => setInvTableTab(t.id)}
+                >
+                  <span className="cat-rail-label">{t.label}</span>
+                </button>
+              ))}
+            </div>
+          )}
           <div className="demand-sidebar-head">
             <div>
               <h3>All Stores</h3>
@@ -1241,5 +1528,5 @@ export const DayEndReportScreen: React.FC<DayEndReportScreenProps> = ({ onShowTo
     );
   }
 
-  return <div className="page-container">{reportContent}</div>;
+  return <div className="page-container stack-lg">{reportContent}</div>;
 };

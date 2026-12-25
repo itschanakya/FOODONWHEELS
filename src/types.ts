@@ -327,6 +327,7 @@ export interface AppSettings {
   autoReportEnabled?: boolean;
   customerDisplayBanner?: string;
   enablePortalOnlineUpi?: boolean;
+  inventoryMode?: 'recipe' | 'direct_menu';
 }
 
 export interface InterTransferRequest {

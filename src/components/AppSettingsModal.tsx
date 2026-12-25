@@ -54,6 +54,7 @@ type SettingsSection =
   | 'vendors'
   | 'wastage'
   | 'pos'
+  | 'salesType'
   | 'printer'
   | 'integrations'
   | 'loginLogs'
@@ -345,10 +346,18 @@ export const AppSettingsScreen: React.FC<AppSettingsScreenProps> = ({
       iconBg: '#e0f2fe',
       iconColor: '#0369a1',
     },
-    ...(role === 'Admin'
-      ? [
-          {
-            id: 'loginLogs' as SettingsSection,
+      ...(role === 'Admin'
+        ? [
+            {
+              id: 'salesType' as SettingsSection,
+              label: 'Sales Type',
+              desc: 'Direct Menu Items vs Recipe BOM',
+              icon: <Sliders size={16} />,
+              iconBg: '#fef3c7',
+              iconColor: '#b45309',
+            },
+            {
+              id: 'loginLogs' as SettingsSection,
             label: 'User Login & IP Logs',
             desc: 'IP address, login from & to',
             icon: <Activity size={16} />,
@@ -699,6 +708,67 @@ export const AppSettingsScreen: React.FC<AppSettingsScreenProps> = ({
                   )}
                 </div>
               </div>
+            </div>
+          )}
+
+          {section === 'salesType' && role === 'Admin' && (
+            <div className="card pad-md stack-md">
+              <div>
+                <h3 style={{ margin: 0 }}>Sales Type &amp; Inventory Mode</h3>
+                <p className="muted" style={{ margin: '4px 0 0' }}>
+                  Switch between <strong>Direct Menu Items</strong> (raw ingredients inactive/hidden, stock &amp; demand directly on menu items in pcs) and <strong>Recipe / Ingredient BOM</strong>. Your saved chef recipes are never deleted.
+                </p>
+              </div>
+
+              {(() => {
+                const currentMode = appSettings.inventoryMode || 'recipe';
+                const isDirect = currentMode === 'direct_menu';
+                return (
+                  <div className="stack-md">
+                    <div
+                      className="card pad-md"
+                      style={{
+                        background: isDirect ? '#ecfdf5' : '#eff6ff',
+                        border: `1.5px solid ${isDirect ? '#10b981' : '#3b82f6'}`,
+                        display: 'flex',
+                        justifyContent: 'space-between',
+                        alignItems: 'center',
+                        flexWrap: 'wrap',
+                        gap: 12,
+                      }}
+                    >
+                      <div>
+                        <div style={{ fontWeight: 700, fontSize: 15 }}>
+                          Current Mode:{' '}
+                          {isDirect ? 'Direct Menu Items (Ingredients Inactive)' : 'Recipe / Ingredient BOM (Active)'}
+                        </div>
+                        <div className="muted" style={{ fontSize: 12.5, marginTop: 2 }}>
+                          {isDirect
+                            ? 'Stock, Demand, Billing, and Day-End track your Active Menu Items directly in pcs. Raw ingredients are safely paused.'
+                            : 'Stock, Demand, Billing, and Day-End track raw ingredients using each menu item’s Recipe BOM.'}
+                        </div>
+                      </div>
+                      <button
+                        type="button"
+                        className={`btn ${isDirect ? 'btn-secondary' : 'btn-primary'}`}
+                        onClick={() => {
+                          const nextMode = isDirect ? 'recipe' : 'direct_menu';
+                          updateAppSettings({ ...appSettings, inventoryMode: nextMode });
+                          updateField('inventoryMode', nextMode);
+                          onShowToast(
+                            nextMode === 'direct_menu'
+                              ? 'Switched to Direct Menu Items mode (Raw ingredients paused)'
+                              : 'Switched to Recipe / Ingredient BOM mode'
+                          );
+                        }}
+                      >
+                        <RefreshCw size={15} />{' '}
+                        {isDirect ? 'Switch to Recipe / Ingredients' : 'Inactivate Ingredients & Use Menu Items'}
+                      </button>
+                    </div>
+                  </div>
+                );
+              })()}
             </div>
           )}
 

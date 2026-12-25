@@ -15,8 +15,12 @@ import {
   formatCurrency,
   formatDateTime,
   formatDoubleDigit,
+  getActiveInventoryList,
   getDisplayUnit,
+  getEffectiveLedger,
+  getNetStockBalance,
   getUsableStock,
+  isDirectMenuIngredientId,
   toBaseQty,
   toBaseRate,
   toDisplayQty,
@@ -81,10 +85,13 @@ export const DemandScreen: React.FC<DemandScreenProps> = ({ onShowToast }) => {
     activeCounterId,
     locations,
     vendors,
-    ingredients,
+    ingredients: rawIngredients,
     batches,
+    ledger: rawLedger = [],
+    bills = [],
     demands,
     menuItems = [],
+    appSettings,
     addIngredient,
     createDemand,
     approveDemand,
@@ -103,6 +110,15 @@ export const DemandScreen: React.FC<DemandScreenProps> = ({ onShowToast }) => {
 
   const isCounter = role === 'Counter';
   const isManager = role === 'Manager' || role === 'Admin';
+  const isDirectMenu = appSettings?.inventoryMode === 'direct_menu';
+  const ledger = useMemo(
+    () => getEffectiveLedger(appSettings?.inventoryMode, rawLedger, bills),
+    [appSettings?.inventoryMode, rawLedger, bills]
+  );
+  const ingredients = useMemo(
+    () => getActiveInventoryList(appSettings?.inventoryMode, rawIngredients, menuItems),
+    [appSettings?.inventoryMode, rawIngredients, menuItems]
+  );
 
   // Counter tabs: 'new' | 'history' | 'transfer'
   const [counterTab, setCounterTab] = useState<'new' | 'history' | 'transfer'>('new');
@@ -120,6 +136,7 @@ export const DemandScreen: React.FC<DemandScreenProps> = ({ onShowToast }) => {
   const [railMode, setRailMode] = useState<'category' | 'menu'>('category');
   const [selectedMenuId, setSelectedMenuId] = useState<string>('ALL');
   const [railSearch, setRailSearch] = useState('');
+  const [expandedUsageIngId, setExpandedUsageIngId] = useState<string | null>(null);
 
   // Manager tabs & filters
   const [managerTab, setManagerTab] = useState<'review' | 'new' | 'all' | 'transfer'>('review');
@@ -843,6 +860,7 @@ export const DemandScreen: React.FC<DemandScreenProps> = ({ onShowToast }) => {
       {((isCounter && counterTab === 'new') || (isManager && managerTab === 'new')) && (
         <div className="demand-cat-layout">
           <aside className="pos-cat-rail demand-cat-rail" aria-label="Ingredient categories or menu items">
+            {!isDirectMenu && (
             <div
               style={{
                 display: 'grid',
@@ -872,6 +890,7 @@ export const DemandScreen: React.FC<DemandScreenProps> = ({ onShowToast }) => {
                 Menu
               </button>
             </div>
+            )}
 
             <div
               className="search-box"
@@ -1058,8 +1077,13 @@ export const DemandScreen: React.FC<DemandScreenProps> = ({ onShowToast }) => {
                       style={{ textAlign: 'center', cursor: 'pointer', userSelect: 'none' }}
                       onClick={() => toggleSort('stock')}
                     >
-                      Stock{renderSortArrow('stock')}
+                      {!isManager ? 'Counter Stock' : 'Stock'}{renderSortArrow('stock')}
                     </th>
+                    {!isManager && (
+                      <th style={{ textAlign: 'center', userSelect: 'none' }}>
+                        Main Store
+                      </th>
+                    )}
                     <th
                       style={{ textAlign: 'center', cursor: 'pointer', userSelect: 'none' }}
                       onClick={() => toggleSort('reorder')}
@@ -1085,10 +1109,16 @@ export const DemandScreen: React.FC<DemandScreenProps> = ({ onShowToast }) => {
                 <tbody>
                   {filteredIngredients.map((ing, idx) => {
                     const stockLoc = isManager ? 'main-store' : activeCounterId;
-                    const stock = getUsableStock(batches, ing.id, stockLoc);
+                    const stock = getNetStockBalance(batches, ledger, ing.id, stockLoc);
+                    const mainStoreStock = !isManager
+                      ? getNetStockBalance(batches, ledger, ing.id, 'main-store')
+                      : stock;
                     const isLow = stock <= ing.reorderLevel;
                     const demandQty = rowDemands[ing.id] || 0;
                     const lineAmt = demandQty * ing.costPerUnit;
+                    const menuPhoto = isDirectMenu && isDirectMenuIngredientId(ing.id)
+                      ? menuItems.find((m) => `direct-${m.id}` === ing.id)?.image
+                      : undefined;
 
                     return (
                       <tr
@@ -1103,27 +1133,92 @@ export const DemandScreen: React.FC<DemandScreenProps> = ({ onShowToast }) => {
                       >
                         <td className="muted">{formatDoubleDigit(idx + 1)}</td>
                         <td>
-                          <strong>{ing.name}</strong>
-                          {(() => {
-                            const usages = ingredientUsageMap.get(ing.id) ?? [];
-                            if (usages.length === 0) return null;
-                            const offlineNames = usages.filter((u) => u.isOffline).map((u) => u.name);
-                            const allNames = usages.map((u) => u.name);
-                            return (
-                              <div style={{ fontSize: 11, marginTop: 2, lineHeight: 1.35 }}>
-                                <span className="muted">
-                                  Used in: {allNames.slice(0, 3).join(', ')}
-                                  {allNames.length > 3 ? ` +${allNames.length - 3} more` : ''}
-                                </span>
-                                {offlineNames.length > 0 && (
-                                  <div style={{ color: '#dc2626', fontWeight: 600 }}>
-                                    Offline: {offlineNames.slice(0, 3).join(', ')}
-                                    {offlineNames.length > 3 ? ` +${offlineNames.length - 3} more` : ''}
+                          <div className="row-actions" style={{ gap: 8, alignItems: 'center' }}>
+                            {menuPhoto && (
+                              <img
+                                src={menuPhoto}
+                                alt={ing.name}
+                                style={{ width: 28, height: 28, borderRadius: 6, objectFit: 'cover', flexShrink: 0 }}
+                              />
+                            )}
+                            <div>
+                              <strong>{ing.name}</strong>
+                              {(() => {
+                                const usages = ingredientUsageMap.get(ing.id) ?? [];
+                                if (usages.length === 0) return null;
+                                const offlineNames = usages.filter((u) => u.isOffline).map((u) => u.name);
+                                const allNames = usages.map((u) => u.name);
+                                const isUsageOpen = expandedUsageIngId === ing.id;
+                                return (
+                                  <div style={{ fontSize: 11, marginTop: 3 }}>
+                                    <button
+                                      type="button"
+                                      tabIndex={-1}
+                                      onClick={() =>
+                                        setExpandedUsageIngId(isUsageOpen ? null : ing.id)
+                                      }
+                                      style={{
+                                        background: offlineNames.length > 0 ? '#fef2f2' : '#f1f5f9',
+                                        color: offlineNames.length > 0 ? '#dc2626' : '#475569',
+                                        border: `1px solid ${offlineNames.length > 0 ? '#fecaca' : '#cbd5e1'}`,
+                                        borderRadius: 999,
+                                        padding: '1px 8px',
+                                        fontSize: 10.5,
+                                        fontWeight: 700,
+                                        cursor: 'pointer',
+                                      }}
+                                      title="Click to view menu items"
+                                    >
+                                      {offlineNames.length > 0
+                                        ? `${offlineNames.length} Offline • ${allNames.length} Menus`
+                                        : `${allNames.length} Menus`}
+                                      {isUsageOpen ? ' ▲' : ' ▼'}
+                                    </button>
+                                    {isUsageOpen && (
+                                      <div
+                                        style={{
+                                          marginTop: 6,
+                                          padding: '6px 8px',
+                                          borderRadius: 8,
+                                          background: '#f8fafc',
+                                          border: '1px solid #e2e8f0',
+                                          display: 'flex',
+                                          flexDirection: 'column',
+                                          gap: 4,
+                                        }}
+                                      >
+                                        {usages.map((u, uIdx) => (
+                                          <div
+                                            key={`${ing.id}-u-${uIdx}`}
+                                            style={{
+                                              display: 'flex',
+                                              alignItems: 'center',
+                                              justifyContent: 'space-between',
+                                              gap: 8,
+                                              fontSize: 11.5,
+                                              color: u.isOffline ? '#dc2626' : '#1e293b',
+                                              fontWeight: u.isOffline ? 600 : 500,
+                                            }}
+                                          >
+                                            <span>• {u.name}</span>
+                                            <span
+                                              style={{
+                                                fontSize: 10,
+                                                fontWeight: 700,
+                                                color: u.isOffline ? '#dc2626' : '#16a34a',
+                                              }}
+                                            >
+                                              {u.isOffline ? 'Offline' : 'OK'}
+                                            </span>
+                                          </div>
+                                        ))}
+                                      </div>
+                                    )}
                                   </div>
-                                )}
-                              </div>
-                            );
-                          })()}
+                                );
+                              })()}
+                            </div>
+                          </div>
                         </td>
                         <td>
                           <span className="pill pill-slate">{ing.category}</span>
@@ -1139,6 +1234,20 @@ export const DemandScreen: React.FC<DemandScreenProps> = ({ onShowToast }) => {
                             {formatDoubleDigit(toDisplayQty(stock, ing.unit))} {getDisplayUnit(ing.unit)}
                           </span>
                         </td>
+                        {!isManager && (
+                          <td style={{ textAlign: 'center' }}>
+                            <span
+                              className={`pill ${mainStoreStock > 0 ? 'pill-amber' : 'pill-red'}`}
+                              style={
+                                mainStoreStock > 0
+                                  ? { background: '#fef08a', color: '#854d0e', border: '1px solid #facc15', fontWeight: 700 }
+                                  : { background: '#fee2e2', color: '#b91c1c', border: '1px solid #fca5a5', fontWeight: 700 }
+                              }
+                            >
+                              {formatDoubleDigit(toDisplayQty(mainStoreStock, ing.unit))} {getDisplayUnit(ing.unit)}
+                            </span>
+                          </td>
+                        )}
                         <td style={{ textAlign: 'center' }} className="muted">
                           {formatDoubleDigit(toDisplayQty(ing.reorderLevel, ing.unit))} {getDisplayUnit(ing.unit)}
                         </td>
@@ -2511,6 +2620,7 @@ export const DemandScreen: React.FC<DemandScreenProps> = ({ onShowToast }) => {
       {((isCounter && counterTab === 'transfer') || (!isCounter && managerTab === 'transfer')) && (
         <div className="demand-cat-layout">
           <aside className="pos-cat-rail demand-cat-rail" aria-label="Ingredient categories or menu items">
+            {!isDirectMenu && (
             <div
               style={{
                 display: 'grid',
@@ -2540,6 +2650,7 @@ export const DemandScreen: React.FC<DemandScreenProps> = ({ onShowToast }) => {
                 Menu
               </button>
             </div>
+            )}
 
             <div
               className="search-box"
@@ -2825,36 +2936,104 @@ export const DemandScreen: React.FC<DemandScreenProps> = ({ onShowToast }) => {
                 </thead>
                 <tbody>
                   {filteredIngredients.map((ing, idx) => {
-                    const fromStock = getUsableStock(batches, ing.id, effectiveTrfFrom);
-                    const toStock = getUsableStock(batches, ing.id, effectiveTrfTo);
+                    const fromStock = getNetStockBalance(batches, ledger, ing.id, effectiveTrfFrom);
+                    const toStock = getNetStockBalance(batches, ledger, ing.id, effectiveTrfTo);
                     const qty = rowTransfers[ing.id] || 0;
                     const lineAmt = qty * ing.costPerUnit;
+                    const menuPhoto = isDirectMenu && isDirectMenuIngredientId(ing.id)
+                      ? menuItems.find((m) => `direct-${m.id}` === ing.id)?.image
+                      : undefined;
 
                     return (
                       <tr key={ing.id}>
                         <td className="muted">{idx + 1}</td>
                         <td>
-                          <strong>{ing.name}</strong>
-                          {(() => {
-                            const usages = ingredientUsageMap.get(ing.id) ?? [];
-                            if (usages.length === 0) return null;
-                            const offlineNames = usages.filter((u) => u.isOffline).map((u) => u.name);
-                            const allNames = usages.map((u) => u.name);
-                            return (
-                              <div style={{ fontSize: 11, marginTop: 2, lineHeight: 1.35 }}>
-                                <span className="muted">
-                                  Used in: {allNames.slice(0, 3).join(', ')}
-                                  {allNames.length > 3 ? ` +${allNames.length - 3} more` : ''}
-                                </span>
-                                {offlineNames.length > 0 && (
-                                  <div style={{ color: '#dc2626', fontWeight: 600 }}>
-                                    Offline: {offlineNames.slice(0, 3).join(', ')}
-                                    {offlineNames.length > 3 ? ` +${offlineNames.length - 3} more` : ''}
+                          <div className="row-actions" style={{ gap: 8, alignItems: 'center' }}>
+                            {menuPhoto && (
+                              <img
+                                src={menuPhoto}
+                                alt={ing.name}
+                                style={{ width: 28, height: 28, borderRadius: 6, objectFit: 'cover', flexShrink: 0 }}
+                              />
+                            )}
+                            <div>
+                              <strong>{ing.name}</strong>
+                              {(() => {
+                                const usages = ingredientUsageMap.get(ing.id) ?? [];
+                                if (usages.length === 0) return null;
+                                const offlineNames = usages.filter((u) => u.isOffline).map((u) => u.name);
+                                const allNames = usages.map((u) => u.name);
+                                const isUsageOpen = expandedUsageIngId === ing.id;
+                                return (
+                                  <div style={{ fontSize: 11, marginTop: 3 }}>
+                                    <button
+                                      type="button"
+                                      tabIndex={-1}
+                                      onClick={() =>
+                                        setExpandedUsageIngId(isUsageOpen ? null : ing.id)
+                                      }
+                                      style={{
+                                        background: offlineNames.length > 0 ? '#fef2f2' : '#f1f5f9',
+                                        color: offlineNames.length > 0 ? '#dc2626' : '#475569',
+                                        border: `1px solid ${offlineNames.length > 0 ? '#fecaca' : '#cbd5e1'}`,
+                                        borderRadius: 999,
+                                        padding: '1px 8px',
+                                        fontSize: 10.5,
+                                        fontWeight: 700,
+                                        cursor: 'pointer',
+                                      }}
+                                      title="Click to view menu items"
+                                    >
+                                      {offlineNames.length > 0
+                                        ? `${offlineNames.length} Offline • ${allNames.length} Menus`
+                                        : `${allNames.length} Menus`}
+                                      {isUsageOpen ? ' ▲' : ' ▼'}
+                                    </button>
+                                    {isUsageOpen && (
+                                      <div
+                                        style={{
+                                          marginTop: 6,
+                                          padding: '6px 8px',
+                                          borderRadius: 8,
+                                          background: '#f8fafc',
+                                          border: '1px solid #e2e8f0',
+                                          display: 'flex',
+                                          flexDirection: 'column',
+                                          gap: 4,
+                                        }}
+                                      >
+                                        {usages.map((u, uIdx) => (
+                                          <div
+                                            key={`${ing.id}-u-${uIdx}`}
+                                            style={{
+                                              display: 'flex',
+                                              alignItems: 'center',
+                                              justifyContent: 'space-between',
+                                              gap: 8,
+                                              fontSize: 11.5,
+                                              color: u.isOffline ? '#dc2626' : '#1e293b',
+                                              fontWeight: u.isOffline ? 600 : 500,
+                                            }}
+                                          >
+                                            <span>• {u.name}</span>
+                                            <span
+                                              style={{
+                                                fontSize: 10,
+                                                fontWeight: 700,
+                                                color: u.isOffline ? '#dc2626' : '#16a34a',
+                                              }}
+                                            >
+                                              {u.isOffline ? 'Offline' : 'OK'}
+                                            </span>
+                                          </div>
+                                        ))}
+                                      </div>
+                                    )}
                                   </div>
-                                )}
-                              </div>
-                            );
-                          })()}
+                                );
+                              })()}
+                            </div>
+                          </div>
                         </td>
                         <td>
                           <span className="pill pill-slate">{ing.category}</span>

@@ -53,7 +53,10 @@ import {
 import {
   deductIngredientsFEFO,
   expandCartToRecipeTotals,
+  getDirectMenuIngredientId,
+  getEffectiveLedger,
   getExpiryStatus,
+  getLedgerNetBalance,
   getUsableStock,
 } from '../utils/inventory';
 import {
@@ -1245,7 +1248,17 @@ export const PosProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       synced: !state.isOffline,
     };
 
-    const requirements = expandCartToRecipeTotals(cart, state.menuItems, state.modifiers);
+    const requirements =
+      state.appSettings?.inventoryMode === 'direct_menu'
+        ? (() => {
+            const m = new Map<string, number>();
+            for (const c of cart) {
+              const id = getDirectMenuIngredientId(c.menuItemId);
+              m.set(id, (m.get(id) ?? 0) + c.qty);
+            }
+            return m;
+          })()
+        : expandCartToRecipeTotals(cart, state.menuItems, state.modifiers);
     const dedResult = deductIngredientsFEFO(
       state.batches,
       requirements,
@@ -1612,6 +1625,17 @@ export const PosProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       receivedAt: now,
     };
     setState((prev) => {
+      const effectiveLedger = getEffectiveLedger(
+        prev.appSettings?.inventoryMode,
+        prev.ledger,
+        prev.bills
+      );
+      const priorNet = getLedgerNetBalance(effectiveLedger, ingredientId, locationId);
+      const offset = priorNet < 0 ? Math.min(qty, Math.abs(priorNet)) : 0;
+      const effectiveBatch: StockBatch = {
+        ...newBatch,
+        qtyRemaining: Number((qty - offset).toFixed(3)),
+      };
       const ing = prev.ingredients.find((i) => i.id === ingredientId);
       const oldQty = prev.batches
         .filter((b) => b.ingredientId === ingredientId && b.qtyRemaining > 0)
@@ -1645,7 +1669,7 @@ export const PosProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       return {
         ...prev,
         ingredients: updatedIngredients,
-        batches: [...prev.batches, newBatch],
+        batches: [...prev.batches, effectiveBatch],
         ledger: [ledgerEntry, ...prev.ledger],
         auditLogs: appendAudit(
           prev,
@@ -3289,15 +3313,25 @@ export const PosProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       synced: true,
     };
 
-    const requirements = expandCartToRecipeTotals(
-      order.items.map((i) => ({
-        menuItemId: i.menuItemId,
-        qty: i.qty,
-        modifierIds: [],
-      })),
-      state.menuItems,
-      state.modifiers
-    );
+    const requirements =
+      state.appSettings?.inventoryMode === 'direct_menu'
+        ? (() => {
+            const m = new Map<string, number>();
+            for (const i of order.items) {
+              const id = getDirectMenuIngredientId(i.menuItemId);
+              m.set(id, (m.get(id) ?? 0) + i.qty);
+            }
+            return m;
+          })()
+        : expandCartToRecipeTotals(
+            order.items.map((i) => ({
+              menuItemId: i.menuItemId,
+              qty: i.qty,
+              modifierIds: [],
+            })),
+            state.menuItems,
+            state.modifiers
+          );
     const dedResult = deductIngredientsFEFO(
       state.batches,
       requirements,

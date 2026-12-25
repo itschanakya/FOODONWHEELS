@@ -15,10 +15,13 @@ import {
   formatCurrency,
   formatDate,
   formatDoubleDigit,
+  getActiveInventoryList,
   getDisplayUnit,
+  getEffectiveLedger,
   getExpiredStock,
   getExpiryStatus,
-  getUsableStock,
+  getNetStockBalance,
+  isDirectMenuIngredientId,
   toBaseQty,
   toDisplayQty,
   toDisplayRate,
@@ -46,15 +49,28 @@ export const StockScreen: React.FC<StockScreenProps> = ({ onShowToast }) => {
     activeCounterId,
     allowedCounterIds,
     locations,
-    ingredients,
+    ingredients: rawIngredients,
     batches,
+    ledger: rawLedger = [],
+    bills = [],
     wastageLogs,
     heldBills = [],
     menuItems = [],
     modifiers = [],
+    appSettings,
     receiveStockBatch,
     moveExpiredBatchToWastage,
   } = usePos();
+
+  const isDirectMenu = appSettings?.inventoryMode === 'direct_menu';
+  const ledger = useMemo(
+    () => getEffectiveLedger(appSettings?.inventoryMode, rawLedger, bills),
+    [appSettings?.inventoryMode, rawLedger, bills]
+  );
+  const ingredients = useMemo(
+    () => getActiveInventoryList(appSettings?.inventoryMode, rawIngredients, menuItems),
+    [appSettings?.inventoryMode, rawIngredients, menuItems]
+  );
 
   const canViewAllLocations = role === 'Manager' || role === 'Admin';
   const sortedLocations = useMemo(() => {
@@ -132,9 +148,9 @@ export const StockScreen: React.FC<StockScreenProps> = ({ onShowToast }) => {
   const lowStockCount = useMemo(
     () =>
       ingredients.filter(
-        (i) => getUsableStock(batches, i.id, activeLocArg) <= i.reorderLevel
+        (i) => getNetStockBalance(batches, ledger, i.id, activeLocArg) <= i.reorderLevel
       ).length,
-    [ingredients, batches, activeLocArg]
+    [ingredients, batches, ledger, activeLocArg]
   );
 
   const filteredIngredients = useMemo(() => {
@@ -142,7 +158,7 @@ export const StockScreen: React.FC<StockScreenProps> = ({ onShowToast }) => {
       if (catFilter !== 'All' && ing.category !== catFilter) return false;
       if (!ing.name.toLowerCase().includes(search.toLowerCase())) return false;
 
-      const usable = getUsableStock(batches, ing.id, activeLocArg);
+      const usable = getNetStockBalance(batches, ledger, ing.id, activeLocArg);
       const expired = getExpiredStock(batches, ing.id, activeLocArg);
       const hasExpiring = batches.some((b) => {
         if (activeLocArg && (b.locationId || 'counter-a') !== activeLocArg)
@@ -157,7 +173,7 @@ export const StockScreen: React.FC<StockScreenProps> = ({ onShowToast }) => {
       if (statusFilter === 'Expiring' && !hasExpiring) return false;
       return true;
     });
-  }, [ingredients, batches, catFilter, search, statusFilter, activeLocArg]);
+  }, [ingredients, batches, ledger, catFilter, search, statusFilter, activeLocArg]);
 
   const openReceiveFor = (ingredientId: string) => {
     setRecIngId(ingredientId);
@@ -425,10 +441,13 @@ export const StockScreen: React.FC<StockScreenProps> = ({ onShowToast }) => {
           </thead>
           <tbody>
             {filteredIngredients.map((ing) => {
-              const usable = getUsableStock(batches, ing.id, activeLocArg);
+              const usable = getNetStockBalance(batches, ledger, ing.id, activeLocArg);
               const totalUsable = canViewAllLocations
-                ? getUsableStock(batches, ing.id)
+                ? getNetStockBalance(batches, ledger, ing.id)
                 : usable;
+              const menuPhoto = isDirectMenu && isDirectMenuIngredientId(ing.id)
+                ? menuItems.find((m) => `direct-${m.id}` === ing.id)?.image
+                : undefined;
               const expired = getExpiredStock(batches, ing.id, activeLocArg);
               const damaged = (wastageLogs || [])
                 .filter((w) => w.ingredientId === ing.id && w.reason !== 'Expired')
@@ -453,18 +472,32 @@ export const StockScreen: React.FC<StockScreenProps> = ({ onShowToast }) => {
               return (
                 <tr key={ing.id}>
                   <td>
-                    <strong>{ing.name}</strong>
-                    <div className="muted">
-                      {ing.category} • {formatCurrency(toDisplayRate(ing.costPerUnit, ing.unit))}/{getDisplayUnit(ing.unit)}
+                    <div className="row-actions" style={{ gap: 8, alignItems: 'center' }}>
+                      {menuPhoto && (
+                        <img
+                          src={menuPhoto}
+                          alt={ing.name}
+                          style={{ width: 32, height: 32, borderRadius: 6, objectFit: 'cover', flexShrink: 0 }}
+                        />
+                      )}
+                      <div>
+                        <strong>{ing.name}</strong>
+                        <div className="muted">
+                          {ing.category} • {formatCurrency(toDisplayRate(ing.costPerUnit, ing.unit))}/{getDisplayUnit(ing.unit)}
+                        </div>
+                      </div>
                     </div>
                   </td>
                   <td>
                     <div>
-                      <span className={isLow ? 'text-red font-bold' : 'font-bold'}>
+                      <span
+                        className={isLow ? 'text-red font-bold' : 'font-bold'}
+                        style={{ fontSize: 14.5, fontVariantNumeric: 'tabular-nums' }}
+                      >
                         {formatDoubleDigit(toDisplayQty(usable, ing.unit))} {getDisplayUnit(ing.unit)}
                       </span>
                       {canViewAllLocations && activeLocArg && (
-                        <div className="muted" style={{ fontSize: 11 }}>
+                        <div className="muted" style={{ fontSize: 11.5, fontVariantNumeric: 'tabular-nums' }}>
                           Total: {formatDoubleDigit(toDisplayQty(totalUsable, ing.unit))} {getDisplayUnit(ing.unit)}
                         </div>
                       )}
@@ -473,10 +506,13 @@ export const StockScreen: React.FC<StockScreenProps> = ({ onShowToast }) => {
                   </td>
                   {canViewAllLocations &&
                     sortedLocations.map((loc) => {
-                      const locQty = getUsableStock(batches, ing.id, loc.id);
+                      const locQty = getNetStockBalance(batches, ledger, ing.id, loc.id);
                       return (
                         <td key={loc.id}>
-                          <span className={locQty === 0 ? 'text-red font-bold' : 'font-bold'}>
+                          <span
+                            className={locQty <= 0 ? 'text-red font-bold' : 'font-bold'}
+                            style={{ fontSize: 14.5, fontVariantNumeric: 'tabular-nums' }}
+                          >
                             {formatDoubleDigit(toDisplayQty(locQty, ing.unit))} {getDisplayUnit(ing.unit)}
                           </span>
                         </td>

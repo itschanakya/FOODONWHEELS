@@ -1,4 +1,5 @@
 import type {
+  Bill,
   Ingredient,
   LedgerEntry,
   MenuItem,
@@ -133,6 +134,7 @@ export function deductIngredientsFEFO(
         timestamp: now,
         type: 'sold',
         ingredientId,
+        locationId,
         batchId: batch.id,
         batchNo: batch.batchNo,
         qtyDelta: -take,
@@ -149,6 +151,7 @@ export function deductIngredientsFEFO(
         timestamp: now,
         type: 'sold',
         ingredientId,
+        locationId,
         batchNo: 'UNBATCHED-SHORTFALL',
         qtyDelta: -remainingToDeduct,
         reference,
@@ -224,6 +227,125 @@ export function computeDayEndRows(
   });
 }
 
+export const DIRECT_MENU_PREFIX = 'direct-';
+
+export function getDirectMenuIngredientId(menuItemId: string): string {
+  return `${DIRECT_MENU_PREFIX}${menuItemId}`;
+}
+
+export function isDirectMenuIngredientId(id: string): boolean {
+  return id.startsWith(DIRECT_MENU_PREFIX);
+}
+
+function mapMenuCategoryToIngredientCategory(
+  cat: MenuItem['category']
+): Ingredient['category'] {
+  switch (cat) {
+    case 'Beverages':
+      return 'Beverages';
+    case 'Burgers':
+    case 'Sandwiches':
+    case 'Paninis':
+      return 'Bakery';
+    default:
+      return 'Frozen';
+  }
+}
+
+export function buildDirectMenuIngredients(
+  menuItems: MenuItem[],
+  rawIngredients: Ingredient[]
+): Ingredient[] {
+  return menuItems
+    .filter((m) => m.status === 'Live')
+    .map((m) => {
+      const bomCost = m.recipe.reduce((sum, line) => {
+        const ing = rawIngredients.find((i) => i.id === line.ingredientId);
+        return sum + (ing ? ing.costPerUnit * line.qty : 0);
+      }, 0);
+      return {
+        id: getDirectMenuIngredientId(m.id),
+        name: m.name,
+        unit: 'pcs',
+        reorderLevel: 5,
+        costPerUnit: Number(bomCost.toFixed(2)),
+        category: mapMenuCategoryToIngredientCategory(m.category),
+      };
+    });
+}
+
+export function getActiveInventoryList(
+  inventoryMode: 'recipe' | 'direct_menu' | undefined,
+  rawIngredients: Ingredient[],
+  menuItems: MenuItem[]
+): Ingredient[] {
+  if (inventoryMode === 'direct_menu') {
+    return buildDirectMenuIngredients(menuItems, rawIngredients);
+  }
+  return rawIngredients.filter((i) => !isDirectMenuIngredientId(i.id));
+}
+
+export function getLedgerNetBalance(
+  ledger: LedgerEntry[],
+  ingredientId: string,
+  locationId?: string
+): number {
+  let net = 0;
+  for (const r of ledger) {
+    if (r.ingredientId !== ingredientId) continue;
+    if (locationId && (r.locationId || 'counter-a') !== locationId) continue;
+    net += r.qtyDelta;
+  }
+  return Number(net.toFixed(3));
+}
+
+export function getNetStockBalance(
+  batches: StockBatch[],
+  ledger: LedgerEntry[],
+  ingredientId: string,
+  locationId?: string
+): number {
+  const usable = getUsableStock(batches, ingredientId, locationId);
+  if (usable > 0) return usable;
+  const ledgerNet = getLedgerNetBalance(ledger, ingredientId, locationId);
+  return ledgerNet < 0 ? ledgerNet : 0;
+}
+
+export function getEffectiveLedger(
+  inventoryMode: 'recipe' | 'direct_menu' | undefined,
+  ledger: LedgerEntry[],
+  bills: Bill[]
+): LedgerEntry[] {
+  if (inventoryMode !== 'direct_menu') return ledger;
+  const directEntries = ledger.filter((l) => isDirectMenuIngredientId(l.ingredientId));
+  const seenSoldKeys = new Set(
+    directEntries
+      .filter((l) => l.type === 'sold')
+      .map((l) => `${l.reference}::${l.ingredientId}`)
+  );
+  const synthesized: LedgerEntry[] = [];
+  for (const b of bills) {
+    if (b.status === 'Voided') continue;
+    for (let idx = 0; idx < b.items.length; idx++) {
+      const item = b.items[idx];
+      const ingId = getDirectMenuIngredientId(item.menuItemId);
+      const key = `${b.billNo}::${ingId}`;
+      if (seenSoldKeys.has(key)) continue;
+      synthesized.push({
+        id: `bill-direct-${b.id}-${idx}`,
+        timestamp: b.createdAt,
+        type: 'sold',
+        ingredientId: ingId,
+        locationId: b.counterId || 'counter-a',
+        qtyDelta: -item.qty,
+        reference: b.billNo,
+        actorRole: b.cashierRole,
+      });
+    }
+  }
+  return [...directEntries, ...synthesized];
+}
+
 export function getUnitFactor(unit: Unit | string): number {
   if (unit === 'g' || unit === 'ml') return 1000;
   return 1;
@@ -261,18 +383,23 @@ export function toBaseRate(costPerDisplayUnit: number, unit: Unit | string): num
 
 export function formatDoubleDigit(value: number): string {
   if (!Number.isFinite(value)) return '00';
-  if (Number.isInteger(value) && value >= 0 && value < 10) {
-    return String(value).padStart(2, '0');
+  const sign = value < 0 ? '-' : '';
+  const abs = Math.abs(value);
+  if (Number.isInteger(abs) && abs < 10) {
+    return `${sign}${String(abs).padStart(2, '0')}`;
   }
-  return String(value);
+  return `${sign}${abs}`;
 }
 
 export function formatCurrency(amount: number): string {
-  if (Number.isInteger(amount) && amount >= 0 && amount < 10) {
-    return `₹${String(amount).padStart(2, '0')}`;
+  if (!Number.isFinite(amount)) return '₹00';
+  const sign = amount < 0 ? '-' : '';
+  const abs = Math.abs(amount);
+  if (Number.isInteger(abs) && abs < 10) {
+    return `${sign}₹${String(abs).padStart(2, '0')}`;
   }
-  return `₹${amount.toLocaleString('en-IN', {
-    minimumFractionDigits: amount % 1 === 0 ? 0 : 2,
+  return `${sign}₹${abs.toLocaleString('en-IN', {
+    minimumFractionDigits: abs % 1 === 0 ? 0 : 2,
     maximumFractionDigits: 2,
   })}`;
 }

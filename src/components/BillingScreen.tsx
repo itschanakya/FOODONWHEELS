@@ -192,11 +192,10 @@ export const BillingScreen: React.FC<BillingScreenProps> = ({ onShowToast }) => 
       if (!searchOk) return false;
 
       const isInactive = item.isActive === false;
-      const isOut = getMaxServings(item) <= 0;
       if (selectedCategory === 'Out of Stock & Inactive') {
-        return isOut || isInactive;
+        return isInactive;
       }
-      if (isOut || isInactive) return false;
+      if (isInactive) return false;
 
       return (
         selectedCategory === 'All' ||
@@ -205,7 +204,7 @@ export const BillingScreen: React.FC<BillingScreenProps> = ({ onShowToast }) => 
         item.category === selectedCategory
       );
     });
-  }, [liveItems, selectedCategory, search, batches, activeCounterId]);
+  }, [liveItems, selectedCategory, search]);
 
   // Calculate live bill totals
   const totals = useMemo(() => {
@@ -495,7 +494,7 @@ export const BillingScreen: React.FC<BillingScreenProps> = ({ onShowToast }) => 
         e.preventDefault();
         const idx = parseInt(e.key, 10) - 1;
         const activeAvailable = liveItems.filter(
-          (m) => m.isActive !== false && getMaxServings(m) > 0
+          (m) => m.isActive !== false
         );
         const target = activeAvailable[idx];
         if (target) {
