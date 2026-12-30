@@ -4,11 +4,13 @@ import {
   ChevronDown,
   ChevronRight,
   PackagePlus,
+  Pencil,
   Search,
   ShieldAlert,
+  Trash2,
 } from 'lucide-react';
 import { usePos } from '../store/PosContext';
-import type { Ingredient } from '../types';
+import type { Ingredient, Unit } from '../types';
 import { ReceiveStockView } from './ReceiveStockView';
 import {
   daysUntilExpiry,
@@ -23,6 +25,8 @@ import {
   getExpiryStatus,
   getNetStockBalance,
   isDirectMenuIngredientId,
+  toBaseQty,
+  toBaseRate,
   toDisplayQty,
   toDisplayRate,
 } from '../utils/inventory';
@@ -59,7 +63,39 @@ export const StockScreen: React.FC<StockScreenProps> = ({ onShowToast }) => {
     modifiers = [],
     appSettings,
     moveExpiredBatchToWastage,
+    updateIngredient,
+    deleteIngredient,
   } = usePos();
+
+  const [editingIng, setEditingIng] = useState<Ingredient | null>(null);
+  const [editIngName, setEditIngName] = useState('');
+  const [editIngUnit, setEditIngUnit] = useState<Unit>('pcs');
+  const [editIngCost, setEditIngCost] = useState('');
+  const [editIngReorder, setEditIngReorder] = useState('');
+  const [editIngCategory, setEditIngCategory] =
+    useState<Ingredient['category']>('Frozen');
+
+  const handleOpenEditIng = (ing: Ingredient) => {
+    setEditingIng(ing);
+    setEditIngName(ing.name);
+    setEditIngUnit(ing.unit);
+    setEditIngCost(String(toDisplayRate(ing.costPerUnit, ing.unit)));
+    setEditIngReorder(String(toDisplayQty(ing.reorderLevel, ing.unit)));
+    setEditIngCategory(ing.category);
+  };
+
+  const handleSaveEditIng = () => {
+    if (!editingIng || !editIngName.trim()) return;
+    updateIngredient(editingIng.id, {
+      name: editIngName.trim(),
+      unit: editIngUnit,
+      costPerUnit: toBaseRate(Math.max(0, parseFloat(editIngCost) || 0), editIngUnit),
+      reorderLevel: toBaseQty(Math.max(0, parseFloat(editIngReorder) || 0), editIngUnit),
+      category: editIngCategory,
+    });
+    onShowToast(`Updated ingredient: ${editIngName.trim()}`);
+    setEditingIng(null);
+  };
 
   const isDirectMenu = appSettings?.inventoryMode === 'direct_menu';
   const ledger = useMemo(
@@ -571,6 +607,31 @@ export const StockScreen: React.FC<StockScreenProps> = ({ onShowToast }) => {
                       >
                         + Receive
                       </button>
+                      {role === 'Admin' && !isDirectMenuIngredientId(ing.id) && (
+                        <>
+                          <button
+                            type="button"
+                            className="btn btn-secondary btn-sm"
+                            onClick={() => handleOpenEditIng(ing)}
+                            title="Edit Ingredient"
+                          >
+                            <Pencil size={13} />
+                          </button>
+                          <button
+                            type="button"
+                            className="btn btn-ghost btn-sm text-red"
+                            onClick={() => {
+                              if (window.confirm(`Delete ingredient "${ing.name}"?`)) {
+                                deleteIngredient(ing.id);
+                                onShowToast(`Deleted ingredient: ${ing.name}`);
+                              }
+                            }}
+                            title="Delete Ingredient"
+                          >
+                            <Trash2 size={14} />
+                          </button>
+                        </>
+                      )}
                     </div>
                   </td>
                 </tr>
@@ -580,6 +641,95 @@ export const StockScreen: React.FC<StockScreenProps> = ({ onShowToast }) => {
         </table>
       </div>
       </div>
+
+      {editingIng && (
+        <div className="modal-backdrop" onClick={() => setEditingIng(null)}>
+          <div className="modal-card" onClick={(e) => e.stopPropagation()}>
+            <div className="modal-header">
+              <h3>Edit Ingredient — {editingIng.name}</h3>
+            </div>
+            <div className="stack-md">
+              <label className="field">
+                <span>Ingredient Name</span>
+                <input
+                  className="input"
+                  value={editIngName}
+                  onChange={(e) => setEditIngName(e.target.value)}
+                  autoFocus
+                />
+              </label>
+              <div className="grid-2">
+                <label className="field">
+                  <span>Base Unit</span>
+                  <select
+                    className="input"
+                    value={editIngUnit}
+                    onChange={(e) => setEditIngUnit(e.target.value as Unit)}
+                  >
+                    <option value="pcs">pcs</option>
+                    <option value="g">g (grams — shown as Kg)</option>
+                    <option value="ml">ml (shown as L)</option>
+                  </select>
+                </label>
+                <label className="field">
+                  <span>Category</span>
+                  <select
+                    className="input"
+                    value={editIngCategory}
+                    onChange={(e) =>
+                      setEditIngCategory(e.target.value as Ingredient['category'])
+                    }
+                  >
+                    <option value="Frozen">Frozen</option>
+                    <option value="Bakery">Bakery</option>
+                    <option value="Dairy">Dairy</option>
+                    <option value="Sauces">Sauces</option>
+                    <option value="Veggies">Veggies</option>
+                    <option value="Groceries">Groceries</option>
+                    <option value="Beverages">Beverages</option>
+                    <option value="Packaging">Packaging</option>
+                  </select>
+                </label>
+              </div>
+              <div className="grid-2">
+                <label className="field">
+                  <span>Cost per {getDisplayUnit(editIngUnit)} (₹)</span>
+                  <input
+                    type="number"
+                    step="any"
+                    min="0"
+                    className="input"
+                    value={editIngCost}
+                    onChange={(e) => setEditIngCost(e.target.value)}
+                  />
+                </label>
+                <label className="field">
+                  <span>Reorder Level ({getDisplayUnit(editIngUnit)})</span>
+                  <input
+                    type="number"
+                    step="any"
+                    min="0"
+                    className="input"
+                    value={editIngReorder}
+                    onChange={(e) => setEditIngReorder(e.target.value)}
+                  />
+                </label>
+              </div>
+            </div>
+            <div className="modal-actions">
+              <button
+                className="btn btn-ghost"
+                onClick={() => setEditingIng(null)}
+              >
+                Cancel
+              </button>
+              <button className="btn btn-primary" onClick={handleSaveEditIng}>
+                Save Ingredient
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 };

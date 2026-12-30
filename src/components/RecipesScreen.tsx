@@ -4,6 +4,7 @@ import {
   ChevronDown,
   ChevronRight,
   ImagePlus,
+  Pencil,
   Plus,
   Trash2,
 } from 'lucide-react';
@@ -14,7 +15,10 @@ import {
   formatCurrency,
   getDisplayUnit,
   getUsableStock,
+  toBaseQty,
+  toBaseRate,
   toDisplayQty,
+  toDisplayRate,
 } from '../utils/inventory';
 
 type RecipeCategoryFilter =
@@ -57,10 +61,15 @@ export const RecipesScreen: React.FC<RecipesScreenProps> = ({ onShowToast }) => 
     approveMenuItem,
     toggleMenuItemActive,
     updateMenuRecipe,
+    deleteMenuItem,
     addIngredient,
     updateIngredient,
+    deleteIngredient,
   } = usePos();
 
+  const [viewMode, setViewMode] = useState<'menu' | 'ingredients'>('menu');
+  const [ingSearch, setIngSearch] = useState('');
+  const [ingCatFilter, setIngCatFilter] = useState<'All' | Ingredient['category']>('All');
   const [selectedCategory, setSelectedCategory] =
     useState<RecipeCategoryFilter>('All');
   const [statusFilter, setStatusFilter] = useState<ActiveStatusFilter>('all');
@@ -68,6 +77,13 @@ export const RecipesScreen: React.FC<RecipesScreenProps> = ({ onShowToast }) => 
   const [showAddModal, setShowAddModal] = useState(false);
   const [editingItem, setEditingItem] = useState<MenuItem | null>(null);
   const [showNewIngModal, setShowNewIngModal] = useState(false);
+  const [editingIng, setEditingIng] = useState<Ingredient | null>(null);
+  const [editIngName, setEditIngName] = useState('');
+  const [editIngUnit, setEditIngUnit] = useState<Unit>('pcs');
+  const [editIngCost, setEditIngCost] = useState('');
+  const [editIngReorder, setEditIngReorder] = useState('');
+  const [editIngCategory, setEditIngCategory] =
+    useState<Ingredient['category']>('Frozen');
 
   const heldTotals = useMemo(() => {
     const combined = new Map<string, number>();
@@ -280,16 +296,44 @@ export const RecipesScreen: React.FC<RecipesScreenProps> = ({ onShowToast }) => 
 
   const handleCreateIngredient = () => {
     if (!ingName.trim()) return;
+    const costDisplay = Math.max(0, parseFloat(ingCost) || 0);
+    const reorderDisplay = Math.max(0, parseFloat(ingReorder) || 0);
     const created = addIngredient({
       name: ingName.trim(),
       unit: ingUnit,
-      costPerUnit: parseFloat(ingCost) || 0,
-      reorderLevel: parseFloat(ingReorder) || 10,
+      costPerUnit: toBaseRate(costDisplay, ingUnit),
+      reorderLevel: toBaseQty(reorderDisplay, ingUnit),
       category: ingCategory,
     });
-    onShowToast(`Added raw ingredient: ${created.name} (${created.unit})`);
+    onShowToast(`Added raw ingredient: ${created.name} (${getDisplayUnit(created.unit)})`);
     setShowNewIngModal(false);
     setIngName('');
+    setIngCost('0');
+    setIngReorder('10');
+  };
+
+  const handleOpenEditIng = (ing: Ingredient) => {
+    setEditingIng(ing);
+    setEditIngName(ing.name);
+    setEditIngUnit(ing.unit);
+    setEditIngCost(String(toDisplayRate(ing.costPerUnit, ing.unit)));
+    setEditIngReorder(String(toDisplayQty(ing.reorderLevel, ing.unit)));
+    setEditIngCategory(ing.category);
+  };
+
+  const handleSaveEditIng = () => {
+    if (!editingIng || !editIngName.trim()) return;
+    const costDisplay = Math.max(0, parseFloat(editIngCost) || 0);
+    const reorderDisplay = Math.max(0, parseFloat(editIngReorder) || 0);
+    updateIngredient(editingIng.id, {
+      name: editIngName.trim(),
+      unit: editIngUnit,
+      costPerUnit: toBaseRate(costDisplay, editIngUnit),
+      reorderLevel: toBaseQty(reorderDisplay, editIngUnit),
+      category: editIngCategory,
+    });
+    onShowToast(`Updated ingredient: ${editIngName.trim()}`);
+    setEditingIng(null);
   };
 
   const renderPriceSummary = (
@@ -525,7 +569,58 @@ export const RecipesScreen: React.FC<RecipesScreenProps> = ({ onShowToast }) => 
             add or approve menu items.
           </p>
         </div>
-        <div className="row-actions">
+        <div className="row-actions" style={{ alignItems: 'center', flexWrap: 'wrap', gap: 8 }}>
+          {/* Slicer Button: Menu Items vs Ingredients */}
+          <div
+            role="group"
+            aria-label="Catalog Slicer"
+            style={{
+              display: 'inline-flex',
+              background: '#e2e8f0',
+              padding: 3,
+              borderRadius: 10,
+              gap: 3,
+            }}
+          >
+            <button
+              type="button"
+              onClick={() => setViewMode('menu')}
+              style={{
+                border: 'none',
+                borderRadius: 8,
+                padding: '6px 14px',
+                fontSize: 13,
+                fontWeight: 700,
+                cursor: 'pointer',
+                background: viewMode === 'menu' ? '#ffffff' : 'transparent',
+                color: viewMode === 'menu' ? '#0f172a' : '#475569',
+                boxShadow:
+                  viewMode === 'menu' ? '0 1px 3px rgba(0,0,0,0.12)' : 'none',
+              }}
+            >
+              Menu ({menuItems.length})
+            </button>
+            <button
+              type="button"
+              onClick={() => setViewMode('ingredients')}
+              style={{
+                border: 'none',
+                borderRadius: 8,
+                padding: '6px 14px',
+                fontSize: 13,
+                fontWeight: 700,
+                cursor: 'pointer',
+                background: viewMode === 'ingredients' ? '#ffffff' : 'transparent',
+                color: viewMode === 'ingredients' ? '#0f172a' : '#475569',
+                boxShadow:
+                  viewMode === 'ingredients'
+                    ? '0 1px 3px rgba(0,0,0,0.12)'
+                    : 'none',
+              }}
+            >
+              Ingredients ({ingredients.length})
+            </button>
+          </div>
           <button
             className="btn btn-secondary"
             onClick={() => setShowNewIngModal(true)}
@@ -542,6 +637,144 @@ export const RecipesScreen: React.FC<RecipesScreenProps> = ({ onShowToast }) => 
           )}
         </div>
       </div>
+
+      {viewMode === 'ingredients' ? (
+        <div className="stack-md">
+          <div
+            className="card pad-md"
+            style={{
+              display: 'flex',
+              flexWrap: 'wrap',
+              gap: 10,
+              alignItems: 'center',
+              justifyContent: 'space-between',
+            }}
+          >
+            <input
+              type="text"
+              className="input"
+              placeholder="Search ingredients..."
+              value={ingSearch}
+              onChange={(e) => setIngSearch(e.target.value)}
+              style={{ maxWidth: 280 }}
+            />
+            <div className="category-pills" style={{ margin: 0 }}>
+              {(
+                [
+                  'All',
+                  'Frozen',
+                  'Bakery',
+                  'Dairy',
+                  'Sauces',
+                  'Veggies',
+                  'Groceries',
+                  'Beverages',
+                  'Packaging',
+                ] as const
+              ).map((cat) => (
+                <button
+                  key={cat}
+                  type="button"
+                  className={`cat-pill ${ingCatFilter === cat ? 'active' : ''}`}
+                  onClick={() => setIngCatFilter(cat)}
+                >
+                  {cat}
+                </button>
+              ))}
+            </div>
+          </div>
+
+          <div className="card table-card">
+            <table className="data-table">
+              <thead>
+                <tr>
+                  <th>Ingredient Name</th>
+                  <th>Category</th>
+                  <th>Unit</th>
+                  <th align="right">Cost / Unit</th>
+                  <th align="right">Reorder Level</th>
+                  <th align="center">Used in Recipes</th>
+                  <th align="right">Actions</th>
+                </tr>
+              </thead>
+              <tbody>
+                {ingredients
+                  .filter(
+                    (ing) =>
+                      (ingCatFilter === 'All' || ing.category === ingCatFilter) &&
+                      ing.name.toLowerCase().includes(ingSearch.trim().toLowerCase())
+                  )
+                  .map((ing) => {
+                    const usedCount = menuItems.filter((m) =>
+                      m.recipe.some((r) => r.ingredientId === ing.id)
+                    ).length;
+                    const dispUnit = getDisplayUnit(ing.unit);
+                    return (
+                      <tr key={ing.id}>
+                        <td>
+                          <strong>{ing.name}</strong>
+                        </td>
+                        <td>
+                          <span className="pill pill-slate">{ing.category}</span>
+                        </td>
+                        <td className="muted">
+                          {dispUnit}
+                        </td>
+                        <td align="right" style={{ fontWeight: 700 }}>
+                          {formatCurrency(toDisplayRate(ing.costPerUnit, ing.unit))}/
+                          {dispUnit}
+                        </td>
+                        <td align="right">
+                          {toDisplayQty(ing.reorderLevel, ing.unit)} {dispUnit}
+                        </td>
+                        <td align="center">
+                          <span className="pill pill-blue">{usedCount} items</span>
+                        </td>
+                        <td align="right">
+                          {role === 'Admin' ? (
+                            <div className="row-actions justify-end">
+                              <button
+                                type="button"
+                                className="btn btn-secondary btn-sm"
+                                onClick={() => handleOpenEditIng(ing)}
+                              >
+                                <Pencil size={13} /> Edit
+                              </button>
+                              <button
+                                type="button"
+                                className="btn btn-ghost btn-sm text-red"
+                                onClick={() => {
+                                  if (
+                                    window.confirm(
+                                      `Delete ingredient "${ing.name}"?${
+                                        usedCount > 0
+                                          ? ` It will also be removed from ${usedCount} recipe(s).`
+                                          : ''
+                                      }`
+                                    )
+                                  ) {
+                                    deleteIngredient(ing.id);
+                                    onShowToast(`Deleted ingredient: ${ing.name}`);
+                                  }
+                                }}
+                                title="Delete Ingredient"
+                              >
+                                <Trash2 size={14} />
+                              </button>
+                            </div>
+                          ) : (
+                            <span className="muted">Admin only</span>
+                          )}
+                        </td>
+                      </tr>
+                    );
+                  })}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      ) : (
+        <>
 
       {/* Summary Filter Cards (All / Active / Inactive) */}
       <div className="recipes-summary-grid">
@@ -902,12 +1135,31 @@ export const RecipesScreen: React.FC<RecipesScreenProps> = ({ onShowToast }) => 
                             </button>
                           )}
                         {role === 'Admin' && (
-                          <button
-                            className="btn btn-secondary btn-sm"
-                            onClick={() => handleOpenEdit(item)}
-                          >
-                            Edit
-                          </button>
+                          <>
+                            <button
+                              className="btn btn-secondary btn-sm"
+                              onClick={() => handleOpenEdit(item)}
+                            >
+                              <Pencil size={13} /> Edit
+                            </button>
+                            <button
+                              type="button"
+                              className="btn btn-ghost btn-sm text-red"
+                              onClick={() => {
+                                if (
+                                  window.confirm(
+                                    `Delete menu item "${item.name}"?`
+                                  )
+                                ) {
+                                  deleteMenuItem(item.id);
+                                  onShowToast(`Deleted menu item: ${item.name}`);
+                                }
+                              }}
+                              title="Delete Menu Item"
+                            >
+                              <Trash2 size={14} />
+                            </button>
+                          </>
                         )}
                       </div>
                     </td>
@@ -953,9 +1205,11 @@ export const RecipesScreen: React.FC<RecipesScreenProps> = ({ onShowToast }) => 
                                   <tr key={i}>
                                     <td>{ing?.name ?? line.ingredientId}</td>
                                     <td align="right">
-                                      <strong>{line.qty}</strong>
+                                      <strong>
+                                        {ing ? toDisplayQty(line.qty, ing.unit) : line.qty}
+                                      </strong>
                                     </td>
-                                    <td>{ing?.unit ?? '—'}</td>
+                                    <td>{dispUnit}</td>
                                     <td align="right">
                                       <span className={isShort ? 'text-red font-bold' : ''}>
                                         {ing ? `${toDisplayQty(avail, ing.unit)} ${dispUnit}` : '—'}
@@ -981,7 +1235,7 @@ export const RecipesScreen: React.FC<RecipesScreenProps> = ({ onShowToast }) => 
                                     </td>
                                     <td align="right">
                                       {ing
-                                        ? formatCurrency(ing.costPerUnit)
+                                        ? `${formatCurrency(toDisplayRate(ing.costPerUnit, ing.unit))}/${dispUnit}`
                                         : '—'}
                                     </td>
                                     <td align="right">
@@ -1004,6 +1258,8 @@ export const RecipesScreen: React.FC<RecipesScreenProps> = ({ onShowToast }) => 
           </table>
         </div>
       </div>
+        </>
+      )}
 
       {/* Add / Propose Modal */}
       {showAddModal && (
@@ -1598,22 +1854,27 @@ export const RecipesScreen: React.FC<RecipesScreenProps> = ({ onShowToast }) => 
               </div>
               <div className="grid-2">
                 <label className="field">
-                  <span>Cost per {ingUnit} (₹)</span>
+                  <span>Cost per {getDisplayUnit(ingUnit)} (₹)</span>
                   <input
                     type="number"
                     step="any"
+                    min="0"
                     className="input"
                     value={ingCost}
                     onChange={(e) => setIngCost(e.target.value)}
+                    placeholder="e.g. 120"
                   />
                 </label>
                 <label className="field">
-                  <span>Reorder Level ({ingUnit})</span>
+                  <span>Reorder Level ({getDisplayUnit(ingUnit)})</span>
                   <input
                     type="number"
+                    step="any"
+                    min="0"
                     className="input"
                     value={ingReorder}
                     onChange={(e) => setIngReorder(e.target.value)}
+                    placeholder="e.g. 5"
                   />
                 </label>
               </div>
@@ -1630,6 +1891,104 @@ export const RecipesScreen: React.FC<RecipesScreenProps> = ({ onShowToast }) => 
                 onClick={handleCreateIngredient}
               >
                 Add Ingredient
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Edit Raw Ingredient Modal (Admin) */}
+      {editingIng && (
+        <div
+          className="modal-backdrop"
+          onClick={() => setEditingIng(null)}
+        >
+          <div className="modal-card" onClick={(e) => e.stopPropagation()}>
+            <div className="modal-header">
+              <h3>Edit Ingredient — {editingIng.name}</h3>
+            </div>
+            <div className="stack-md">
+              <label className="field">
+                <span>Ingredient Name</span>
+                <input
+                  className="input"
+                  value={editIngName}
+                  onChange={(e) => setEditIngName(e.target.value)}
+                  autoFocus
+                />
+              </label>
+              <div className="grid-2">
+                <label className="field">
+                  <span>Base Unit</span>
+                  <select
+                    className="input"
+                    value={editIngUnit}
+                    onChange={(e) => setEditIngUnit(e.target.value as Unit)}
+                  >
+                    <option value="pcs">pcs</option>
+                    <option value="g">g (grams — shown as Kg)</option>
+                    <option value="ml">ml (shown as L)</option>
+                  </select>
+                </label>
+                <label className="field">
+                  <span>Category</span>
+                  <select
+                    className="input"
+                    value={editIngCategory}
+                    onChange={(e) =>
+                      setEditIngCategory(
+                        e.target.value as Ingredient['category']
+                      )
+                    }
+                  >
+                    <option value="Frozen">Frozen</option>
+                    <option value="Bakery">Bakery</option>
+                    <option value="Dairy">Dairy</option>
+                    <option value="Sauces">Sauces</option>
+                    <option value="Veggies">Veggies</option>
+                    <option value="Groceries">Groceries</option>
+                    <option value="Beverages">Beverages</option>
+                    <option value="Packaging">Packaging</option>
+                  </select>
+                </label>
+              </div>
+              <div className="grid-2">
+                <label className="field">
+                  <span>Cost per {getDisplayUnit(editIngUnit)} (₹)</span>
+                  <input
+                    type="number"
+                    step="any"
+                    min="0"
+                    className="input"
+                    value={editIngCost}
+                    onChange={(e) => setEditIngCost(e.target.value)}
+                  />
+                </label>
+                <label className="field">
+                  <span>Reorder Level ({getDisplayUnit(editIngUnit)})</span>
+                  <input
+                    type="number"
+                    step="any"
+                    min="0"
+                    className="input"
+                    value={editIngReorder}
+                    onChange={(e) => setEditIngReorder(e.target.value)}
+                  />
+                </label>
+              </div>
+            </div>
+            <div className="modal-actions">
+              <button
+                className="btn btn-ghost"
+                onClick={() => setEditingIng(null)}
+              >
+                Cancel
+              </button>
+              <button
+                className="btn btn-primary"
+                onClick={handleSaveEditIng}
+              >
+                Save Ingredient
               </button>
             </div>
           </div>

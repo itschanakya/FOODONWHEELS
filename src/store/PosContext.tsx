@@ -406,6 +406,8 @@ interface PosContextValue extends PersistedState {
   ) => void;
   addIngredient: (ing: Omit<Ingredient, 'id'>) => Ingredient;
   updateIngredient: (ingredientId: string, updates: Partial<Omit<Ingredient, 'id'>>) => void;
+  deleteMenuItem: (menuItemId: string) => void;
+  deleteIngredient: (ingredientId: string) => void;
   createDemand: (
     lines: DemandLine[],
     asDraft?: boolean,
@@ -1710,6 +1712,23 @@ export const PosProvider: React.FC<{ children: React.ReactNode }> = ({ children 
               `Updated BOM/details for ${target.name}`
             )
           : prev.auditLogs,
+      };
+    });
+  };
+
+  const deleteMenuItem = (menuItemId: string) => {
+    lastLocalMutationAt.current = Date.now();
+    setState((prev) => {
+      const target = prev.menuItems.find((m) => m.id === menuItemId);
+      if (!target) return prev;
+      return {
+        ...prev,
+        menuItems: prev.menuItems.filter((m) => m.id !== menuItemId),
+        auditLogs: appendAudit(
+          prev,
+          'Menu Item Deleted',
+          `Deleted menu item ${target.name} (${target.category})`
+        ),
       };
     });
   };
@@ -3328,12 +3347,43 @@ export const PosProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     updates: Partial<Omit<Ingredient, 'id'>>
   ) => {
     lastLocalMutationAt.current = Date.now();
-    setState((prev) => ({
-      ...prev,
-      ingredients: prev.ingredients.map((ing) =>
-        ing.id === ingredientId ? { ...ing, ...updates } : ing
-      ),
-    }));
+    setState((prev) => {
+      const target = prev.ingredients.find((i) => i.id === ingredientId);
+      return {
+        ...prev,
+        ingredients: prev.ingredients.map((ing) =>
+          ing.id === ingredientId ? { ...ing, ...updates } : ing
+        ),
+        auditLogs: target
+          ? appendAudit(
+              prev,
+              'Ingredient Updated',
+              `Updated ingredient ${updates.name || target.name}`
+            )
+          : prev.auditLogs,
+      };
+    });
+  };
+
+  const deleteIngredient = (ingredientId: string) => {
+    lastLocalMutationAt.current = Date.now();
+    setState((prev) => {
+      const target = prev.ingredients.find((i) => i.id === ingredientId);
+      if (!target) return prev;
+      return {
+        ...prev,
+        ingredients: prev.ingredients.filter((i) => i.id !== ingredientId),
+        menuItems: prev.menuItems.map((m) => ({
+          ...m,
+          recipe: m.recipe.filter((r) => r.ingredientId !== ingredientId),
+        })),
+        auditLogs: appendAudit(
+          prev,
+          'Ingredient Deleted',
+          `Deleted ingredient ${target.name} (${target.unit})`
+        ),
+      };
+    });
   };
 
   const confirmOnlineOrderPayment = (
@@ -3684,8 +3734,10 @@ export const PosProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         approveMenuItem,
         toggleMenuItemActive,
         updateMenuRecipe,
+        deleteMenuItem,
         addIngredient,
         updateIngredient,
+        deleteIngredient,
         createDemand,
         submitDemand,
         updateDraftDemand,
