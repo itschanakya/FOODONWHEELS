@@ -12,6 +12,7 @@ import {
 } from 'lucide-react';
 import { usePos } from '../store/PosContext';
 import { DesignerQrCode } from './DesignerQrCode';
+import { broadcastCustomerDisplay } from '../utils/customerDisplaySync';
 import type { PaymentMode, PaymentSplit } from '../types';
 import type { CustomerDisplayItem } from './CustomerDisplayScreen';
 import { formatCurrency } from '../utils/inventory';
@@ -88,7 +89,6 @@ export const PaymentModal: React.FC<PaymentModalProps> = ({
   const splitRemaining = Number((grandTotal - splitCashNum).toFixed(2));
 
   useEffect(() => {
-    const ch = new BroadcastChannel('fow_customer_display');
     const baseMsg = {
       counterId,
       counterName,
@@ -147,11 +147,7 @@ export const PaymentModal: React.FC<PaymentModalProps> = ({
                   splitBalanceAmount: splitRemaining,
                 };
 
-    ch.postMessage(msg);
-    localStorage.setItem('fow_customer_display_state', JSON.stringify(msg));
-    return () => {
-      ch.close();
-    };
+    return broadcastCustomerDisplay(msg, true);
   }, [
     mode,
     upiConfirmed,
@@ -185,9 +181,9 @@ export const PaymentModal: React.FC<PaymentModalProps> = ({
   const upiUri = useMemo(
     () =>
       `upi://pay?pa=${encodeURIComponent(
-        appSettings.upiId
+        appSettings.upiId || 'foodonwheels@okicici'
       )}&pn=${encodeURIComponent(
-        appSettings.payeeName
+        appSettings.payeeName || 'Food on Wheels'
       )}&am=${grandTotal.toFixed(2)}&cu=INR&tn=${encodeURIComponent(
         'Food on Wheels POS'
       )}`,

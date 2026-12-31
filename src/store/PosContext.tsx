@@ -755,7 +755,20 @@ export const PosProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       };
       localStorage.setItem(STORAGE_KEY, JSON.stringify(stateToPersist));
     } catch {
-      // ignore storage quota errors
+      // Fallback: strip base64 data-URI images from localStorage cache if 5 MB quota is exceeded
+      try {
+        const lightState: PersistedState = {
+          ...state,
+          menuItems: state.menuItems.map((m) =>
+            m.image && m.image.startsWith('data:') ? { ...m, image: undefined } : m
+          ),
+          isAuthenticated: false,
+          loggedInUser: '',
+        };
+        localStorage.setItem(STORAGE_KEY, JSON.stringify(lightState));
+      } catch {
+        // ignore storage quota errors
+      }
     }
 
     if (!hydratedFromDb.current || awaitingAuthHydration.current) return;

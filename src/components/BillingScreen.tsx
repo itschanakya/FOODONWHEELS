@@ -27,6 +27,7 @@ import { OfferHangingTag } from './OfferHangingTag';
 import { usePos } from '../store/PosContext';
 import type { Bill, MenuItem, NcvReason, PaymentSplit } from '../types';
 import { formatCurrency, getUsableStock } from '../utils/inventory';
+import { broadcastCustomerDisplay } from '../utils/customerDisplaySync';
 import { PaymentModal } from './PaymentModal';
 import { ReceiptModal } from './ReceiptModal';
 
@@ -225,10 +226,20 @@ export const BillingScreen: React.FC<BillingScreenProps> = ({ onShowToast }) => 
 
   const setSecondScreenSize = (full: boolean) => {
     setSecondScreenFull(full);
-    localStorage.setItem('fow_customer_display_full', full ? '1' : '0');
-    const ch = new BroadcastChannel('fow_customer_display');
-    ch.postMessage({ type: 'display_mode', isFullScreen: full });
-    ch.close();
+    try {
+      localStorage.setItem('fow_customer_display_full', full ? '1' : '0');
+    } catch {
+      // ignore
+    }
+    try {
+      if (typeof BroadcastChannel !== 'undefined') {
+        const ch = new BroadcastChannel('fow_customer_display');
+        ch.postMessage({ type: 'display_mode', isFullScreen: full });
+        ch.close();
+      }
+    } catch {
+      // ignore
+    }
   };
 
   const searchRef = useRef<HTMLInputElement>(null);
@@ -346,7 +357,7 @@ export const BillingScreen: React.FC<BillingScreenProps> = ({ onShowToast }) => 
     const q = customerName.trim().toLowerCase();
     if (matchedCustomer || q.length < 2) return [];
     return customers
-      .filter((c) => c.name.toLowerCase().includes(q))
+      .filter((c) => (c.name || '').toLowerCase().includes(q))
       .slice(0, 3);
   }, [customers, customerName, matchedCustomer]);
 
@@ -379,39 +390,7 @@ export const BillingScreen: React.FC<BillingScreenProps> = ({ onShowToast }) => 
         isVeg: r.menu.isVeg,
       })),
     };
-    let ch: BroadcastChannel | null = null;
-    try {
-      if (typeof BroadcastChannel !== 'undefined') {
-        ch = new BroadcastChannel('fow_customer_display');
-        ch.postMessage(msg);
-      }
-    } catch {
-      // ignore BroadcastChannel errors
-    }
-    try {
-      localStorage.setItem('fow_customer_display_state', JSON.stringify(msg));
-    } catch {
-      // Retry without base64 images if localStorage quota is exceeded
-      try {
-        const lightMsg = {
-          ...msg,
-          items: msg.items.map((it) => ({
-            ...it,
-            image: it.image && it.image.startsWith('data:') ? undefined : it.image,
-          })),
-        };
-        localStorage.setItem('fow_customer_display_state', JSON.stringify(lightMsg));
-      } catch {
-        // ignore storage quota errors
-      }
-    }
-    return () => {
-      try {
-        ch?.close();
-      } catch {
-        // ignore
-      }
-    };
+    return broadcastCustomerDisplay(msg, true);
   }, [
     totals,
     customerName,
@@ -533,10 +512,7 @@ export const BillingScreen: React.FC<BillingScreenProps> = ({ onShowToast }) => 
       }),
       billNo: result.bill.billNo,
     };
-    const ch = new BroadcastChannel('fow_customer_display');
-    ch.postMessage(paidMsg);
-    localStorage.setItem('fow_customer_display_state', JSON.stringify(paidMsg));
-    ch.close();
+    broadcastCustomerDisplay(paidMsg, false);
     const mappedShortfalls = result.shortfalls.map((s) => {
       const ing = ingredients.find((i) => i.id === s.ingredientId);
       return {
@@ -881,7 +857,7 @@ export const BillingScreen: React.FC<BillingScreenProps> = ({ onShowToast }) => 
               title="Customer & Loyalty"
             >
               <User size={16} />
-              <span>{matchedCustomer ? matchedCustomer.name.split(' ')[0] : 'Customer'}</span>
+              <span>{matchedCustomer ? (matchedCustomer.name || 'Customer').split(' ')[0] : 'Customer'}</span>
             </button>
 
             <button
@@ -970,8 +946,8 @@ export const BillingScreen: React.FC<BillingScreenProps> = ({ onShowToast }) => 
             </div>
 
             {custPadTarget === 'phone' && (
-              <div style={{ marginTop: 8, background: '#f8fafc', border: '1px solid #e2e8f0', borderRadius: 10, padding: 8 }}>
-                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 6 }}>
+              <div style={{ marginTop: 6, background: '#f8fafc', border: '1px solid #e2e8f0', borderRadius: 10, padding: 6 }}>
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 4 }}>
                   <span style={{ fontSize: 11, fontWeight: 700, color: '#475569' }}>
                     Tap Mobile Number
                   </span>
@@ -994,13 +970,13 @@ export const BillingScreen: React.FC<BillingScreenProps> = ({ onShowToast }) => 
                     </button>
                   </div>
                 </div>
-                <div className="pos-keypad" style={{ gap: 6 }}>
+                <div className="pos-keypad" style={{ gap: 4 }}>
                   {['1', '2', '3', '4', '5', '6', '7', '8', '9', 'C', '0', 'BACK'].map((key) => (
                     <button
                       key={key}
                       type="button"
                       className={`pos-keypad-btn ${key === 'C' || key === 'BACK' ? 'action' : ''}`}
-                      style={{ height: 38, fontSize: key === 'C' ? 12 : 18 }}
+                      style={{ height: 32, fontSize: key === 'C' ? 11.5 : 16 }}
                       onClick={() => {
                         const nextVal =
                           key === 'C'
@@ -1015,6 +991,7 @@ export const BillingScreen: React.FC<BillingScreenProps> = ({ onShowToast }) => 
                         const clean = nextVal.replace(/\D/g, '');
                         const found = customers.find((c) => c.phone === clean);
                         if (found) setCustomerName(found.name);
+                        if (clean.length === 10) setCustPadTarget(null);
                       }}
                     >
                       {key === 'BACK' ? '⌫' : key === 'C' ? 'Clear' : key}
