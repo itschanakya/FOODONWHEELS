@@ -273,27 +273,30 @@ export const BillingScreen: React.FC<BillingScreenProps> = ({ onShowToast }) => 
   const totals = useMemo(() => {
     let subtotal = 0;
     let itemDiscountTotal = 0;
-    const enriched = cart.map((c) => {
-      const menu = menuItems.find((m) => m.id === c.menuItemId)!;
-      const mods = c.modifierIds
-        .map((id) => modifiers.find((m) => m.id === id))
-        .filter((m): m is NonNullable<typeof m> => Boolean(m));
-      const unitWithMods =
-        menu.price + mods.reduce((s, m) => s + m.price, 0);
-      const grossLine = unitWithMods * c.qty;
-      let itemDiscountAmount = 0;
-      if (menu.discountValue && menu.discountValue > 0) {
-        if (menu.discountPrefix === '₹') {
-          itemDiscountAmount = Number((Math.min(menu.price, menu.discountValue) * c.qty).toFixed(2));
-        } else {
-          itemDiscountAmount = Number(((menu.price * c.qty * menu.discountValue) / 100).toFixed(2));
+    const enriched = cart
+      .map((c) => {
+        const menu = menuItems.find((m) => m.id === c.menuItemId);
+        if (!menu) return null;
+        const mods = (c.modifierIds || [])
+          .map((id) => modifiers.find((m) => m.id === id))
+          .filter((m): m is NonNullable<typeof m> => Boolean(m));
+        const unitWithMods =
+          menu.price + mods.reduce((s, m) => s + m.price, 0);
+        const grossLine = unitWithMods * c.qty;
+        let itemDiscountAmount = 0;
+        if (menu.discountValue && menu.discountValue > 0) {
+          if (menu.discountPrefix === '₹') {
+            itemDiscountAmount = Number((Math.min(menu.price, menu.discountValue) * c.qty).toFixed(2));
+          } else {
+            itemDiscountAmount = Number(((menu.price * c.qty * menu.discountValue) / 100).toFixed(2));
+          }
         }
-      }
-      itemDiscountTotal += itemDiscountAmount;
-      const lineTotal = Number(Math.max(0, grossLine - itemDiscountAmount).toFixed(2));
-      subtotal += lineTotal;
-      return { cartItem: c, menu, mods, unitWithMods, lineTotal, itemDiscountAmount };
-    });
+        itemDiscountTotal += itemDiscountAmount;
+        const lineTotal = Number(Math.max(0, grossLine - itemDiscountAmount).toFixed(2));
+        subtotal += lineTotal;
+        return { cartItem: c, menu, mods, unitWithMods, lineTotal, itemDiscountAmount };
+      })
+      .filter((r): r is NonNullable<typeof r> => Boolean(r));
 
     const discountAmount = Number(((subtotal * discountPct) / 100).toFixed(2));
     const factor = subtotal > 0 ? (subtotal - discountAmount) / subtotal : 1;
@@ -376,10 +379,39 @@ export const BillingScreen: React.FC<BillingScreenProps> = ({ onShowToast }) => 
         isVeg: r.menu.isVeg,
       })),
     };
-    const ch = new BroadcastChannel('fow_customer_display');
-    ch.postMessage(msg);
-    localStorage.setItem('fow_customer_display_state', JSON.stringify(msg));
-    return () => ch.close();
+    let ch: BroadcastChannel | null = null;
+    try {
+      if (typeof BroadcastChannel !== 'undefined') {
+        ch = new BroadcastChannel('fow_customer_display');
+        ch.postMessage(msg);
+      }
+    } catch {
+      // ignore BroadcastChannel errors
+    }
+    try {
+      localStorage.setItem('fow_customer_display_state', JSON.stringify(msg));
+    } catch {
+      // Retry without base64 images if localStorage quota is exceeded
+      try {
+        const lightMsg = {
+          ...msg,
+          items: msg.items.map((it) => ({
+            ...it,
+            image: it.image && it.image.startsWith('data:') ? undefined : it.image,
+          })),
+        };
+        localStorage.setItem('fow_customer_display_state', JSON.stringify(lightMsg));
+      } catch {
+        // ignore storage quota errors
+      }
+    }
+    return () => {
+      try {
+        ch?.close();
+      } catch {
+        // ignore
+      }
+    };
   }, [
     totals,
     customerName,
@@ -1201,7 +1233,7 @@ export const BillingScreen: React.FC<BillingScreenProps> = ({ onShowToast }) => 
                     {cartItem.note && (
                       <div className="zoho-cart-note">Note: {cartItem.note}</div>
                     )}
-                    {mods.length === 0 && !cartItem.note && menu.availableModifiers.length > 0 && (
+                    {mods.length === 0 && !cartItem.note && (menu.availableModifiers?.length ?? 0) > 0 && (
                       <div className="zoho-cart-hint">
                         <SlidersHorizontal size={11} /> Tap to customize
                       </div>
@@ -1498,14 +1530,14 @@ export const BillingScreen: React.FC<BillingScreenProps> = ({ onShowToast }) => 
             <div className="zoho-custom-body">
               {customTab === 'customization' ? (
                 <>
-                  {customizingRow.menu.availableModifiers.length > 0 && (
+                  {(customizingRow.menu.availableModifiers?.length ?? 0) > 0 && (
                     <div className="zoho-mod-section">
                       <div className="zoho-mod-heading">
                         <strong>Add-ons & Extras</strong>
                         <span className="muted">Optional</span>
                       </div>
                       <div className="zoho-mod-grid">
-                        {customizingRow.menu.availableModifiers.map((modId) => {
+                        {(customizingRow.menu.availableModifiers || []).map((modId) => {
                           const mod = modifiers.find((m) => m.id === modId);
                           if (!mod) return null;
                           const active =
