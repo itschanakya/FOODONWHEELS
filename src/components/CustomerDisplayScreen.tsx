@@ -13,6 +13,7 @@ import {
   Split,
   User,
   Utensils,
+  X,
 } from 'lucide-react';
 import { BrandLogo } from './BrandLogo';
 import { DesignerQrCode } from './DesignerQrCode';
@@ -665,6 +666,36 @@ export const CustomerDisplayScreen: React.FC = () => {
             >
               {isFullScreen ? <Minimize2 size={11} /> : <Maximize2 size={11} />}
               {isFullScreen ? 'Compact' : 'Full Screen'}
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                window.close();
+                if (!window.closed) {
+                  if (window.history.length > 1) {
+                    window.history.back();
+                  } else {
+                    window.location.href = '/';
+                  }
+                }
+              }}
+              title="Close 2nd Screen"
+              aria-label="Close 2nd Screen"
+              style={{
+                background: 'rgba(239, 68, 68, 0.22)',
+                color: '#fecaca',
+                border: '1px solid rgba(248, 113, 113, 0.45)',
+                borderRadius: 999,
+                padding: '3px 9px',
+                fontSize: 10.5,
+                fontWeight: 700,
+                display: 'inline-flex',
+                alignItems: 'center',
+                gap: 4,
+                cursor: 'pointer',
+              }}
+            >
+              <X size={12} /> Close
             </button>
             <span
               style={{

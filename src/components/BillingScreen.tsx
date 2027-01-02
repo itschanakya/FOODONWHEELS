@@ -3,13 +3,9 @@ import {
   AlertCircle,
   Check,
   Clock,
-  Eye,
   Info,
   Lock,
-  Maximize2,
-  Minimize2,
   Minus,
-  Monitor,
   Pause,
   Play,
   Plus,
@@ -219,29 +215,6 @@ export const BillingScreen: React.FC<BillingScreenProps> = ({ onShowToast }) => 
     localStorage.setItem('fow_billing_grid_cols', String(cols));
   };
 
-  const [secondScreenFull, setSecondScreenFull] = useState<boolean>(
-    () => localStorage.getItem('fow_customer_display_full') !== '0'
-  );
-  const [showSecondScreenPreview, setShowSecondScreenPreview] = useState(false);
-
-  const setSecondScreenSize = (full: boolean) => {
-    setSecondScreenFull(full);
-    try {
-      localStorage.setItem('fow_customer_display_full', full ? '1' : '0');
-    } catch {
-      // ignore
-    }
-    try {
-      if (typeof BroadcastChannel !== 'undefined') {
-        const ch = new BroadcastChannel('fow_customer_display');
-        ch.postMessage({ type: 'display_mode', isFullScreen: full });
-        ch.close();
-      }
-    } catch {
-      // ignore
-    }
-  };
-
   const searchRef = useRef<HTMLInputElement>(null);
 
   const liveItems = useMemo(
@@ -404,66 +377,6 @@ export const BillingScreen: React.FC<BillingScreenProps> = ({ onShowToast }) => 
     appSettings.upiId,
     appSettings.payeeName,
   ]);
-
-  const openCustomerDisplay = async () => {
-    const url = `${window.location.origin}/?customer-display=1&cart=${encodeURIComponent(activeCounterId)}`;
-    const defaultFeatures = 'popup,width=680,height=680';
-
-    type ScreenDetailedLike = {
-      availLeft: number;
-      availTop: number;
-      availWidth: number;
-      availHeight: number;
-      isPrimary?: boolean;
-    };
-    type ScreenDetailsLike = {
-      screens: ScreenDetailedLike[];
-      currentScreen: ScreenDetailedLike;
-    };
-    type ExtendedWindow = Window & {
-      getScreenDetails?: () => Promise<ScreenDetailsLike>;
-    };
-    type ExtendedScreen = Screen & {
-      isExtended?: boolean;
-    };
-
-    const extScreen = window.screen as ExtendedScreen;
-    const extWindow = window as ExtendedWindow;
-
-    // Single screen or Duplicate display mode (or unsupported browser):
-    // open synchronously on the current screen without prompting for multi-screen permission.
-    if (!extScreen.isExtended || typeof extWindow.getScreenDetails !== 'function') {
-      window.open(url, 'fow_customer_display', defaultFeatures);
-      return;
-    }
-
-    // Extended display mode in Chrome / Edge:
-    // locate the secondary monitor and open the customer display directly on it.
-    try {
-      const details = await extWindow.getScreenDetails();
-      const targetScreen =
-        details.screens.find((s) => s !== details.currentScreen) ||
-        details.screens.find((s) => !s.isPrimary);
-
-      if (targetScreen) {
-        const features = `popup,left=${Math.round(targetScreen.availLeft)},top=${Math.round(targetScreen.availTop)},width=${Math.round(targetScreen.availWidth)},height=${Math.round(targetScreen.availHeight)}`;
-        const popup = window.open(url, 'fow_customer_display', features);
-        if (!popup) {
-          onShowToast('Allow popups or click "2nd Screen" again to open on extended display');
-        } else {
-          popup.focus();
-        }
-        return;
-      }
-    } catch {
-      // Permission denied or API unavailable; fall back to same-screen popup.
-    }
-
-    const fallbackPopup = window.open(url, 'fow_customer_display', defaultFeatures);
-    if (!fallbackPopup) {
-      onShowToast('Allow popups or click "2nd Screen" again to open Customer Display');
-    }
-  };
 
   const handleConfirmPayment = (
     payments: PaymentSplit[],
@@ -652,7 +565,7 @@ export const BillingScreen: React.FC<BillingScreenProps> = ({ onShowToast }) => 
               </button>
             )}
           </div>
-          <div className="period-tabs" title="Items per row (8, 6, or 4)">
+          <div className="period-tabs desktop-only-ctrl" title="Items per row (8, 6, or 4)">
             {([8, 6, 4] as const).map((cols) => (
               <button
                 key={cols}
@@ -667,50 +580,6 @@ export const BillingScreen: React.FC<BillingScreenProps> = ({ onShowToast }) => 
           <span className="catalog-count-pill">
             {filteredItems.length} items
           </span>
-          <button
-            type="button"
-            className="btn btn-secondary btn-sm"
-            onClick={openCustomerDisplay}
-            title="Open Customer Display on 2nd Monitor"
-          >
-            <Monitor size={14} /> 2nd Screen
-          </button>
-          <div className="period-tabs" title="Switch 2nd Screen between Compact and Full Screen">
-            <button
-              type="button"
-              className={`period-tab ${!secondScreenFull ? 'active' : ''}`}
-              onClick={() => setSecondScreenSize(false)}
-            >
-              <Minimize2 size={12} style={{ marginRight: 4, verticalAlign: 'middle' }} />
-              Compact
-            </button>
-            <button
-              type="button"
-              className={`period-tab ${secondScreenFull ? 'active' : ''}`}
-              onClick={() => setSecondScreenSize(true)}
-            >
-              <Maximize2 size={12} style={{ marginRight: 4, verticalAlign: 'middle' }} />
-              Full Screen
-            </button>
-          </div>
-          <button
-            type="button"
-            className={`btn btn-sm ${showSecondScreenPreview ? 'btn-primary' : 'btn-secondary'}`}
-            onPointerDown={() => setShowSecondScreenPreview(true)}
-            onPointerUp={() => setShowSecondScreenPreview(false)}
-            onPointerLeave={() => setShowSecondScreenPreview(false)}
-            onPointerCancel={() => setShowSecondScreenPreview(false)}
-            onKeyDown={(e) => {
-              if (e.key === ' ' || e.key === 'Enter') setShowSecondScreenPreview(true);
-            }}
-            onKeyUp={(e) => {
-              if (e.key === ' ' || e.key === 'Enter') setShowSecondScreenPreview(false);
-            }}
-            title="Hold to preview 2nd Screen (release to close)"
-            aria-label="Hold to preview 2nd Screen"
-          >
-            <Eye size={14} />
-          </button>
         </div>
 
         <div
@@ -2336,71 +2205,6 @@ export const BillingScreen: React.FC<BillingScreenProps> = ({ onShowToast }) => 
                 )}
               </div>
             )}
-          </div>
-        </div>
-      )}
-
-      {/* Live 2nd Screen Preview Modal (Hold Eye button to view, release to close) */}
-      {showSecondScreenPreview && (
-        <div
-          className="modal-backdrop"
-          style={{ pointerEvents: 'none', padding: '16px' }}
-        >
-          <div
-            className="modal-card"
-            style={{
-              width: 'min(96vw, 1360px)',
-              maxWidth: '96vw',
-              height: '90vh',
-              maxHeight: '90vh',
-              padding: 14,
-              display: 'flex',
-              flexDirection: 'column',
-              gap: 10,
-            }}
-          >
-            <div className="modal-header" style={{ marginBottom: 0 }}>
-              <div className="row-actions" style={{ gap: 8 }}>
-                <Eye size={16} />
-                <h3 style={{ margin: 0 }}>2nd Screen Live Preview</h3>
-                <span className="muted" style={{ fontSize: 12 }}>(Release Eye button to close)</span>
-              </div>
-              <div className="row-actions" style={{ gap: 8 }}>
-                <div className="period-tabs">
-                  <button
-                    type="button"
-                    className={`period-tab ${!secondScreenFull ? 'active' : ''}`}
-                    onClick={() => setSecondScreenSize(false)}
-                  >
-                    Compact
-                  </button>
-                  <button
-                    type="button"
-                    className={`period-tab ${secondScreenFull ? 'active' : ''}`}
-                    onClick={() => setSecondScreenSize(true)}
-                  >
-                    Full Screen
-                  </button>
-                </div>
-              </div>
-            </div>
-            <div
-              style={{
-                width: '100%',
-                flex: 1,
-                minHeight: 0,
-                borderRadius: 10,
-                overflow: 'hidden',
-                border: '1px solid var(--border)',
-                background: '#0f172a',
-              }}
-            >
-              <iframe
-                title="2nd Screen Live Preview"
-                src={`${window.location.origin}/?customer-display=1&cart=${encodeURIComponent(activeCounterId)}`}
-                style={{ width: '100%', height: '100%', border: 'none' }}
-              />
-            </div>
           </div>
         </div>
       )}
