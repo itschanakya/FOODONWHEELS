@@ -37,7 +37,8 @@ export function validateNewPin(pin) {
 }
 
 // ---------- Session tokens (HMAC signed) ----------
-const TOKEN_TTL_MS = 12 * 60 * 60 * 1000;
+export const TOKEN_TTL_MS = 12 * 60 * 60 * 1000;
+export const SESSION_TTL_SEC = Math.floor(TOKEN_TTL_MS / 1000);
 let secret = null;
 
 export function initAuthSecret(getStored, setStored) {

@@ -35,6 +35,11 @@ import { generateColorfulUpiPosterPng } from '../utils/upiPosterPng';
 import { apiFetch } from '../utils/api';
 import type { AppSettings, Role, StaffUser, UserLoginLog, WastageLog } from '../types';
 import { formatCurrency, formatDate } from '../utils/inventory';
+import {
+  clearLocalErrorLogs,
+  getLocalErrorLogs,
+  type ClientErrorLog,
+} from '../utils/errorLogger';
 
 interface AppSettingsScreenProps {
   onShowToast: (msg: string) => void;
@@ -61,6 +66,7 @@ type SettingsSection =
   | 'printer'
   | 'integrations'
   | 'loginLogs'
+  | 'errorLogs'
   | 'backup';
 
 function formatDeviceLabel(userAgent?: string): { deviceId: string; summary: string } {
@@ -121,6 +127,8 @@ export const AppSettingsScreen: React.FC<AppSettingsScreenProps> = ({
 
   const [loginLogs, setLoginLogs] = useState<UserLoginLog[]>([]);
   const [logsLoading, setLogsLoading] = useState(false);
+  const [errorLogs, setErrorLogs] = useState<(ClientErrorLog & { ipAddress?: string })[]>([]);
+  const [errorLogsLoading, setErrorLogsLoading] = useState(false);
   const [serverBackups, setServerBackups] = useState<
     { filename: string; sizeBytes: number; createdAt: string }[]
   >([]);
@@ -412,13 +420,21 @@ export const AppSettingsScreen: React.FC<AppSettingsScreenProps> = ({
               iconBg: '#fef3c7',
               iconColor: '#b45309',
             },
-            {
-              id: 'loginLogs' as SettingsSection,
+          {
+            id: 'loginLogs' as SettingsSection,
             label: 'User Login & IP Logs',
             desc: 'IP address, login from & to',
             icon: <Activity size={16} />,
             iconBg: '#ede9fe',
             iconColor: '#6d28d9',
+          },
+          {
+            id: 'errorLogs' as SettingsSection,
+            label: 'System Error Logs',
+            desc: 'Runtime & crash diagnostics',
+            icon: <Shield size={16} />,
+            iconBg: '#fee2e2',
+            iconColor: '#dc2626',
           },
           {
             id: 'backup' as SettingsSection,
@@ -462,9 +478,31 @@ export const AppSettingsScreen: React.FC<AppSettingsScreenProps> = ({
     }
   };
 
+  const fetchErrorLogs = async () => {
+    setErrorLogsLoading(true);
+    try {
+      const local = getLocalErrorLogs();
+      const r = await apiFetch('/api/client-errors');
+      if (r.ok) {
+        const d = await r.json();
+        const serverLogs = Array.isArray(d.logs) ? d.logs : [];
+        const seen = new Set(serverLogs.map((l: ClientErrorLog) => l.id));
+        setErrorLogs([...serverLogs, ...local.filter((l) => !seen.has(l.id))]);
+      } else {
+        setErrorLogs(local);
+      }
+    } catch {
+      setErrorLogs(getLocalErrorLogs());
+    } finally {
+      setErrorLogsLoading(false);
+    }
+  };
+
   useEffect(() => {
     if (section === 'loginLogs' && role === 'Admin') {
       fetchLoginLogs();
+    } else if (section === 'errorLogs' && role === 'Admin') {
+      fetchErrorLogs();
     } else if (section === 'backup' && role === 'Admin') {
       fetchBackups();
     }
@@ -2661,6 +2699,85 @@ export const AppSettingsScreen: React.FC<AppSettingsScreenProps> = ({
                   </p>
                 </div>
               </div>
+            </div>
+          )}
+
+          {section === 'errorLogs' && role === 'Admin' && (
+            <div className="card pad-md stack-md">
+              <div className="page-header" style={{ marginBottom: 0 }}>
+                <div>
+                  <h3 style={{ margin: 0 }}>System Runtime &amp; Crash Error Logs</h3>
+                  <div className="muted" style={{ fontSize: 12, marginTop: 2 }}>
+                    Automatically records any JS, React, or promise errors across Counter, Manager &amp; Admin screens.
+                  </div>
+                </div>
+                <div className="row-actions" style={{ gap: 8 }}>
+                  <button
+                    type="button"
+                    className="btn btn-secondary btn-sm"
+                    onClick={fetchErrorLogs}
+                    disabled={errorLogsLoading}
+                  >
+                    <RefreshCw size={14} /> {errorLogsLoading ? 'Refreshing...' : 'Refresh'}
+                  </button>
+                  <button
+                    type="button"
+                    className="btn btn-ghost btn-sm text-red"
+                    onClick={async () => {
+                      clearLocalErrorLogs();
+                      await apiFetch('/api/client-errors', { method: 'DELETE' }).catch(() => {});
+                      setErrorLogs([]);
+                      onShowToast('Cleared system error logs');
+                    }}
+                  >
+                    <Trash2 size={14} /> Clear Logs
+                  </button>
+                </div>
+              </div>
+              {errorLogs.length === 0 ? (
+                <div className="info-banner" style={{ margin: 0 }}>
+                  No runtime errors recorded. System is running cleanly.
+                </div>
+              ) : (
+                <div className="stack-sm" style={{ maxHeight: 'calc(100vh - 200px)', overflowY: 'auto' }}>
+                  {errorLogs.map((err) => (
+                    <div
+                      key={err.id}
+                      style={{
+                        border: '1px solid #fecaca',
+                        background: '#fef2f2',
+                        borderRadius: 10,
+                        padding: '10px 12px',
+                        fontSize: 12.5,
+                      }}
+                    >
+                      <div style={{ display: 'flex', justifyContent: 'space-between', gap: 8, flexWrap: 'wrap' }}>
+                        <strong style={{ color: '#991b1b' }}>
+                          [{err.source.toUpperCase()}] {err.message}
+                        </strong>
+                        <span className="muted" style={{ fontSize: 11 }}>
+                          {new Date(err.timestamp).toLocaleString('en-IN')}
+                          {err.ipAddress ? ` • ${err.ipAddress}` : ''}
+                        </span>
+                      </div>
+                      {err.stack && (
+                        <pre
+                          style={{
+                            margin: '6px 0 0',
+                            fontSize: 11,
+                            color: '#7f1d1d',
+                            whiteSpace: 'pre-wrap',
+                            wordBreak: 'break-word',
+                            fontFamily: 'monospace',
+                          }}
+                        >
+                          {err.stack}
+                        </pre>
+                      )}
+                    </div>
+                  ))}
+                </div>
+              )}
             </div>
           )}
 

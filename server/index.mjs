@@ -2,6 +2,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import zlib from 'node:zlib';
+import crypto from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import express from 'express';
 import cors from 'cors';
@@ -10,13 +11,18 @@ import { isCloudConfigured, pullCloudState, pushCloudState } from './cloudSync.m
 import {
   initAuthSecret, setRuntimeAuthSecret, requireAuth, signToken, verifyToken, tokenFromRequest,
   hashPin, verifyPin, validateNewPin, checkLock, recordFailure, recordSuccess, hitRateLimit,
+  SESSION_TTL_SEC,
 } from './auth.mjs';
+import {
+  initCache, getCacheStats, cacheGet, cacheSet, cacheDel, cacheDelPrefix,
+} from './cache.mjs';
 
 initSchema();
 seedIfEmpty(false);
 migrateStaffUsers();
 purgeWarehouseData();
 initAuthSecret(() => getAuthMeta('session_secret'), (v) => setAuthMeta('session_secret', v));
+initCache().catch(() => {});
 
 const app = express();
 // Trust 1 reverse-proxy hop (e.g. Render) so X-Forwarded-For cannot be arbitrarily spoofed.
@@ -287,12 +293,14 @@ function readPublicState() {
 }
 
 app.get('/api/health', (_req, res) => {
+  res.setHeader('Cache-Control', 'no-store');
   res.json({
     ok: true,
     app: 'food-on-wheels',
     db: isCloudConfigured() ? 'sqlite+cloud' : 'sqlite',
     cloudSync: isCloudConfigured(),
     lastCloudSyncAt,
+    cache: getCacheStats(),
     path: DB_PATH,
   });
 });
@@ -330,6 +338,8 @@ let stateVersion = Date.now();
 const sseClients = new Set();
 function bumpStateVersion() {
   stateVersion += 1;
+  void cacheDelPrefix('fow:state:');
+  void cacheDelPrefix('fow:portal:');
   const payload = `data: ${stateVersion}\n\n`;
   for (const client of sseClients) {
     try {
@@ -375,16 +385,26 @@ function sendJsonCompressed(req, res, data) {
   return res.send(json);
 }
 
-app.get('/api/state', (req, res) => {
+app.get('/api/state', async (req, res) => {
   const payload = verifyToken(tokenFromRequest(req));
-  const etag = `${payload ? 's' : 'p'}-${stateVersion}`;
+  const isStaff = Boolean(payload);
+  const etag = `"${isStaff ? 's' : 'p'}-${stateVersion}"`;
   res.setHeader('ETag', etag);
-  res.setHeader('Cache-Control', 'no-cache');
+  res.setHeader('Cache-Control', isStaff ? 'private, no-cache' : 'public, no-cache');
+  res.setHeader('Vary', 'Authorization, Accept-Encoding');
   if (req.headers['if-none-match'] === etag) {
     return res.status(304).end();
   }
-  if (!payload) return sendJsonCompressed(req, res, readPublicState());
-  return sendJsonCompressed(req, res, readFullState());
+  const cacheKey = isStaff ? `fow:state:full:${stateVersion}` : `fow:state:public:${stateVersion}`;
+  const cached = await cacheGet(cacheKey);
+  if (cached) {
+    res.setHeader('X-Cache', 'HIT');
+    return sendJsonCompressed(req, res, cached);
+  }
+  const data = isStaff ? readFullState() : readPublicState();
+  await cacheSet(cacheKey, data, 60);
+  res.setHeader('X-Cache', 'MISS');
+  return sendJsonCompressed(req, res, data);
 });
 
 function staffRowToSession(row) {
@@ -409,7 +429,8 @@ function audit(action, details, role = 'System') {
   }
 }
 
-app.post('/api/login', (req, res) => {
+app.post('/api/login', async (req, res) => {
+  res.setHeader('Cache-Control', 'no-store');
   const userId = String(req.body?.userId || '').trim().toLowerCase();
   const password = String(req.body?.password ?? '');
   if (!userId || !password) {
@@ -436,15 +457,39 @@ app.post('/api/login', (req, res) => {
   recordSuccess(lockKey);
   recordSuccess(userLockKey);
   const session = staffRowToSession(row);
-  const token = signToken({ userId: row.user_id, role: row.role });
+  const jti = crypto.randomBytes(12).toString('hex');
+  const token = signToken({ userId: row.user_id, role: row.role, jti });
+  await cacheSet(`fow:session:${jti}`, session, SESSION_TTL_SEC);
   res.json({ ok: true, token, ...session });
 });
 
-// Validate a stored token (page reload) and return the current account.
-app.get('/api/session', requireAuth(), (req, res) => {
+// Validate a stored token (page reload) using Redis session cache first, falling back to SQLite.
+app.get('/api/session', requireAuth(), async (req, res) => {
+  res.setHeader('Cache-Control', 'no-store');
+  const jti = req.auth?.jti;
+  if (jti) {
+    const cachedSession = await cacheGet(`fow:session:${jti}`);
+    if (cachedSession) {
+      res.setHeader('X-Cache', 'HIT');
+      return res.json({ ok: true, ...cachedSession });
+    }
+  }
   const row = db.prepare('SELECT * FROM staff_users WHERE LOWER(user_id) = LOWER(?)').get(req.auth.userId);
   if (!row) return res.status(401).json({ error: 'Account no longer exists.' });
-  res.json({ ok: true, ...staffRowToSession(row) });
+  const session = staffRowToSession(row);
+  if (jti) {
+    await cacheSet(`fow:session:${jti}`, session, SESSION_TTL_SEC);
+  }
+  res.setHeader('X-Cache', 'MISS');
+  res.json({ ok: true, ...session });
+});
+
+app.post('/api/logout', requireAuth(), async (req, res) => {
+  res.setHeader('Cache-Control', 'no-store');
+  if (req.auth?.jti) {
+    await cacheDel(`fow:session:${req.auth.jti}`);
+  }
+  res.json({ ok: true });
 });
 
 // Manager-PIN override check (discounts, voids). Verified against Manager/Admin PIN hashes.
@@ -566,9 +611,16 @@ app.put('/api/staff', requireAuth(['Admin', 'Manager']), (req, res) => {
 });
 
 // Public, minimal data for the customer QR portal (order tracking + loyalty lookup).
-app.get('/api/public/portal', (req, res) => {
+app.get('/api/public/portal', async (req, res) => {
   const orderId = String(req.query.orderId || '').slice(0, 80);
   const phone = String(req.query.phone || '').replace(/\D/g, '').slice(0, 12);
+  res.setHeader('Cache-Control', 'public, max-age=5, stale-while-revalidate=15');
+  const cacheKey = `fow:portal:${orderId}:${phone}`;
+  const cached = await cacheGet(cacheKey);
+  if (cached) {
+    res.setHeader('X-Cache', 'HIT');
+    return res.json(cached);
+  }
   const toPublic = (o) => ({
     id: o.id,
     orderNo: o.order_no,
@@ -599,7 +651,10 @@ app.get('/api/public/portal', (req, res) => {
     const c = db.prepare('SELECT phone, name, points, visit_count FROM customers WHERE phone = ?').get(phone);
     if (c) customer = { phone: c.phone, name: c.name, points: c.points, visitCount: c.visit_count, totalSpent: 0, lastVisitAt: '', inBroadcastGroup: false };
   }
-  res.json({ orders, customer });
+  const result = { orders, customer };
+  await cacheSet(cacheKey, result, 10);
+  res.setHeader('X-Cache', 'MISS');
+  res.json(result);
 });
 
 // Public endpoint to record a customer's 1..5 star order rating
@@ -1253,6 +1308,66 @@ app.post('/api/login-logs/logout', requireAuth(), (req, res) => {
   res.json({ ok: true, logoutAt: now });
 });
 
+// Client & Runtime Error Logs (stored next to pos.db)
+const ERROR_LOG_PATH = path.join(path.dirname(DB_PATH), 'error.log');
+
+app.post('/api/client-errors', (req, res) => {
+  try {
+    const body = req.body || {};
+    const entry = {
+      id: String(body.id || `err-${Date.now()}`).slice(0, 64),
+      timestamp: String(body.timestamp || new Date().toISOString()).slice(0, 40),
+      source: String(body.source || 'window').slice(0, 20),
+      message: String(body.message || 'Unknown error').slice(0, 500),
+      stack: body.stack ? String(body.stack).slice(0, 2000) : undefined,
+      componentStack: body.componentStack ? String(body.componentStack).slice(0, 1500) : undefined,
+      url: body.url ? String(body.url).slice(0, 300) : undefined,
+      userAgent: body.userAgent ? String(body.userAgent).slice(0, 200) : undefined,
+      ipAddress: getClientIp(req),
+    };
+    fs.appendFileSync(ERROR_LOG_PATH, `${JSON.stringify(entry)}\n`, 'utf8');
+    console.error('[CLIENT ERROR]', entry.source, entry.message);
+    res.json({ ok: true });
+  } catch {
+    res.status(500).json({ error: 'Failed to record error log' });
+  }
+});
+
+app.get('/api/client-errors', requireAuth(['Admin']), (_req, res) => {
+  try {
+    if (!fs.existsSync(ERROR_LOG_PATH)) {
+      return res.json({ logs: [] });
+    }
+    const lines = fs
+      .readFileSync(ERROR_LOG_PATH, 'utf8')
+      .split('\n')
+      .map((l) => l.trim())
+      .filter(Boolean);
+    const logs = [];
+    for (let i = lines.length - 1; i >= 0 && logs.length < 200; i--) {
+      try {
+        logs.push(JSON.parse(lines[i]));
+      } catch {
+        // skip malformed line
+      }
+    }
+    res.json({ logs });
+  } catch {
+    res.json({ logs: [] });
+  }
+});
+
+app.delete('/api/client-errors', requireAuth(['Admin']), (_req, res) => {
+  try {
+    if (fs.existsSync(ERROR_LOG_PATH)) {
+      fs.writeFileSync(ERROR_LOG_PATH, '', 'utf8');
+    }
+    res.json({ ok: true });
+  } catch {
+    res.status(500).json({ error: 'Failed to clear error logs' });
+  }
+});
+
 // Data Backup Export / Import & Hourly Auto-Backups
 app.get('/api/backups', requireAuth(['Admin']), (_req, res) => {
   const files = fs
@@ -1319,9 +1434,19 @@ const distDir = path.resolve(__dirname, '../dist');
 if (fs.existsSync(path.join(distDir, 'index.html'))) {
   app.use(
     express.static(distDir, {
+      etag: true,
+      lastModified: true,
       setHeaders: (res, filePath) => {
-        if (filePath.endsWith('index.html')) {
+        const normalized = filePath.replace(/\\/g, '/');
+        if (normalized.endsWith('/index.html')) {
           res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate');
+        } else if (normalized.includes('/assets/')) {
+          // Vite content-hashed JS/CSS bundles are safe for long-term immutable browser caching
+          res.setHeader('Cache-Control', 'public, max-age=31536000, immutable');
+        } else if (/\.(png|jpe?g|webp|gif|svg|ico|woff2?)$/i.test(normalized)) {
+          res.setHeader('Cache-Control', 'public, max-age=86400, stale-while-revalidate=604800');
+        } else {
+          res.setHeader('Cache-Control', 'public, max-age=3600');
         }
       },
     })
